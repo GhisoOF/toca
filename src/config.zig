@@ -1,0 +1,122 @@
+//! Configuração persistente (~/.config/toca/config.json), tema ativo
+//! (~/.config/toca/theme.json) e sessão (~/.local/share/toca/session.json, 0600).
+const std = @import("std");
+const Io = std.Io;
+const paths = @import("util/paths.zig");
+const model = @import("net/model.zig");
+const theme = @import("theme/theme.zig");
+const presets = @import("theme/presets.zig");
+
+pub const default_instance = "https://stoat.chat/api";
+
+pub const Config = struct {
+    instance: []const u8 = default_instance,
+    /// CA extra em PEM para instâncias self-hosted (caminho absoluto)
+    ca_file: ?[]const u8 = null,
+    join_muted: bool = true,
+    flash_on_mention: bool = true,
+    send_typing: bool = true,
+    last_server: ?[]const u8 = null,
+    last_channel: ?[]const u8 = null,
+    email: ?[]const u8 = null,
+    /// "software" (padrão, ~15 MB de RAM, sem OpenGL) ou "gpu" (SDL acelerado)
+    renderer: []const u8 = "software",
+    mic_gain: u8 = 100,
+    out_volume: u8 = 100,
+};
+
+pub const Loaded = struct {
+    arena: std.heap.ArenaAllocator,
+    cfg: Config,
+};
+
+pub fn load(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) Loaded {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    const path = std.fs.path.join(arena.allocator(), &.{ p.config, "config.json" }) catch return .{ .arena = arena, .cfg = .{} };
+    const data = paths.readLimited(io, arena.allocator(), path, 64 * 1024) catch return .{ .arena = arena, .cfg = .{} };
+    const cfg = std.json.parseFromSliceLeaky(Config, arena.allocator(), data, .{
+        .ignore_unknown_fields = true,
+        .allocate = .alloc_always,
+    }) catch Config{};
+    return .{ .arena = arena, .cfg = cfg };
+}
+
+pub fn save(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, cfg: Config) !void {
+    const json = try std.json.Stringify.valueAlloc(gpa, cfg, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
+    defer gpa.free(json);
+    try paths.writePrivate(io, p.config, "config.json", json);
+}
+
+pub fn loadTheme(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) theme.Theme {
+    const def = presets.defaultTheme(gpa);
+    const path = std.fs.path.join(gpa, &.{ p.config, "theme.json" }) catch return def;
+    defer gpa.free(path);
+    const data = paths.readLimited(io, gpa, path, theme.max_file_size) catch return def;
+    defer gpa.free(data);
+    const r = theme.Theme.importJson(gpa, data, &def) catch return def;
+    return r.theme;
+}
+
+pub fn saveTheme(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, t: *const theme.Theme) !void {
+    const json = try t.exportToca(gpa);
+    defer gpa.free(json);
+    try paths.writePrivate(io, p.config, "theme.json", json);
+}
+
+pub const StoredSession = struct {
+    arena: std.heap.ArenaAllocator,
+    session: model.Session,
+
+    pub fn deinit(self: *StoredSession) void {
+        // apaga o token da memória antes de liberar
+        std.crypto.secureZero(u8, @constCast(self.session.token));
+        self.arena.deinit();
+    }
+};
+
+pub fn loadSession(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) ?StoredSession {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    const a = arena.allocator();
+    const path = std.fs.path.join(a, &.{ p.data, "session.json" }) catch {
+        arena.deinit();
+        return null;
+    };
+    // recusa sessão legível por outros usuários
+    const st = Io.Dir.cwd().statFile(io, path, .{}) catch {
+        arena.deinit();
+        return null;
+    };
+    if ((st.permissions.toMode() & 0o077) != 0) {
+        std.log.warn("session.json com permissões abertas ({o}); ignorando", .{st.permissions.toMode() & 0o777});
+        arena.deinit();
+        return null;
+    }
+    const data = paths.readLimited(io, a, path, 16 * 1024) catch {
+        arena.deinit();
+        return null;
+    };
+    const s = std.json.parseFromSliceLeaky(model.Session, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch {
+        std.crypto.secureZero(u8, data);
+        arena.deinit();
+        return null;
+    };
+    std.crypto.secureZero(u8, data);
+    if (s.token.len == 0 or s.token.len > 256) {
+        arena.deinit();
+        return null;
+    }
+    return .{ .arena = arena, .session = s };
+}
+
+pub fn saveSession(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, s: model.Session) !void {
+    const json = try std.json.Stringify.valueAlloc(gpa, s, .{});
+    defer {
+        std.crypto.secureZero(u8, json);
+        gpa.free(json);
+    }
+    try paths.writePrivate(io, p.data, "session.json", json);
+}
+
+pub fn deleteSession(io: Io, p: *const paths.Paths) void {
+    paths.deleteIn(io, p.data, "session.json") catch {};
+}

@@ -1,0 +1,21 @@
+//! Raiz dos testes unitários (`zig build test`).
+test {
+    _ = @import("theme/color.zig");
+    _ = @import("theme/theme.zig");
+    _ = @import("theme/presets.zig");
+    _ = @import("theme/library.zig");
+    _ = @import("util/paths.zig");
+    _ = @import("util/deep.zig");
+    _ = @import("util/queue.zig");
+    _ = @import("util/sys.zig");
+    _ = @import("net/model.zig");
+    _ = @import("net/ws.zig");
+    _ = @import("net/api.zig");
+    _ = @import("net/bonfire.zig");
+    _ = @import("store.zig");
+    _ = @import("ui/width.zig");
+    _ = @import("ui/grid.zig");
+    _ = @import("ui/input.zig");
+    _ = @import("ui/markdown.zig");
+    _ = @import("voice/proto.zig");
+}

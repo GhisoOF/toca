@@ -1,0 +1,188 @@
+# toca
+
+Cliente **nativo** do [Stoat](https://stoat.chat) (ex-Revolt) para Linux, com cara de TUI
+moderna (estilo opencode/ncurses): janela própria desenhada como uma grade de terminal,
+bordas contínuas, modo NORMAL/INSERT, navegação por teclado — e o nível de customização
+do antigo Revite, só que editável **dentro** do app, com presets, importação e exportação.
+
+Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
+(o `for-desktop` oficial é um Electron de centenas de MB).
+
+```
+╭─ servidores ─╮╭─ Café com Código ─╮╭─ # geral ─────────── conversa geral ─╮╭─ membros ─╮
+│ ⌂ Mensagens  ││ TEXTO                    ││ ana  17:53                           ││ online — 3│
+│──────────────││▌# geral                 1 ││   alguém já testou o `zig 0.17`?     ││ ◐ ana     │
+│▌1 Café com … ││ # regras                 ││   👀 2  🔥 1                          ││ ● bia   │
+│ 2 Zig Brasil ││ VOZ                      ││ ↳ ana alguém já testou…              ││ ⊘ Judy    │
+│              ││ ♪ Sala de voz            ││ bia  17:54                         ││           │
+│              ││                          │├──────────────────────────────────────┤│           │
+╰──────────────╯╰──────────────────────────╯│ ❯ mensagem para geral                ││           │
+ INSERT ● conectado ● bia#0420                         ^K canais ^P comandos F2 tema F1 ajuda
+```
+
+## O que tem
+
+**Chat**
+- login com e-mail/senha e 2FA (TOTP ou código de recuperação); sessão salva em `0600`
+- servidores, categorias, canais de texto e voz, DMs, grupos e notas salvas
+- histórico com rolagem infinita, mensagens agrupadas, respostas, edição, exclusão,
+  reações (unicode e emoji do servidor), anexos (envio e abertura), embeds
+- markdown do Stoat: **negrito**, *itálico*, `código`, blocos ```, citações, ~~riscado~~,
+  ||spoiler||, menções de usuário/canal/cargo, links
+- cores de cargo, apelidos, máscaras (masquerade), bots, indicador "digitando…",
+  não lidos e contador de menções, status (online/ausente/ocupado/foco/invisível)
+- emoji colorido, CJK e símbolos via fallback automático de fontes (fontconfig)
+
+**Voz** (LiveKit, o mesmo backend do Stoat)
+- entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
+- mutar / ensurdecer / sair, indicador de quem está falando
+- WebRTC via [libdatachannel](https://github.com/paullouisageneau/libdatachannel)
+  (DTLS-SRTP), áudio via SDL2 (funciona com PipeWire, PulseAudio e ALSA)
+- entra **mutado por padrão** (`"join_muted": false` na config muda isso)
+
+**Temas** (veja [docs/temas.md](docs/temas.md))
+- as 26 variáveis de cor do Revite, com os mesmos nomes — temas do Revite importam 1:1
+- extras de TUI: 16 cores próprias (bordas, seleção, horário, links…), 7 estilos de borda
+  (`single rounded double heavy ascii dashed none`), 24 glifos (aceita Nerd Font),
+  20 opções de layout e a fonte (família, tamanho, altura de linha)
+- **editor embutido** (F2) com pré-visualização ao vivo, sliders H/S/L/A, desfazer
+- presets: salvar, renomear, apagar, importar (arquivo ou área de transferência,
+  formato toca **ou** Revite) e exportar (formato toca **ou** Revite)
+- 9 presets embutidos: Revite Dark/Light (os originais), Opencode, Tokyo Night,
+  Catppuccin Mocha, Gruvbox, Nord, Arasaka, Phosphor
+- também pela linha de comando (bom para dotfiles):
+  `toca --list-themes`, `--theme NOME`, `--import-theme ARQ`,
+  `--export-theme NOME ARQ`, `--export-revite NOME ARQ`, `--export-presets DIR`
+
+## Segurança
+
+- build padrão em **ReleaseSafe**: checagem de limites e overflow continuam ativas em
+  produção, e o allocator do std detecta double free / uso após liberar
+- TLS do próprio std do Zig com verificação de certificado e hostname pelas CAs do
+  sistema; **não existe opção para desligar a verificação**. `http://`/`ws://` só são
+  aceitos para `localhost` (instância local de desenvolvimento). Para Stoat self-hosted
+  com CA própria use `"ca_file": "/caminho/ca.pem"`
+- o token de sessão nunca vai em URL do Stoat (vai no corpo do `Authenticate` e no
+  cabeçalho), fica em `~/.local/share/toca/session.json` com permissão `0600` (o toca
+  recusa o arquivo se ele estiver legível por outros) e é apagado da memória ao sair;
+  a senha nunca é gravada e é zerada da memória depois do login. (Exceção imposta pelo
+  protocolo do LiveKit: o token de voz, de curta duração, vai na URL da sinalização de
+  voz — é assim em todos os SDKs do LiveKit.)
+- redirecionamentos HTTP desligados — o token não vaza para outro host
+- conteúdo remoto é higienizado antes de desenhar: caracteres de controle e de
+  direção bidi (ataques tipo *Trojan Source*/RTLO) são descartados
+- links mascarados (`[texto](url)`) sempre mostram o domínio real ao lado, e abrir
+  qualquer link pede confirmação mostrando a URL completa; só `http(s)` é aceito e o
+  navegador é chamado com `xdg-open` sem shell
+- nenhuma mídia remota é baixada ou decodificada automaticamente (sem avatares,
+  imagens ou previews) — menos rastreamento e nenhuma superfície de parser de imagem
+- respostas e mensagens têm tamanho máximo (8 MB REST, 16 MB WebSocket); JSON é
+  parseado com tipos estritos e campos desconhecidos ignorados
+- importação de tema é estrita: só chaves conhecidas, cores validadas, glifos sem
+  controle/bidi, números com limites, arquivo até 256 KB — e o arquivo importado é
+  sempre regravado sanitizado, nunca copiado cru
+- sem plugins nem execução de código de terceiros (o Revite tinha plugins em JS)
+- tudo que o toca grava fica em diretórios `0700` / arquivos `0600`, gravados de forma
+  atômica
+
+## Compilar
+
+Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel
+(e uma fonte monoespaçada; para emoji colorido, Noto Color Emoji).
+
+Gentoo:
+
+```sh
+emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
+           media-libs/opus net-libs/libdatachannel media-fonts/noto-emoji
+# Zig 0.17: tarball oficial em https://ziglang.org/download/
+zig build -Drelease=true
+./zig-out/bin/toca
+```
+
+Há um ebuild live em `packaging/gentoo/net-im/toca/` (use `ZIG=/caminho/zig` se o Zig
+não estiver no PATH).
+
+Opções de build:
+
+| opção | efeito |
+|---|---|
+| `-Drelease=true` | ReleaseSafe (padrão recomendado) |
+| `-Dlean-alloc=true` | usa o malloc da libc: menos RAM, menos verificação |
+| `-Dstrip=false` | mantém símbolos (para o portage fazer o strip) |
+| `-Dlibdatachannel-prefix=/opt/ldc` | libdatachannel fora do sistema |
+
+## Usar
+
+Na primeira execução aparece o login. A instância padrão é `https://stoat.chat/api`
+(mude o campo "Instância" para um Stoat self-hosted e reinicie).
+
+| atalho | ação |
+|---|---|
+| `Ctrl+K` | ir para canal/DM/servidor (busca difusa) |
+| `Ctrl+P` | paleta de comandos (status, densidade, logout…) |
+| `F2` / `Ctrl+T` | editor de temas |
+| `F1` / `?` | todos os atalhos |
+| `Alt+↑/↓`, `J`/`K` | canal anterior/próximo |
+| `Alt+Shift+↑/↓`, `[`/`]` | servidor anterior/próximo |
+| `Alt+0..9` | DMs / servidor N |
+| `Tab` / `Esc` | alterna INSERT (digitar) e NORMAL (navegar) |
+| `Enter` / `Shift+Enter` | enviar / nova linha |
+| `↑` com input vazio | editar sua última mensagem |
+| NORMAL: `j k g G` | mover seleção |
+| NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
+| `Ctrl+O` ou `/anexar caminho` | enviar arquivo |
+| `Ctrl+M`/`Alt+M`, `Alt+D`, `Alt+L` | mutar, ensurdecer, sair da voz |
+| `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
+| mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |
+
+Arquivos:
+
+```
+~/.config/toca/config.json     instância, ca_file, renderer, voz…
+~/.config/toca/theme.json      tema ativo
+~/.config/toca/themes/*.json   seus presets
+~/.local/share/toca/session.json   sessão (0600)
+```
+
+`config.json` (todas as chaves são opcionais):
+
+```json
+{
+  "instance": "https://stoat.chat/api",
+  "ca_file": null,
+  "renderer": "software",
+  "join_muted": true,
+  "flash_on_mention": true,
+  "send_typing": true,
+  "mic_gain": 100,
+  "out_volume": 100
+}
+```
+
+`renderer: "software"` (padrão) não carrega OpenGL — para uma grade de texto é rápido
+e economiza ~100 MB. Use `"gpu"` se preferir aceleração.
+
+## Testes
+
+```sh
+zig build test                          # unitários (temas, JSON, store, markdown, ws, protobuf…)
+python3 tests/mock_server.py &          # Stoat falso (REST + Bonfire) em :14702
+tests/run_ui.sh                         # abre o toca contra o servidor falso (num HOME temporário)
+zig build voice-probe && ./zig-out/bin/rtc-loopback   # WebRTC local: Opus via DTLS-SRTP
+LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh        # voz ponta a ponta contra um LiveKit seu
+PYTHONPATH=<protoc out> python3 tests/proto_check.py ./zig-out/bin/proto-check
+```
+
+## Limitações conhecidas
+
+- sem vídeo/compartilhamento de tela (só áudio na voz)
+- imagens e avatares não são exibidos (decisão de segurança/leveza — `o` abre no navegador)
+- sem gerenciamento de servidor (criar canais, cargos, convites) — use o cliente web para isso
+- sem notificações do sistema (só pisca a janela em menções)
+- CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
+- trocar a instância pede reiniciar
+
+## Licença
+
+AGPL-3.0, igual ao resto do ecossistema Stoat.

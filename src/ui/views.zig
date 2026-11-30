@@ -1,0 +1,1174 @@
+//! Desenho de todas as telas: boot, login, principal e overlays.
+const std = @import("std");
+const c = @import("c");
+const appm = @import("../app.zig");
+const App = appm.App;
+const theme_mod = @import("../theme/theme.zig");
+const Color = @import("../theme/color.zig").Color;
+const color_mod = @import("../theme/color.zig");
+const grid_mod = @import("grid.zig");
+const width = @import("width.zig");
+const markdown = @import("markdown.zig");
+const editor = @import("editor.zig");
+const model = @import("../net/model.zig");
+const sys = @import("../util/sys.zig");
+const Rect = grid_mod.Rect;
+const Grid = grid_mod.Grid;
+const Style = grid_mod.Style;
+
+pub fn draw(app: *App) void {
+    switch (app.screen) {
+        .boot => drawBoot(app),
+        .login => drawLogin(app),
+        .main => drawMain(app),
+    }
+    switch (app.overlay) {
+        .none => {},
+        .editor => {
+            const g = &app.grid;
+            var area = g.bounds();
+            if (app.theme.layout.statusbar) _ = area.takeBottom(1);
+            const w = std.math.clamp(@divTrunc(area.w * 52, 100), @min(64, area.w), area.w);
+            const r = area.takeRight(w);
+            g.cursor = null;
+            editor.draw(app, r);
+        },
+        .switcher, .palette, .links => drawPicker(app),
+        .confirm => drawConfirm(app),
+        .prompt => drawPrompt(app),
+        .help => drawHelp(app),
+    }
+    // prompts abertos por cima do editor continuam mostrando o editor
+    if (app.overlay == .prompt and app.ed.return_to_editor) {}
+}
+
+// ================================================================ boot
+
+const logo = [_][]const u8{
+    "▀█▀ █▀█ █▀▀ ▄▀█",
+    " █  █▄█ █▄▄ █▀█",
+};
+
+fn drawLogo(app: *App, cx: i32, y: i32) void {
+    const g = &app.grid;
+    for (logo, 0..) |l, i| {
+        const w: i32 = @intCast(width.strWidth(l));
+        _ = g.text(cx - @divTrunc(w, 2), y + @as(i32, @intCast(i)), l, .{ .fg = app.theme.get(.accent), .style = .{ .bold = true } });
+    }
+}
+
+fn drawBoot(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    g.clear(t.get(.primary_background));
+    const b = g.bounds();
+    const cy = @divTrunc(b.h, 2) - 2;
+    drawLogo(app, @divTrunc(b.w, 2), cy);
+    const st: []const u8 = switch (app.conn_state) {
+        .offline => "carregando configuração da instância…",
+        .connecting => "conectando ao Stoat…",
+        .authenticating => "autenticando…",
+        .ready => "pronto",
+        .reconnecting => "reconectando…",
+    };
+    const spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+    const frame_i: usize = @intCast(@mod(@divTrunc(sys.monoMs(), 120), 10));
+    var it: width.Iter = .{ .s = spin };
+    var k: usize = 0;
+    var cp: u21 = ' ';
+    while (it.next()) |x| : (k += 1) if (k == frame_i) {
+        cp = x;
+    };
+    const w: i32 = @intCast(width.strWidth(st) + 2);
+    const x = @divTrunc(b.w - w, 2);
+    g.put(x, cy + 4, cp, t.get(.accent), null, .{});
+    _ = g.text(x + 2, cy + 4, st, .{ .fg = t.get(.tertiary_foreground) });
+    if (app.conn_info_len > 0) {
+        const info = app.conn_info[0..app.conn_info_len];
+        _ = g.text(@divTrunc(b.w - @as(i32, @intCast(width.strWidth(info))), 2), cy + 5, info, .{ .fg = t.get(.@"error") });
+    }
+    app.dirty = true; // anima o spinner
+}
+
+// ================================================================ login
+
+fn drawLogin(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    g.clear(t.get(.primary_background));
+    const b = g.bounds();
+    const box_h: i32 = if (app.login_ticket != null) 19 else 16;
+    const r = b.centered(56, box_h);
+    drawLogo(app, r.x + @divTrunc(r.w, 2), r.y - 3);
+    g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = "entrar no Stoat", .title_fg = t.get(.accent) });
+    const labels = [_][]const u8{ "Instância (API)", "E-mail", "Senha", "Código 2FA / recuperação" };
+    const n: usize = if (app.login_ticket != null) 4 else 3;
+    var y = r.y + 2;
+    for (labels[0..n], 0..) |l, i| {
+        const sel = app.login_sel == i;
+        _ = g.text(r.x + 3, y, l, .{ .fg = if (sel) t.get(.accent) else t.get(.secondary_foreground), .style = .{ .bold = sel } });
+        const fr: Rect = .{ .x = r.x + 3, .y = y + 1, .w = r.w - 6, .h = 1 };
+        g.put(fr.x - 2, fr.y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
+        app.login_fields[i].render(g, fr, .{
+            .fg = t.get(.foreground),
+            .bg = t.tuiColor(.input_bg),
+            .placeholder = switch (i) {
+                0 => "https://stoat.chat/api",
+                1 => "voce@exemplo.com",
+                2 => "••••••••",
+                else => "123456",
+            },
+            .placeholder_fg = t.get(.tertiary_foreground),
+            .focused = sel,
+        });
+        app.addHit(.{ .x = r.x, .y = y, .w = r.w, .h = 2 }, .{ .login_field = @intCast(i) });
+        y += 3;
+    }
+    if (app.login_error_len > 0) {
+        const lines = grid_mod.wrap(app.fa(), app.login_error[0..app.login_error_len], @intCast(r.w - 6)) catch &.{};
+        for (lines, 0..) |ln, i| _ = g.text(r.x + 3, y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.warning) });
+    } else if (app.login_busy) {
+        _ = g.text(r.x + 3, y, "entrando…", .{ .fg = t.get(.tertiary_foreground) });
+    }
+    _ = g.text(r.x + 3, r.y + r.h - 2, "Tab/↑↓ campos · Enter entrar · Ctrl+Q sair", .{ .fg = t.get(.tertiary_foreground), .max = r.w - 6 });
+    const foot = "o token fica em ~/.local/share/toca/session.json (0600) — a senha nunca é salva";
+    _ = g.text(@divTrunc(b.w - @as(i32, @intCast(width.strWidth(foot))), 2), r.y + r.h + 1, foot, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+}
+
+// ================================================================ principal
+
+fn parseColour(s: ?[]const u8) ?Color {
+    const v = s orelse return null;
+    return color_mod.parseLenient(v);
+}
+
+fn statusColor(app: *App, u: ?*model.User) Color {
+    const t = &app.theme;
+    const usr = u orelse return t.get(.status_invisible);
+    if (!(usr.online orelse false)) return t.get(.status_invisible);
+    const p = if (usr.status) |s| s.presence orelse "Online" else "Online";
+    if (std.mem.eql(u8, p, "Idle")) return t.get(.status_away);
+    if (std.mem.eql(u8, p, "Busy")) return t.get(.status_busy);
+    if (std.mem.eql(u8, p, "Focus")) return t.get(.status_focus);
+    if (std.mem.eql(u8, p, "Invisible")) return t.get(.status_invisible);
+    return t.get(.status_online);
+}
+
+fn statusGlyph(app: *App, u: ?*model.User) []const u8 {
+    const t = &app.theme;
+    const usr = u orelse return t.glyph(.status_invisible);
+    if (!(usr.online orelse false)) return t.glyph(.status_invisible);
+    const p = if (usr.status) |s| s.presence orelse "Online" else "Online";
+    if (std.mem.eql(u8, p, "Idle")) return t.glyph(.status_away);
+    if (std.mem.eql(u8, p, "Busy")) return t.glyph(.status_busy);
+    if (std.mem.eql(u8, p, "Focus")) return t.glyph(.status_focus);
+    if (std.mem.eql(u8, p, "Invisible")) return t.glyph(.status_invisible);
+    return t.glyph(.status_online);
+}
+
+fn panelBox(app: *App, r: Rect, title: ?[]const u8, focused: bool, bgv: theme_mod.ReviteVar) Rect {
+    const t = &app.theme;
+    const g = &app.grid;
+    const bg = t.get(bgv).over(t.get(.background));
+    if (t.border == .none) {
+        g.fill(r, bg);
+        if (t.layout.panel_titles) if (title) |ti| {
+            _ = g.text(r.x + 1, r.y, ti, .{ .fg = if (focused) t.get(.accent) else t.tuiColor(.title), .style = .{ .bold = true }, .max = r.w - 2 });
+        };
+        var inner = r;
+        _ = inner.takeTop(1);
+        return inner.insetX(@min(t.layout.padding, 1));
+    }
+    g.box(r, .{
+        .border = t.border,
+        .fg = if (focused) t.tuiColor(.border_focus) else t.tuiColor(.border),
+        .bg = bg,
+        .title = if (t.layout.panel_titles) title else null,
+        .title_fg = if (focused) t.get(.accent) else t.tuiColor(.title),
+    });
+    return r.inset(1).insetX(@max(0, @as(i32, t.layout.padding) - 1));
+}
+
+fn drawMain(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const L = &t.layout;
+    var area = g.bounds();
+    g.clear(t.get(.background));
+    if (L.statusbar) drawStatus(app, area.takeBottom(1));
+    const gap: i32 = L.gap;
+    const wide_enough = area.w >= 90;
+    if (L.show_servers) {
+        const r = area.takeLeft(L.server_width);
+        drawServers(app, r);
+        _ = area.takeLeft(gap);
+    }
+    if (area.w > 60) {
+        const r = area.takeLeft(L.channel_width);
+        drawChannels(app, r);
+        _ = area.takeLeft(gap);
+    }
+    if (L.show_members and wide_enough) {
+        const r = area.takeRight(L.member_width);
+        drawMembers(app, r);
+        _ = area.takeRight(gap);
+    }
+    drawChat(app, area);
+}
+
+fn drawServers(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const inner = panelBox(app, r, "servidores", app.focus == .servers, .background);
+    var y = inner.y;
+    // DMs
+    {
+        const sel = app.sel_server == null;
+        if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+        g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
+        var unread = false;
+        var it = app.store.channels.map.iterator();
+        var mentions: u32 = 0;
+        while (it.next()) |e| {
+            const ch = e.value_ptr;
+            if (ch.server != null) continue;
+            if (ch.kind() == .dm or ch.kind() == .group) {
+                if (app.store.isUnread(ch)) unread = true;
+                mentions += app.store.mentions(ch._id);
+            }
+        }
+        var lb: [64]u8 = undefined;
+        const l = std.fmt.bufPrint(&lb, "{s} Mensagens", .{t.glyph(.home)}) catch "DMs";
+        _ = g.text(inner.x + 2, y, l, .{ .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel or unread }, .max = inner.w - 4 });
+        if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions);
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = null });
+        y += 1;
+    }
+    g.hline(inner.x, y, inner.w, t.border.chars().h, t.tuiColor(.border));
+    y += 1;
+    for (app.store.servers.items, 0..) |*s, i| {
+        if (y >= inner.y + inner.h) break;
+        const sel = app.sel_server == i;
+        if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+        g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
+        var unread = false;
+        var mentions: u32 = 0;
+        for (s.channels) |cid| if (app.store.channels.get(cid)) |ch| {
+            if (app.store.isUnread(ch)) unread = true;
+            mentions += app.store.mentions(cid);
+        };
+        var nb: [8]u8 = undefined;
+        const num = if (i < 9) std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch "" else " ";
+        _ = g.text(inner.x + 1, y, num, .{ .fg = t.get(.tertiary_foreground) });
+        _ = g.text(inner.x + 3, y, s.name, .{
+            .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground),
+            .style = .{ .bold = sel or unread },
+            .max = inner.w - 3 - @as(i32, if (mentions > 0) 3 else 0),
+        });
+        if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions) else if (unread) g.put(inner.x + inner.w - 1, y, width.firstCp(t.glyph(.unread)) orelse '*', t.tuiColor(.unread), null, .{});
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = i });
+        y += 1;
+    }
+}
+
+fn badge(app: *App, right: i32, y: i32, n: u32) void {
+    var b: [8]u8 = undefined;
+    const s = std.fmt.bufPrint(&b, "{d}", .{@min(n, 99)}) catch "!";
+    _ = app.grid.textRight(right + 1, y, s, .{ .fg = Color.white, .bg = app.theme.get(.@"error"), .style = .{ .bold = true } });
+}
+
+fn channelGlyph(app: *App, ch: *const model.Channel) []const u8 {
+    const t = &app.theme;
+    return switch (ch.kind()) {
+        .voice => t.glyph(.channel_voice),
+        .dm => t.glyph(.channel_dm),
+        .group => t.glyph(.channel_group),
+        .saved => t.glyph(.saved_notes),
+        else => t.glyph(.channel_text),
+    };
+}
+
+fn drawChannels(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const title = if (app.currentServer()) |s| s.name else "mensagens diretas";
+    const inner = panelBox(app, r, title, app.focus == .channels, .secondary_background);
+    const a = app.fa();
+    const Row = union(enum) { cat: []const u8, chan: *model.Channel, voice_user: []const u8 };
+    var rows: std.ArrayList(Row) = .empty;
+    if (app.currentServer()) |s| {
+        const srows = app.store.serverChannelRows(a, s) catch &.{};
+        for (srows) |sr| switch (sr) {
+            .category => |cat| rows.append(a, .{ .cat = cat }) catch {},
+            .channel => |ch| {
+                rows.append(a, .{ .chan = ch }) catch {};
+                if (ch.kind() == .voice) if (app.store.voice.get(ch._id)) |ps| for (ps.*) |p| rows.append(a, .{ .voice_user = p.id }) catch {};
+            },
+        };
+    } else {
+        const dms = app.store.directChannels(a) catch &.{};
+        for (dms) |ch| rows.append(a, .{ .chan = ch }) catch {};
+    }
+    const vis: usize = @intCast(@max(0, inner.h));
+    const max_scroll: i32 = @intCast(rows.items.len -| vis);
+    app.chan_scroll = std.math.clamp(app.chan_scroll, 0, max_scroll);
+    var y = inner.y;
+    for (rows.items[@intCast(app.chan_scroll)..]) |row| {
+        if (y >= inner.y + inner.h) break;
+        switch (row) {
+            .cat => |cat| {
+                var lb: [96]u8 = undefined;
+                const up = std.ascii.upperString(&lb, cat[0..@min(cat.len, lb.len)]);
+                _ = g.text(inner.x, y, up, .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true }, .max = inner.w });
+            },
+            .chan => |ch| {
+                const sel = if (app.sel_channel) |id| std.mem.eql(u8, id, ch._id) else false;
+                const in_voice = if (app.voice_channel) |vc| std.mem.eql(u8, vc, ch._id) else false;
+                const unread = app.store.isUnread(ch);
+                const mentions = app.store.mentions(ch._id);
+                if (sel or in_voice) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+                if (sel) g.put(inner.x - 1, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), null, .{});
+                var x = inner.x;
+                if (ch.kind() == .dm) {
+                    var other: ?*model.User = null;
+                    for (ch.recipients orelse &.{}) |rid| if (!std.mem.eql(u8, rid, app.store.self_id)) {
+                        other = app.store.users.get(rid);
+                    };
+                    x += g.text(x, y, statusGlyph(app, other), .{ .fg = statusColor(app, other) });
+                } else {
+                    x += g.text(x, y, channelGlyph(app, ch), .{ .fg = if (in_voice) t.get(.success) else t.get(.tertiary_foreground) });
+                }
+                x += 1;
+                const name = app.store.channelName(ch);
+                _ = g.text(x, y, name, .{
+                    .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground),
+                    .style = .{ .bold = unread or sel },
+                    .max = inner.x + inner.w - x - @as(i32, if (mentions > 0) 3 else 0),
+                });
+                if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions);
+                app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .channel = a.dupe(u8, ch._id) catch "" });
+            },
+            .voice_user => |uid| {
+                const speaking = app.voice_speaking.contains(uid);
+                const gl = if (speaking) t.glyph(.voice_speaking) else "·";
+                var x = inner.x + 2;
+                x += g.text(x, y, gl, .{ .fg = if (speaking) t.get(.success) else t.get(.tertiary_foreground) });
+                _ = g.text(x + 1, y, app.store.displayName(uid, if (app.currentServer()) |s| s._id else null), .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - x - 1 });
+            },
+        }
+        y += 1;
+    }
+}
+
+fn drawMembers(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const inner = panelBox(app, r, "membros", app.focus == .members, .secondary_background);
+    const Entry = struct { id: []const u8, name: []const u8, online: bool, colour: ?Color };
+    var list: std.ArrayList(Entry) = .empty;
+    const srv = app.currentServer();
+    if (srv) |s| {
+        var it = app.store.members.map.iterator();
+        while (it.next()) |e| {
+            const m = e.value_ptr;
+            if (!std.mem.eql(u8, m._id.server, s._id)) continue;
+            const u = app.store.users.get(m._id.user);
+            const online = if (u) |x| (x.online orelse false) and !std.mem.eql(u8, if (x.status) |st| st.presence orelse "" else "", "Invisible") else false;
+            list.append(a, .{ .id = m._id.user, .name = app.store.displayName(m._id.user, s._id), .online = online, .colour = if (t.layout.role_colors) parseColour(app.store.roleColour(m._id.user, s._id)) else null }) catch {};
+        }
+    } else if (app.currentChannel()) |ch| {
+        for (ch.recipients orelse &.{}) |rid| {
+            const u = app.store.users.get(rid);
+            list.append(a, .{ .id = rid, .name = app.store.displayName(rid, null), .online = if (u) |x| x.online orelse false else false, .colour = null }) catch {};
+        }
+    }
+    std.mem.sort(Entry, list.items, {}, struct {
+        fn lt(_: void, x: Entry, y: Entry) bool {
+            if (x.online != y.online) return x.online;
+            return std.ascii.lessThanIgnoreCase(x.name, y.name);
+        }
+    }.lt);
+    var online_n: usize = 0;
+    for (list.items) |e| if (e.online) {
+        online_n += 1;
+    };
+    var y = inner.y;
+    var hb: [48]u8 = undefined;
+    _ = g.text(inner.x, y, std.fmt.bufPrint(&hb, "online — {d}", .{online_n}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+    y += 1;
+    const vis: usize = @intCast(@max(0, inner.h - 2));
+    app.member_scroll = std.math.clamp(app.member_scroll, 0, @as(i32, @intCast(list.items.len -| vis)));
+    var shown_offline_header = false;
+    for (list.items[@intCast(app.member_scroll)..]) |e| {
+        if (y >= inner.y + inner.h) break;
+        if (!e.online and !shown_offline_header) {
+            shown_offline_header = true;
+            _ = g.text(inner.x, y, std.fmt.bufPrint(&hb, "offline — {d}", .{list.items.len - online_n}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+            y += 1;
+            if (y >= inner.y + inner.h) break;
+        }
+        const u = app.store.users.get(e.id);
+        var x = inner.x;
+        x += g.text(x, y, statusGlyph(app, u), .{ .fg = statusColor(app, u) });
+        x += 1;
+        const name_fg = e.colour orelse (if (e.online) t.get(.foreground) else t.get(.tertiary_foreground));
+        x += g.text(x, y, e.name, .{ .fg = name_fg, .max = inner.x + inner.w - x, .style = .{ .dim = !e.online } });
+        if (u) |usr| if (usr.bot != null) {
+            _ = g.text(x + 1, y, "bot", .{ .fg = t.get(.accent), .max = inner.x + inner.w - x - 1 });
+        };
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .member = e.id });
+        y += 1;
+    }
+}
+
+// ---------------------------------------------------------------- chat
+
+const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{} };
+const VRow = struct { segs: []const Seg, indent: i32 = 0, bg: ?Color = null, gap: bool = false };
+
+/// Monta linhas visuais (com quebra de palavra) a partir de segmentos.
+const RowBuilder = struct {
+    a: std.mem.Allocator,
+    w: i32,
+    indent: i32,
+    rows: std.ArrayList(VRow) = .empty,
+    cur: std.ArrayList(Seg) = .empty,
+    col: i32 = 0,
+    row_bg: ?Color = null,
+
+    fn newline(self: *RowBuilder) void {
+        self.rows.append(self.a, .{ .segs = self.cur.items, .indent = self.indent, .bg = self.row_bg }) catch {};
+        self.cur = .empty;
+        self.col = 0;
+    }
+
+    fn avail(self: *const RowBuilder) i32 {
+        return self.w - self.indent - self.col;
+    }
+
+    fn push(self: *RowBuilder, s: Seg) void {
+        var rest = s.text;
+        while (rest.len > 0) {
+            // próxima "palavra" (incluindo espaços à frente)
+            var end: usize = 0;
+            while (end < rest.len and rest[end] == ' ') end += 1;
+            while (end < rest.len and rest[end] != ' ' and rest[end] != '\n') end += 1;
+            if (end == 0) end = 1;
+            if (rest[0] == '\n') {
+                self.newline();
+                rest = rest[1..];
+                continue;
+            }
+            const word = rest[0..end];
+            const ww: i32 = @intCast(width.strWidth(word));
+            const full = self.w - self.indent;
+            if (ww <= self.avail()) {
+                self.cur.append(self.a, .{ .text = word, .fg = s.fg, .bg = s.bg, .style = s.style }) catch {};
+                self.col += ww;
+                rest = rest[end..];
+            } else if (ww <= full and self.col > 0) {
+                self.newline();
+                rest = std.mem.trimStart(u8, rest, " ");
+            } else {
+                // palavra maior que a linha: quebra por caractere
+                var it: width.Iter = .{ .s = word };
+                var cut: usize = 0;
+                var acc: i32 = 0;
+                while (true) {
+                    const before = it.i;
+                    const cp = it.next() orelse break;
+                    const cw: i32 = width.width(cp);
+                    if (acc + cw > self.avail()) {
+                        cut = before;
+                        break;
+                    }
+                    acc += cw;
+                    cut = it.i;
+                }
+                if (cut == 0) {
+                    if (self.col == 0) cut = std.unicode.utf8ByteSequenceLength(word[0]) catch 1 else {
+                        self.newline();
+                        continue;
+                    }
+                }
+                self.cur.append(self.a, .{ .text = word[0..cut], .fg = s.fg, .bg = s.bg, .style = s.style }) catch {};
+                self.col += acc;
+                rest = rest[cut..];
+                self.newline();
+            }
+        }
+    }
+
+    fn finish(self: *RowBuilder) []VRow {
+        if (self.cur.items.len > 0 or self.rows.items.len == 0) self.newline();
+        return self.rows.items;
+    }
+};
+
+fn fmtTime(app: *App, buf: []u8, id: []const u8) []const u8 {
+    const L = &app.theme.layout;
+    if (L.timestamp == .off) return "";
+    const ms = model.ulidTimestamp(id) orelse return "";
+    const lt = sys.localTime(ms);
+    const now = sys.localTime(@intCast(sys.nowMs()));
+    const today = lt.yday == now.yday and lt.year == now.year;
+    var w: std.Io.Writer = .fixed(buf);
+    if (!today) w.print("{d:0>2}/{d:0>2} ", .{ lt.day, lt.mon }) catch {};
+    if (L.timestamp == .h12) {
+        const h12 = if (lt.hour % 12 == 0) 12 else lt.hour % 12;
+        w.print("{d:>2}:{d:0>2}", .{ h12, lt.min }) catch {};
+        if (L.show_seconds) w.print(":{d:0>2}", .{lt.sec}) catch {};
+        w.writeAll(if (lt.hour < 12) "a" else "p") catch {};
+    } else {
+        w.print("{d:0>2}:{d:0>2}", .{ lt.hour, lt.min }) catch {};
+        if (L.show_seconds) w.print(":{d:0>2}", .{lt.sec}) catch {};
+    }
+    return w.buffered();
+}
+
+fn authorName(app: *App, m: *const model.Message, server_id: ?[]const u8) []const u8 {
+    if (m.masquerade) |mq| if (mq.name) |n| return n;
+    if (m.webhook) |wh| return wh.name;
+    return app.store.displayName(m.author, server_id);
+}
+
+fn authorColor(app: *App, m: *const model.Message, server_id: ?[]const u8) Color {
+    const t = &app.theme;
+    if (m.masquerade) |mq| if (parseColour(mq.colour)) |col| return col;
+    if (t.layout.role_colors) if (parseColour(app.store.roleColour(m.author, server_id))) |col| return col;
+    if (std.mem.eql(u8, m.author, app.store.self_id)) return t.get(.accent);
+    return t.get(.foreground);
+}
+
+fn systemText(app: *App, a: std.mem.Allocator, s: model.SystemMessage, server_id: ?[]const u8) []const u8 {
+    const who = if (s.id) |id| app.store.displayName(id, server_id) else "alguém";
+    const by = if (s.by) |id| app.store.displayName(id, server_id) else "alguém";
+    const t = s.type;
+    const eq = std.mem.eql;
+    const r = if (eq(u8, t, "text")) std.fmt.allocPrint(a, "{s}", .{s.content orelse ""}) else if (eq(u8, t, "user_joined")) std.fmt.allocPrint(a, "→ {s} entrou", .{who}) else if (eq(u8, t, "user_left")) std.fmt.allocPrint(a, "← {s} saiu", .{who}) else if (eq(u8, t, "user_kicked")) std.fmt.allocPrint(a, "{s} foi expulso", .{who}) else if (eq(u8, t, "user_banned")) std.fmt.allocPrint(a, "{s} foi banido", .{who}) else if (eq(u8, t, "user_added")) std.fmt.allocPrint(a, "{s} adicionou {s}", .{ by, who }) else if (eq(u8, t, "user_remove")) std.fmt.allocPrint(a, "{s} removeu {s}", .{ by, who }) else if (eq(u8, t, "channel_renamed")) std.fmt.allocPrint(a, "{s} renomeou o canal para {s}", .{ by, s.name orelse "?" }) else if (eq(u8, t, "message_pinned")) std.fmt.allocPrint(a, "{s} fixou uma mensagem", .{by}) else if (eq(u8, t, "call_started")) std.fmt.allocPrint(a, "{s} iniciou uma chamada", .{by}) else std.fmt.allocPrint(a, "[{s}]", .{t});
+    return r catch "";
+}
+
+fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id: ?[]const u8, header: bool, ts_w: i32) void {
+    const t = &app.theme;
+    const a = rb.a;
+    const fg = t.get(.foreground);
+    const dim = t.get(.tertiary_foreground);
+    const compact = t.layout.density == .compact;
+    var tb: [32]u8 = undefined;
+
+    // resposta
+    if (m.replies) |reps| if (reps.len > 0) {
+        rb.indent = if (compact) ts_w + 1 else 2;
+        const ref = app.store.message(m.channel, reps[0]);
+        rb.push(.{ .text = t.glyph(.reply), .fg = dim });
+        if (ref) |rm| {
+            rb.push(.{ .text = " ", .fg = dim });
+            rb.push(.{ .text = authorName(app, rm, server_id), .fg = authorColor(app, rm, server_id), .style = .{ .bold = true, .dim = true } });
+            const preview = rm.content orelse "[anexo]";
+            const first = preview[0..@min(preview.len, std.mem.findScalar(u8, preview, '\n') orelse preview.len)];
+            const room = @max(4, rb.avail() - 2);
+            rb.push(.{ .text = " ", .fg = dim });
+            const cut = truncateCols(first, @intCast(room));
+            rb.push(.{ .text = cut, .fg = dim, .style = .{ .italic = true } });
+        } else rb.push(.{ .text = " mensagem fora do histórico carregado", .fg = dim, .style = .{ .italic = true } });
+        rb.newline();
+    };
+
+    if (m.system) |s| {
+        rb.indent = 0;
+        rb.push(.{ .text = fmtTime(app, &tb, m._id), .fg = t.tuiColor(.timestamp) });
+        rb.push(.{ .text = "  ", .fg = dim });
+        rb.push(.{ .text = systemText(app, a, s, server_id), .fg = dim, .style = .{ .italic = true } });
+        rb.newline();
+        return;
+    }
+
+    const name = authorName(app, m, server_id);
+    const ncol = authorColor(app, m, server_id);
+    if (compact) {
+        rb.indent = 0;
+        const ts = fmtTime(app, &tb, m._id);
+        rb.push(.{ .text = a.dupe(u8, ts) catch "", .fg = t.tuiColor(.timestamp) });
+        if (ts.len > 0) rb.push(.{ .text = " ", .fg = dim });
+        rb.push(.{ .text = name, .fg = ncol, .style = .{ .bold = t.layout.bold_names } });
+        rb.push(.{ .text = " ", .fg = dim });
+        rb.indent = ts_w + 1;
+    } else if (header) {
+        rb.indent = 0;
+        rb.push(.{ .text = name, .fg = ncol, .style = .{ .bold = t.layout.bold_names } });
+        if (app.store.users.get(m.author)) |u| if (u.bot != null) rb.push(.{ .text = " [bot]", .fg = t.get(.accent) });
+        if (m.masquerade != null) rb.push(.{ .text = " [mascarado]", .fg = dim });
+        rb.push(.{ .text = "  ", .fg = dim });
+        rb.push(.{ .text = a.dupe(u8, fmtTime(app, &tb, m._id)) catch "", .fg = t.tuiColor(.timestamp) });
+        rb.newline();
+        rb.indent = 2;
+    } else rb.indent = 2;
+
+    const body_fg = if (m.pending) dim else if (m.failed) t.get(.@"error") else fg;
+    if (m.content) |content| {
+        const lines = markdown.parse(a, content) catch &.{};
+        const code_bg = t.get(.block).over(t.get(.primary_background));
+        for (lines, 0..) |ln, li| {
+            // a linha anterior fecha com o fundo dela; só então troca o fundo
+            if (li > 0) rb.newline();
+            rb.row_bg = if (ln.code_block) code_bg else null;
+            if (ln.quote) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
+            for (ln.spans) |sp| pushSpan(app, rb, sp, body_fg, ln.quote, ln.heading, server_id);
+        }
+        if (m.edited != null) {
+            rb.push(.{ .text = " ", .fg = dim });
+            rb.push(.{ .text = t.glyph(.edited), .fg = dim, .style = .{ .italic = true } });
+        }
+        if (m.failed) rb.push(.{ .text = " ✗ não enviada", .fg = t.get(.@"error") });
+        rb.newline();
+        rb.row_bg = null;
+    } else if (compact) rb.newline();
+
+    for (m.attachments orelse &.{}) |f| {
+        var sb: [32]u8 = undefined;
+        rb.push(.{ .text = t.glyph(.attachment), .fg = t.get(.accent) });
+        rb.push(.{ .text = " ", .fg = dim });
+        rb.push(.{ .text = f.filename, .fg = t.tuiColor(.link), .style = .{ .underline = true } });
+        if (f.size > 0) rb.push(.{ .text = std.fmt.allocPrint(a, "  {s}", .{sys.fmtSize(&sb, f.size)}) catch "", .fg = dim });
+        if (f.content_type.len > 0) rb.push(.{ .text = std.fmt.allocPrint(a, "  {s}", .{f.content_type}) catch "", .fg = dim });
+        rb.newline();
+    }
+    for (m.embeds orelse &.{}) |e| {
+        if (e.title == null and e.description == null) continue;
+        rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
+        if (e.site_name) |sn| rb.push(.{ .text = std.fmt.allocPrint(a, "{s} · ", .{sn}) catch "", .fg = dim });
+        if (e.title) |ti| rb.push(.{ .text = ti, .fg = fg, .style = .{ .bold = true } });
+        rb.newline();
+        if (e.description) |d| {
+            const first = d[0..@min(d.len, 300)];
+            rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
+            rb.push(.{ .text = std.mem.trim(u8, truncateCols(first, 280), "\n"), .fg = t.get(.secondary_foreground) });
+            rb.newline();
+        }
+    }
+    if (m.reactions.len > 0) {
+        for (m.reactions) |r| {
+            var mine = false;
+            for (r.users) |u| if (std.mem.eql(u8, u, app.store.self_id)) {
+                mine = true;
+            };
+            const label = if (app.store.emojis.get(r.emoji)) |nm| std.fmt.allocPrint(a, ":{s}:", .{nm.*}) catch r.emoji else r.emoji;
+            const s = std.fmt.allocPrint(a, " {s} {d} ", .{ label, r.users.len }) catch "";
+            rb.push(.{ .text = s, .fg = if (mine) t.get(.accent) else t.get(.secondary_foreground), .bg = t.get(.block).over(t.get(.primary_background)), .style = .{ .bold = mine } });
+            rb.push(.{ .text = " ", .fg = dim });
+        }
+        rb.newline();
+    }
+}
+
+fn truncateCols(s: []const u8, max: usize) []const u8 {
+    var it: width.Iter = .{ .s = s };
+    var w: usize = 0;
+    while (true) {
+        const before = it.i;
+        const cp = it.next() orelse return s;
+        w += width.width(cp);
+        if (w > max) return s[0..before];
+    }
+}
+
+fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote: bool, heading: bool, server_id: ?[]const u8) void {
+    const t = &app.theme;
+    const a = rb.a;
+    const st: Style = .{ .bold = sp.bold or heading, .italic = sp.italic or quote, .strike = sp.strike, .underline = sp.underline };
+    switch (sp.kind) {
+        .text => rb.push(.{ .text = sp.text, .fg = if (quote) t.tuiColor(.quote) else body_fg, .style = st }),
+        .code => rb.push(.{ .text = sp.text, .fg = t.tuiColor(.code_fg), .bg = t.get(.block).over(t.get(.primary_background)) }),
+        .spoiler => {
+            const bgc = t.get(.tertiary_background);
+            rb.push(.{ .text = sp.text, .fg = bgc, .bg = bgc });
+        },
+        .mention_user => {
+            const me = std.mem.eql(u8, sp.ref, app.store.self_id);
+            const name = std.fmt.allocPrint(a, "@{s}", .{app.store.displayName(sp.ref, server_id)}) catch sp.text;
+            rb.push(.{ .text = name, .fg = if (me) t.get(.warning) else t.get(.accent), .bg = if (me) t.get(.mention).over(t.get(.primary_background)) else null, .style = .{ .bold = true } });
+        },
+        .mention_channel => {
+            const name = if (app.store.channels.get(sp.ref)) |ch| std.fmt.allocPrint(a, "#{s}", .{app.store.channelName(ch)}) catch sp.text else sp.text;
+            rb.push(.{ .text = name, .fg = t.tuiColor(.link), .style = .{ .bold = true } });
+        },
+        .mention_role => {
+            var name: []const u8 = "@cargo";
+            if (app.currentServer()) |s| for (s.roles) |r| if (std.mem.eql(u8, r.id, sp.ref)) {
+                name = std.fmt.allocPrint(a, "@{s}", .{r.name}) catch name;
+            };
+            rb.push(.{ .text = name, .fg = t.get(.accent), .style = .{ .bold = true } });
+        },
+        .emoji => {
+            const name = if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.*}) catch sp.text else ":emoji:";
+            rb.push(.{ .text = name, .fg = t.get(.warning) });
+        },
+        .link => {
+            rb.push(.{ .text = sp.text, .fg = t.tuiColor(.link), .style = .{ .underline = true } });
+            // link mascarado: mostra o domínio real
+            if (!std.mem.eql(u8, sp.text, sp.ref)) {
+                const host = markdown.urlHost(sp.ref);
+                rb.push(.{ .text = std.fmt.allocPrint(a, " ⟨{s}⟩", .{host}) catch "", .fg = t.get(.tertiary_foreground) });
+            }
+        },
+    }
+}
+
+fn drawChat(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const ch = app.currentChannel();
+    var title_buf: [128]u8 = undefined;
+    const title = if (ch) |cc| std.fmt.bufPrint(&title_buf, "{s} {s}", .{ channelGlyph(app, cc), app.store.channelName(cc) }) catch "" else "toca";
+    const topic = if (ch) |cc| cc.description else null;
+    const chat_focus = app.focus == .messages or app.focus == .input;
+    const bg = t.get(.primary_background);
+    var inner: Rect = undefined;
+    if (t.border == .none) {
+        g.fill(r, bg);
+        _ = g.text(r.x + 1, r.y, title, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+        inner = r;
+        _ = inner.takeTop(1);
+    } else {
+        g.box(r, .{
+            .border = t.border,
+            .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border),
+            .bg = bg,
+            .title = title,
+            .title_fg = if (chat_focus) t.get(.accent) else t.tuiColor(.title),
+            .title_right = if (topic) |tp| truncateCols(tp[0..@min(tp.len, std.mem.findScalar(u8, tp, '\n') orelse tp.len)], @intCast(@max(0, @divTrunc(r.w, 2)))) else null,
+        });
+        inner = r.inset(1);
+    }
+    const pad: i32 = t.layout.padding;
+    inner = inner.insetX(pad);
+    if (ch == null) {
+        const msg = "escolha um canal (Ctrl+K)";
+        _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(msg.len)), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = t.get(.tertiary_foreground) });
+        return;
+    }
+
+    // ---- input
+    const in_w = inner.w - 3;
+    const in_rows: i32 = @intCast(std.math.clamp(app.input.rows(in_w), 1, 8));
+    var extra: i32 = 0;
+    if (app.reply_to != null or app.editing != null) extra = 1;
+    var bottom = inner.takeBottom(in_rows + extra + 1);
+    const typing_row = bottom.takeTop(1);
+    // separador
+    if (t.border != .none) g.separator(r, typing_row.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
+    drawTyping(app, .{ .x = typing_row.x, .y = typing_row.y, .w = typing_row.w, .h = 1 });
+    if (extra > 0) {
+        const er = bottom.takeTop(1);
+        if (app.editing != null) {
+            _ = g.text(er.x, er.y, "✎ editando mensagem — Enter salva · Esc cancela", .{ .fg = t.get(.warning) });
+        } else if (app.reply_to) |rid| {
+            const rm = app.store.message(app.sel_channel.?, rid);
+            const who = if (rm) |m| authorName(app, m, if (app.currentServer()) |s| s._id else null) else "?";
+            _ = g.text(er.x, er.y, std.fmt.allocPrint(a, "{s} respondendo a {s}{s} — Esc cancela", .{ t.glyph(.reply), who, if (app.reply_mention) " (com menção)" else "" }) catch "", .{ .fg = t.get(.accent) });
+        }
+    }
+    const insert = app.mode == .insert and app.focus == .input;
+    const in_bg = t.tuiColor(.input_bg);
+    g.fill(bottom, in_bg);
+    _ = g.text(bottom.x, bottom.y, t.glyph(.prompt), .{ .fg = if (insert) t.tuiColor(.mode_insert) else t.get(.tertiary_foreground), .style = .{ .bold = true }, .bg = in_bg, .max = 2 });
+    var place_buf: [96]u8 = undefined;
+    const placeholder = std.fmt.bufPrint(&place_buf, "mensagem para {s}", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
+    app.input.render(g, .{ .x = bottom.x + 2, .y = bottom.y, .w = in_w, .h = in_rows }, .{
+        .fg = t.get(.foreground),
+        .bg = in_bg,
+        .placeholder = placeholder,
+        .placeholder_fg = t.get(.tertiary_foreground),
+        .focused = insert and app.overlay == .none,
+    });
+    app.addHit(bottom, .{ .input = {} });
+
+    // ---- mensagens
+    drawMessages(app, inner);
+}
+
+fn drawTyping(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const ch = app.sel_channel orelse return;
+    const typing = app.store.typingIn(ch, sys.nowMs());
+    var names: std.ArrayList(u8) = .empty;
+    const a = app.fa();
+    var n: usize = 0;
+    for (typing) |ty| {
+        if (std.mem.eql(u8, ty.user, app.store.self_id)) continue;
+        if (n > 0) names.appendSlice(a, ", ") catch {};
+        if (n == 3) {
+            names.appendSlice(a, "e outros") catch {};
+            break;
+        }
+        names.appendSlice(a, app.store.displayName(ty.user, if (app.currentServer()) |s| s._id else null)) catch {};
+        n += 1;
+    }
+    if (n == 0) return;
+    const s = std.fmt.allocPrint(a, " {s} {s} digitando ", .{ t.glyph(.typing), names.items }) catch return;
+    _ = g.text(r.x + 1, r.y, s, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
+}
+
+fn drawMessages(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const msgs = app.currentMessages();
+    const server_id = if (app.currentServer()) |s| s._id else null;
+    const cm = if (app.sel_channel) |id| app.store.messages.get(id) else null;
+    if (msgs.len == 0) {
+        const s = if (cm != null and cm.?.loading) "carregando…" else "nenhuma mensagem ainda — diga oi!";
+        _ = g.text(r.x + @divTrunc(r.w - @as(i32, @intCast(width.strWidth(s))), 2), r.y + @divTrunc(r.h, 2), s, .{ .fg = t.get(.tertiary_foreground) });
+        return;
+    }
+    var tb: [32]u8 = undefined;
+    const ts_w: i32 = @intCast(width.strWidth(fmtTime(app, &tb, msgs[msgs.len - 1]._id)));
+    const text_w = r.w - 1 - @as(i32, if (t.layout.scrollbar) 1 else 0);
+    // monta de baixo para cima até preencher a tela + rolagem
+    const Block = struct { rows: []VRow, idx: usize };
+    var blocks: std.ArrayList(Block) = .empty;
+    var total: i32 = 0;
+    const need: i32 = r.h + app.scroll + 1;
+    var i = msgs.len;
+    var all_loaded = true;
+    while (i > 0) {
+        i -= 1;
+        const m = &msgs[i];
+        if (!t.layout.show_blocked) if (app.store.users.get(m.author)) |u| if (u.isBlocked()) continue;
+        const prev = if (i > 0) &msgs[i - 1] else null;
+        var header = true;
+        if (t.layout.group_messages and prev != null and m.system == null and prev.?.system == null and (m.replies == null or m.replies.?.len == 0)) {
+            const same = std.mem.eql(u8, prev.?.author, m.author) and std.meta.eql(m.masquerade == null, prev.?.masquerade == null);
+            const t1 = model.ulidTimestamp(prev.?._id) orelse 0;
+            const t2 = model.ulidTimestamp(m._id) orelse 0;
+            if (same and t2 >= t1 and t2 - t1 < 7 * 60 * 1000) header = false;
+        }
+        var rb: RowBuilder = .{ .a = a, .w = text_w, .indent = 0 };
+        layoutMessage(app, &rb, m, server_id, header, ts_w);
+        var rows = rb.finish();
+        // linha em branco entre grupos (modo confortável)
+        if (header and t.layout.density == .cozy and i > 0) {
+            var with_gap = a.alloc(VRow, rows.len + 1) catch rows;
+            if (with_gap.len == rows.len + 1) {
+                with_gap[0] = .{ .segs = &.{}, .gap = true };
+                @memcpy(with_gap[1..], rows);
+                rows = with_gap;
+            }
+        }
+        blocks.append(a, .{ .rows = rows, .idx = i }) catch break;
+        total += @intCast(rows.len);
+        if (total >= need + 40) {
+            all_loaded = false;
+            break;
+        }
+    }
+    if (all_loaded and cm != null and cm.?.has_more and !cm.?.loading and total <= need) {
+        // não há conteúdo para encher a tela: puxa mais histórico
+        if (!msgs[0].pending) app.requestHistory(app.sel_channel.?, msgs[0]._id);
+    }
+    app.max_scroll = @max(0, total - r.h);
+    app.scroll = @min(app.scroll, app.max_scroll);
+
+    // garante que a mensagem selecionada esteja visível
+    if (app.msg_sel) |sel| {
+        var acc: i32 = 0;
+        for (blocks.items) |b| {
+            const h: i32 = @intCast(b.rows.len);
+            if (msgs.len - 1 - b.idx == sel) {
+                if (acc < app.scroll) app.scroll = acc;
+                if (acc + h > app.scroll + r.h) app.scroll = @min(app.max_scroll, acc + h - r.h);
+                break;
+            }
+            acc += h;
+        }
+    }
+
+    var y = r.y + r.h - 1 + app.scroll;
+    const selbg = t.tuiColor(.selection_bg);
+    for (blocks.items) |b| {
+        const is_sel = if (app.msg_sel) |s| msgs.len - 1 - b.idx == s else false;
+        const mentioned = blk: {
+            for (msgs[b.idx].mentions orelse &.{}) |u| if (std.mem.eql(u8, u, app.store.self_id)) break :blk true;
+            break :blk false;
+        };
+        var k = b.rows.len;
+        const block_bottom = y;
+        while (k > 0) {
+            k -= 1;
+            if (y < r.y) break;
+            if (y < r.y + r.h) {
+                const row = b.rows[k];
+                const rowbg: ?Color = if (row.gap) null else if (is_sel) selbg else if (mentioned) t.get(.mention).over(t.get(.primary_background)) else row.bg;
+                if (rowbg) |rbg| g.fill(.{ .x = r.x, .y = y, .w = text_w + 1, .h = 1 }, rbg);
+                if ((is_sel or mentioned) and !row.gap) g.put(r.x, y, width.firstCp(t.glyph(.selected)) orelse '>', if (mentioned and !is_sel) t.get(.warning) else t.get(.accent), null, .{});
+                var x = r.x + 1 + row.indent;
+                for (row.segs) |sg| {
+                    x += g.text(x, y, sg.text, .{ .fg = sg.fg, .bg = sg.bg, .style = sg.style, .max = r.x + 1 + text_w - x, .ellipsis = false });
+                }
+            }
+            y -= 1;
+        }
+        const top = y + 1;
+        const vis_top = @max(top, r.y);
+        const vis_bot = @min(block_bottom, r.y + r.h - 1);
+        if (vis_bot >= vis_top) app.addHit(.{ .x = r.x, .y = vis_top, .w = text_w + 1, .h = vis_bot - vis_top + 1 }, .{ .message = msgs.len - 1 - b.idx });
+        if (y < r.y) break;
+    }
+    if (cm != null and cm.?.loading and app.scroll >= app.max_scroll - 1) {
+        _ = g.text(r.x + 2, r.y, " carregando histórico… ", .{ .fg = t.get(.tertiary_foreground), .bg = t.get(.primary_background), .style = .{ .italic = true } });
+    }
+
+    // barra de rolagem
+    if (t.layout.scrollbar and app.max_scroll > 0) {
+        const sx = r.x + r.w - 1;
+        const trackc = t.get(.scrollbar_track).over(t.get(.primary_background));
+        const thumbc = t.get(.scrollbar_thumb);
+        const content: f32 = @floatFromInt(app.max_scroll + r.h);
+        const th: i32 = @max(1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(r.h * r.h)) / content)));
+        const pos_from_bottom: f32 = @as(f32, @floatFromInt(app.scroll)) / @as(f32, @floatFromInt(app.max_scroll));
+        const ty = r.y + @as(i32, @intFromFloat((1.0 - pos_from_bottom) * @as(f32, @floatFromInt(r.h - th))));
+        const track_g = width.firstCp(t.glyph(.scroll_track)) orelse '│';
+        const thumb_g = width.firstCp(t.glyph(.scroll_thumb)) orelse '┃';
+        var yy = r.y;
+        while (yy < r.y + r.h) : (yy += 1) {
+            const on = yy >= ty and yy < ty + th;
+            g.put(sx, yy, if (on) thumb_g else track_g, if (on) thumbc else t.tuiColor(.border), if (trackc.a > 0) trackc else null, .{});
+        }
+    }
+}
+
+// ---------------------------------------------------------------- status
+
+fn drawStatus(app: *App, r: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const bg = t.tuiColor(.statusbar_bg);
+    const fg = t.tuiColor(.statusbar_fg);
+    g.fill(r, bg);
+    var x = r.x;
+    const insert = app.mode == .insert and app.focus == .input;
+    const mode_bg = if (insert) t.tuiColor(.mode_insert) else t.tuiColor(.mode_normal);
+    x += g.text(x, r.y, if (insert) " INSERT " else " NORMAL ", .{ .fg = mode_bg.contrasting(), .bg = mode_bg, .style = .{ .bold = true } });
+    x += 1;
+    const st: struct { []const u8, Color } = switch (app.conn_state) {
+        .ready => .{ "conectado", t.get(.success) },
+        .connecting, .authenticating => .{ "conectando", t.get(.warning) },
+        .reconnecting => .{ "reconectando", t.get(.warning) },
+        .offline => .{ "offline", t.get(.@"error") },
+    };
+    x += g.text(x, r.y, "●", .{ .fg = st[1], .bg = bg });
+    x += g.text(x + 1, r.y, st[0], .{ .fg = fg, .bg = bg }) + 2;
+    if (app.store.me()) |u| {
+        x += g.text(x, r.y, statusGlyph(app, u), .{ .fg = statusColor(app, u), .bg = bg }) + 1;
+        x += g.text(x, r.y, u.username, .{ .fg = fg, .bg = bg, .style = .{ .bold = true } });
+        x += g.text(x, r.y, std.fmt.allocPrint(a, "#{s}", .{u.discriminator}) catch "", .{ .fg = t.get(.tertiary_foreground), .bg = bg }) + 2;
+    }
+    if (app.voice_channel) |vc| {
+        const name = if (app.store.channels.get(vc)) |ch| app.store.channelName(ch) else "voz";
+        const vg = if (app.voice_deafened) t.glyph(.voice_deafened) else if (app.voice_muted) t.glyph(.voice_muted) else t.glyph(.voice_speaking);
+        const vcol = if (!app.voice_connected) t.get(.warning) else if (app.voice_muted) t.get(.@"error") else t.get(.success);
+        const s = std.fmt.allocPrint(a, " {s} {s}{s} ", .{ vg, name, if (!app.voice_connected) " (conectando)" else if (app.voice_muted) " (mudo)" else "" }) catch "";
+        x += g.text(x, r.y, s, .{ .fg = vcol.contrasting(), .bg = vcol, .style = .{ .bold = true } }) + 1;
+    }
+    if (app.noticeText()) |n| {
+        x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = r.x + r.w - x - 40 });
+    }
+    const hints = "^K canais  ^P comandos  F2 tema  F1 ajuda";
+    _ = g.textRight(r.x + r.w - 1, r.y, hints, .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+}
+
+// ================================================================ overlays
+
+fn overlayBox(app: *App, w: i32, h: i32, title: []const u8) Rect {
+    const g = &app.grid;
+    const t = &app.theme;
+    const r = g.bounds().centered(w, h);
+    // sombra
+    g.fill(.{ .x = r.x + 1, .y = r.y + 1, .w = r.w, .h = r.h }, t.get(.background).mix(Color.black, 120));
+    g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = title, .title_fg = t.get(.accent) });
+    return r.inset(1).insetX(1);
+}
+
+fn fuzzy(hay: []const u8, needle: []const u8) ?i32 {
+    if (needle.len == 0) return 0;
+    var score: i32 = 0;
+    var hi: usize = 0;
+    var last: ?usize = null;
+    for (needle) |nch| {
+        const n = std.ascii.toLower(nch);
+        while (hi < hay.len and std.ascii.toLower(hay[hi]) != n) hi += 1;
+        if (hi >= hay.len) return null;
+        if (last) |l| score += if (hi == l + 1) 5 else -@as(i32, @intCast(@min(hi - l, 10)));
+        if (hi == 0 or hay[hi - 1] == ' ' or hay[hi - 1] == '-' or hay[hi - 1] == '#') score += 8;
+        last = hi;
+        hi += 1;
+    }
+    return score - @as(i32, @intCast(@min(hay.len, 40)));
+}
+
+const PickItem = struct { label: []const u8, sub: []const u8 = "", kind: union(enum) { server: ?usize, channel: []const u8, command: appm.App.Command, link: usize }, score: i32 = 0 };
+
+fn pickerItems(app: *App) []PickItem {
+    const a = app.fa();
+    const q = app.overlay_input.slice();
+    var items: std.ArrayList(PickItem) = .empty;
+    switch (app.overlay) {
+        .switcher => {
+            var it = app.store.channels.map.iterator();
+            while (it.next()) |e| {
+                const ch = e.value_ptr;
+                const name = app.store.channelName(ch);
+                const srv = if (ch.server) |sid| (if (app.store.server(sid)) |s| s.name else "") else "DM";
+                if (ch.kind() == .dm and !(ch.active orelse false)) continue;
+                const label = std.fmt.allocPrint(a, "{s} {s}", .{ channelGlyph(app, ch), name }) catch continue;
+                const hay = std.fmt.allocPrint(a, "{s} {s}", .{ name, srv }) catch continue;
+                const sc = fuzzy(hay, q) orelse continue;
+                var bonus: i32 = 0;
+                if (app.store.isUnread(ch)) bonus += 3;
+                items.append(a, .{ .label = label, .sub = srv, .kind = .{ .channel = ch._id }, .score = sc + bonus }) catch {};
+            }
+            for (app.store.servers.items, 0..) |s, i| {
+                const sc = fuzzy(s.name, q) orelse continue;
+                items.append(a, .{ .label = std.fmt.allocPrint(a, "▣ {s}", .{s.name}) catch s.name, .sub = "servidor", .kind = .{ .server = i }, .score = sc + 2 }) catch {};
+            }
+        },
+        .palette => for (std.enums.values(appm.App.Command)) |cmd| {
+            const sc = fuzzy(cmd.label(), q) orelse continue;
+            items.append(a, .{ .label = cmd.label(), .kind = .{ .command = cmd }, .score = sc }) catch {};
+        },
+        .links => for (app.links.items, 0..) |l, i| {
+            items.append(a, .{ .label = l, .sub = markdown.urlHost(l), .kind = .{ .link = i }, .score = -@as(i32, @intCast(i)) }) catch {};
+        },
+        else => {},
+    }
+    if (q.len > 0 or app.overlay == .switcher) std.mem.sort(PickItem, items.items, {}, struct {
+        fn lt(_: void, x: PickItem, y: PickItem) bool {
+            return x.score > y.score;
+        }
+    }.lt);
+    return items.items;
+}
+
+fn drawPicker(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const title: []const u8 = switch (app.overlay) {
+        .switcher => "ir para…",
+        .palette => "comandos",
+        else => "links e anexos da mensagem",
+    };
+    const inner = overlayBox(app, @min(70, g.w - 4), @min(22, g.h - 4), title);
+    var y = inner.y;
+    if (app.overlay != .links) {
+        _ = g.text(inner.x, y, t.glyph(.prompt), .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+        app.overlay_input.render(g, .{ .x = inner.x + 2, .y = y, .w = inner.w - 2, .h = 1 }, .{
+            .fg = t.get(.foreground),
+            .placeholder = "digite para filtrar…",
+            .placeholder_fg = t.get(.tertiary_foreground),
+        });
+        y += 2;
+    } else g.cursor = null;
+    const items = pickerItems(app);
+    if (items.len > 0 and app.overlay_sel >= items.len) app.overlay_sel = items.len - 1;
+    const vis: usize = @intCast(@max(1, inner.y + inner.h - y));
+    const top = if (app.overlay_sel >= vis) app.overlay_sel - vis + 1 else 0;
+    for (items[@min(top, items.len)..], top..) |it, i| {
+        if (y >= inner.y + inner.h) break;
+        const sel = i == app.overlay_sel;
+        if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+        g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
+        const used = g.text(inner.x + 2, y, it.label, .{ .fg = if (sel) t.tuiColor(.selection_fg) else t.get(.foreground), .style = .{ .bold = sel }, .max = inner.w - 4 - @as(i32, @intCast(@min(width.strWidth(it.sub), 24))) });
+        _ = used;
+        if (it.sub.len > 0) _ = g.textRight(inner.x + inner.w, y, truncateCols(it.sub, 24), .{ .fg = t.get(.tertiary_foreground) });
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .list_item = i });
+        y += 1;
+    }
+    if (items.len == 0) _ = g.text(inner.x + 2, y, "nada encontrado", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+}
+
+pub fn activatePicker(app: *App) void {
+    const items = pickerItems(app);
+    if (items.len == 0) return;
+    const it = items[@min(app.overlay_sel, items.len - 1)];
+    switch (it.kind) {
+        .server => |s| {
+            app.closeOverlay();
+            app.selectServer(s);
+        },
+        .channel => |id| {
+            const dup = app.gpa.dupe(u8, id) catch return;
+            defer app.gpa.free(dup);
+            app.closeOverlay();
+            app.openChannel(dup);
+        },
+        .command => |cmd| app.runCommand(cmd),
+        .link => |i| {
+            const url = app.fa().dupe(u8, app.links.items[i]) catch return;
+            app.closeOverlay();
+            app.confirmOpenUrl(url);
+        },
+    }
+}
+
+fn drawConfirm(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    g.cursor = null;
+    const txt = app.confirm_text[0..app.confirm_len];
+    const lines = grid_mod.wrap(app.fa(), txt, 60) catch &.{};
+    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5, "confirmar");
+    for (lines, 0..) |ln, i| _ = g.text(inner.x + 1, inner.y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.foreground), .max = inner.w - 2 });
+    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "[Enter/s] sim    [Esc/n] não", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+}
+
+fn drawPrompt(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const inner = overlayBox(app, @min(72, g.w - 4), 5, app.prompt_title[0..app.prompt_title_len]);
+    _ = g.text(inner.x, inner.y, t.glyph(.prompt), .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+    app.overlay_input.render(g, .{ .x = inner.x + 2, .y = inner.y, .w = inner.w - 2, .h = 1 }, .{
+        .fg = t.get(.foreground),
+        .bg = t.tuiColor(.input_bg),
+        .placeholder_fg = t.get(.tertiary_foreground),
+    });
+    _ = g.text(inner.x, inner.y + 2, "Enter confirma · Esc cancela · Ctrl+V cola", .{ .fg = t.get(.tertiary_foreground) });
+}
+
+fn drawHelp(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    g.cursor = null;
+    const rows = [_][2][]const u8{
+        .{ "Ctrl+K", "ir para canal/DM/servidor" },
+        .{ "Ctrl+P", "paleta de comandos" },
+        .{ "F2 / Ctrl+T", "editor de temas" },
+        .{ "Alt+↑/↓", "canal anterior/próximo" },
+        .{ "Alt+Shift+↑/↓", "servidor anterior/próximo" },
+        .{ "Alt+0..9", "DMs / servidor N" },
+        .{ "Tab", "alterna entre input e mensagens" },
+        .{ "Esc", "modo NORMAL / cancela resposta/edição" },
+        .{ "Enter / Shift+Enter", "enviar / nova linha" },
+        .{ "↑ (input vazio)", "editar sua última mensagem" },
+        .{ "PgUp / PgDn", "rolar histórico" },
+        .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
+        .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
+        .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
+        .{ "Ctrl+O  /anexar", "enviar arquivo" },
+        .{ "Ctrl+M / Alt+M", "mutar microfone" },
+        .{ "Alt+D  Alt+L", "ensurdecer  sair da voz" },
+        .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
+        .{ "Ctrl+Q", "sair" },
+    };
+    const inner = overlayBox(app, 64, rows.len + 4, "atalhos");
+    for (rows, 0..) |row, i| {
+        const y = inner.y + @as(i32, @intCast(i));
+        _ = g.text(inner.x + 1, y, row[0], .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+        _ = g.text(inner.x + 24, y, row[1], .{ .fg = t.get(.foreground), .max = inner.w - 25 });
+    }
+    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "qualquer tecla fecha", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+}

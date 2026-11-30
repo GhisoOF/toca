@@ -1,0 +1,87 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    // ReleaseSafe por padrão: mantém checagem de limites e overflow em produção.
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
+    const ldc_prefix = b.option([]const u8, "libdatachannel-prefix", "prefixo onde a libdatachannel está instalada (se não estiver no sistema)");
+
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("src/c.h"), .target = target, .optimize = optimize });
+    if (ldc_prefix) |p| tc.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ p, "include" }) });
+    const libs = [_][]const u8{ "sdl2", "freetype2", "fontconfig", "opus" };
+    for (libs) |l| tc.linkSystemLibrary(l, .{});
+    const c_mod = tc.createModule();
+
+    const strip = b.option(bool, "strip", "remove símbolos de depuração (padrão: sim em release)") orelse (optimize != .debug);
+    const exe_mod = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .strip = strip,
+    });
+    exe_mod.addImport("c", c_mod);
+    for (libs) |l| exe_mod.linkSystemLibrary(l, .{});
+    if (ldc_prefix) |p| {
+        exe_mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+        exe_mod.addRPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+    }
+    exe_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
+
+    const opts = b.addOptions();
+    opts.addOption(bool, "lean_alloc", b.option(bool, "lean-alloc", "usa malloc da libc em vez do allocator seguro do std (menos RAM)") orelse false);
+    exe_mod.addOptions("build_options", opts);
+
+    const exe = b.addExecutable(.{ .name = "toca", .root_module = exe_mod });
+    b.installArtifact(exe);
+
+    const run = b.addRunArtifact(exe);
+    run.step.dependOn(b.getInstallStep());
+    run.addPassthruArgs();
+    b.step("run", "Executa o toca").dependOn(&run.step);
+
+    // ferramenta de teste da voz (precisa de um livekit-server --dev local)
+    const lib_mod = b.createModule(.{ .root_source_file = b.path("src/lib.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    lib_mod.addImport("c", c_mod);
+    const probe_mod = b.createModule(.{ .root_source_file = b.path("tests/voice_probe.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    probe_mod.addImport("toca", lib_mod);
+    for (libs) |l| probe_mod.linkSystemLibrary(l, .{});
+    if (ldc_prefix) |p| {
+        probe_mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+        probe_mod.addRPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+    }
+    probe_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
+    const probe = b.addExecutable(.{ .name = "voice-probe", .root_module = probe_mod });
+    const voice_step = b.step("voice-probe", "Compila os testes de voz (loopback e LiveKit)");
+    voice_step.dependOn(&b.addInstallArtifact(probe, .{}).step);
+
+    const loop_mod = b.createModule(.{ .root_source_file = b.path("tests/rtc_loopback.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    loop_mod.addImport("toca", lib_mod);
+    for (libs) |l| loop_mod.linkSystemLibrary(l, .{});
+    if (ldc_prefix) |p| {
+        loop_mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+        loop_mod.addRPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+    }
+    loop_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
+    const loop = b.addExecutable(.{ .name = "rtc-loopback", .root_module = loop_mod });
+    const pc_mod = b.createModule(.{ .root_source_file = b.path("tests/proto_check.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    pc_mod.addImport("toca", lib_mod);
+    for (libs) |l| pc_mod.linkSystemLibrary(l, .{});
+    if (ldc_prefix) |p| {
+        pc_mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+        pc_mod.addRPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+    }
+    pc_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
+    voice_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "proto-check", .root_module = pc_mod }), .{}).step);
+    voice_step.dependOn(&b.addInstallArtifact(loop, .{}).step);
+
+    const test_mod = b.createModule(.{
+        .root_source_file = b.path("src/tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    test_mod.addImport("c", c_mod);
+    const tests = b.addTest(.{ .root_module = test_mod });
+    b.step("test", "Testes unitários").dependOn(&b.addRunArtifact(tests).step);
+}

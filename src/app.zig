@@ -1,0 +1,1713 @@
+//! Estado da aplicação, loop principal, aplicação de eventos e teclado/mouse.
+const std = @import("std");
+const Io = std.Io;
+const c = @import("c");
+
+const theme_mod = @import("theme/theme.zig");
+const Library = @import("theme/library.zig").Library;
+const presets = @import("theme/presets.zig");
+const Color = @import("theme/color.zig").Color;
+const paths_mod = @import("util/paths.zig");
+const Queue = @import("util/queue.zig").Queue;
+const sys = @import("util/sys.zig");
+const config = @import("config.zig");
+const model = @import("net/model.zig");
+const ev = @import("events.zig");
+const Store = @import("store.zig").Store;
+const Worker = @import("worker.zig").Worker;
+const Bonfire = @import("net/bonfire.zig").Bonfire;
+const Sink = @import("net/bonfire.zig").Sink;
+const grid_mod = @import("ui/grid.zig");
+const Font = @import("ui/font.zig").Font;
+const Renderer = @import("ui/render.zig").Renderer;
+const Input = @import("ui/input.zig").Input;
+const markdown = @import("ui/markdown.zig");
+const views = @import("ui/views.zig");
+const editor = @import("ui/editor.zig");
+const voice = @import("voice/session.zig");
+
+pub const Theme = theme_mod.Theme;
+pub const Rect = grid_mod.Rect;
+
+pub const Screen = enum { boot, login, main };
+pub const Focus = enum { servers, channels, messages, input, members };
+pub const Mode = enum { normal, insert };
+
+pub const HitAction = union(enum) {
+    server: ?usize,
+    channel: []const u8,
+    message: usize,
+    input: void,
+    member: []const u8,
+    list_item: usize,
+    editor_tab: u8,
+    login_field: u8,
+};
+pub const Hit = struct { rect: Rect, action: HitAction };
+
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help };
+
+pub const ConfirmAction = union(enum) {
+    open_url: []u8,
+    delete_message: struct { channel: []u8, id: []u8 },
+    logout: void,
+    delete_preset: usize,
+};
+
+pub const PromptAction = union(enum) {
+    attach_file: void,
+    react: void,
+    status_text: void,
+    preset_save: void,
+    preset_rename: void,
+    export_toca: void,
+    export_revite: void,
+    import_file: void,
+    glyph: theme_mod.Glyph,
+    font_family: void,
+    color_hex: editor.ColorRef,
+};
+
+pub const Notice = struct { text: [200]u8 = undefined, len: usize = 0, err: bool = false, at: i64 = 0 };
+
+pub const App = struct {
+    gpa: std.mem.Allocator,
+    io: Io,
+    paths: paths_mod.Paths,
+    env: *const std.process.Environ.Map,
+
+    window: *c.SDL_Window,
+    ren: *c.SDL_Renderer,
+    font: Font,
+    renderer: Renderer,
+    grid: grid_mod.Grid,
+    frame: std.heap.ArenaAllocator,
+    hits: std.ArrayList(Hit) = .empty,
+    user_event: u32,
+
+    theme: Theme,
+    saved_theme: Theme,
+    undo: std.ArrayList(Theme) = .empty,
+    library: Library,
+    cfg_arena: std.heap.ArenaAllocator,
+    cfg: config.Config,
+
+    store: Store,
+    worker: Worker,
+    bonfire: ?*Bonfire = null,
+    events: Queue(*ev.Event),
+
+    // conexão / sessão
+    root_ws: ?[]u8 = null,
+    autumn_url: ?[]u8 = null,
+    voice_nodes: std.ArrayList([]u8) = .empty,
+    session: ?config.StoredSession = null,
+    conn_state: ev.ConnState = .offline,
+    conn_info: [96]u8 = undefined,
+    conn_info_len: usize = 0,
+
+    screen: Screen = .boot,
+    running: bool = true,
+    dirty: bool = true,
+    focused_window: bool = true,
+
+    // login
+    login_fields: [4]Input,
+    login_sel: u8 = 1,
+    login_ticket: ?[]u8 = null,
+    login_busy: bool = false,
+    login_error: [200]u8 = undefined,
+    login_error_len: usize = 0,
+
+    // principal
+    sel_server: ?usize = null, // null = DMs
+    sel_channel: ?[]u8 = null,
+    focus: Focus = .input,
+    mode: Mode = .insert,
+    input: Input,
+    reply_to: ?[]u8 = null,
+    reply_mention: bool = true,
+    editing: ?[]u8 = null,
+    msg_sel: ?usize = null,
+    scroll: i32 = 0,
+    max_scroll: i32 = 0,
+    list_sel: usize = 0,
+    member_scroll: i32 = 0,
+    chan_scroll: i32 = 0,
+    last_typing_sent: i64 = 0,
+    typing_channel: ?[]u8 = null,
+    last_ack: ?[]u8 = null,
+    notice: Notice = .{},
+    /// timestamp do último Alt+tecla: o TEXTINPUT gerado junto é ignorado
+    swallow_ts: u32 = 0,
+    blink_on: bool = true,
+    last_blink: i64 = 0,
+    nonce_counter: u64 = 0,
+    members_requested: std.StringHashMapUnmanaged(void) = .empty,
+
+    // overlays
+    overlay: OverlayKind = .none,
+    overlay_input: Input,
+    overlay_sel: usize = 0,
+    confirm: ?ConfirmAction = null,
+    confirm_text: [512]u8 = undefined,
+    confirm_len: usize = 0,
+    prompt: ?PromptAction = null,
+    prompt_title: [96]u8 = undefined,
+    prompt_title_len: usize = 0,
+    links: std.ArrayList([]u8) = .empty,
+    ed: editor.State = .{},
+
+    // voz
+    voice: ?*voice.Session = null,
+    voice_channel: ?[]u8 = null,
+    voice_muted: bool = true,
+    voice_deafened: bool = false,
+    voice_connected: bool = false,
+    voice_speaking: std.StringHashMapUnmanaged(void) = .empty,
+
+    pub fn sink(self: *App) Sink {
+        return .{ .ctx = self, .postFn = postEvent };
+    }
+
+    fn postEvent(ctx: *anyopaque, e: *ev.Event) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        self.events.push(e) catch {
+            e.destroy(self.gpa);
+            return;
+        };
+        var sdl_ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
+        sdl_ev.type = self.user_event;
+        _ = c.SDL_PushEvent(&sdl_ev);
+    }
+
+    // ================================================================ init
+
+    pub fn create(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, p: paths_mod.Paths) !*App {
+        // a config precisa ser lida antes do SDL_Init (escolha do renderizador)
+        var loaded = config.load(gpa, io, &p);
+        const use_gpu = std.mem.eql(u8, loaded.cfg.renderer, "gpu");
+        if (!use_gpu) _ = c.SDL_SetHint(c.SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+        if (c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_EVENTS) != 0) {
+            std.log.err("SDL_Init: {s}", .{c.SDL_GetError()});
+            return error.SdlInit;
+        }
+        _ = c.SDL_SetHint(c.SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
+        _ = c.SDL_SetHint(c.SDL_HINT_IME_SHOW_UI, "1");
+        _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "0");
+
+        const self = try gpa.create(App);
+        errdefer gpa.destroy(self);
+        const th = config.loadTheme(gpa, io, &p);
+
+        const window = c.SDL_CreateWindow("toca", c.SDL_WINDOWPOS_UNDEFINED, c.SDL_WINDOWPOS_UNDEFINED, 1280, 800, c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_ALLOW_HIGHDPI) orelse return error.SdlWindow;
+        c.SDL_SetWindowMinimumSize(window, 480, 320);
+        // Renderização por software é o padrão: para uma grade de texto é rápida
+        // o bastante e evita carregar a pilha OpenGL inteira (~100 MB de RAM).
+        const ren = (if (use_gpu) c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_ACCELERATED | c.SDL_RENDERER_PRESENTVSYNC) else null) orelse
+            c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_SOFTWARE) orelse return error.SdlRenderer;
+
+        const user_event = c.SDL_RegisterEvents(1);
+        self.* = .{
+            .gpa = gpa,
+            .io = io,
+            .paths = p,
+            .env = env,
+            .window = window,
+            .ren = ren,
+            .font = undefined,
+            .renderer = undefined,
+            .grid = .init(gpa),
+            .frame = .init(gpa),
+            .user_event = user_event,
+            .theme = th,
+            .saved_theme = th,
+            .library = .init(gpa, io, p.themes),
+            .cfg_arena = loaded.arena,
+            .cfg = loaded.cfg,
+            .store = .init(gpa),
+            .worker = undefined,
+            .events = .init(gpa, io),
+            .login_fields = .{ .init(gpa), .init(gpa), .init(gpa), .init(gpa) },
+            .input = .init(gpa),
+            .overlay_input = .init(gpa),
+        };
+        _ = &loaded;
+        self.login_fields[2].mask = true;
+        self.login_fields[0].set(self.cfg.instance);
+        if (self.cfg.email) |e| self.login_fields[1].set(e);
+        self.input.max_bytes = 2000 * 4;
+        self.library.reload() catch {};
+        try self.loadFont();
+        self.renderer = .{ .ren = ren, .font = &self.font };
+        self.applyOpacity();
+
+        self.worker.init(gpa, io, self.cfg.instance, self.sink());
+        self.worker.api.useEnvProxies(self.cfg_arena.allocator(), env);
+        if (self.cfg.ca_file) |ca| self.worker.api.addCaFile(ca) catch |err| {
+            std.log.warn("não consegui carregar ca_file {s}: {s}", .{ ca, @errorName(err) });
+        };
+        try self.worker.start();
+        self.session = config.loadSession(gpa, io, &p);
+        self.submitSimple(.{ .root_config = {} });
+        c.SDL_StartTextInput();
+        return self;
+    }
+
+    pub fn destroy(self: *App) void {
+        const g = self.gpa;
+        self.leaveVoice();
+        if (self.bonfire) |b| {
+            b.shutdown();
+            g.destroy(b);
+        }
+        self.worker.shutdown();
+        while (self.events.tryPop()) |e| e.destroy(g);
+        self.events.deinit();
+        self.saveState();
+        self.store.deinit();
+        self.library.deinit();
+        self.undo.deinit(g);
+        self.font.deinit();
+        self.grid.deinit();
+        self.frame.deinit();
+        self.hits.deinit(g);
+        for (&self.login_fields) |*f| f.deinit();
+        self.input.deinit();
+        self.overlay_input.deinit();
+        self.clearLinks();
+        self.links.deinit(g);
+        if (self.session) |*s| s.deinit();
+        inline for (.{ "sel_channel", "reply_to", "editing", "typing_channel", "last_ack", "login_ticket", "root_ws", "autumn_url", "voice_channel" }) |f| {
+            if (@field(self, f)) |x| g.free(x);
+        }
+        for (self.voice_nodes.items) |n| g.free(n);
+        self.voice_nodes.deinit(g);
+        var it = self.members_requested.iterator();
+        while (it.next()) |e| g.free(e.key_ptr.*);
+        self.members_requested.deinit(g);
+        self.clearSpeaking();
+        self.voice_speaking.deinit(g);
+        self.freeConfirm();
+        self.cfg_arena.deinit();
+        c.SDL_DestroyRenderer(self.ren);
+        c.SDL_DestroyWindow(self.window);
+        c.SDL_Quit();
+        g.destroy(self);
+    }
+
+    fn saveState(self: *App) void {
+        config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch |e| std.log.warn("salvar tema: {s}", .{@errorName(e)});
+        const a = self.cfg_arena.allocator();
+        if (self.sel_channel) |ch| self.cfg.last_channel = a.dupe(u8, ch) catch null;
+        config.save(self.gpa, self.io, &self.paths, self.cfg) catch |e| std.log.warn("salvar config: {s}", .{@errorName(e)});
+    }
+
+    pub fn loadFont(self: *App) !void {
+        var ww: c_int = 0;
+        var wh: c_int = 0;
+        var ow: c_int = 0;
+        var oh: c_int = 0;
+        c.SDL_GetWindowSize(self.window, &ww, &wh);
+        _ = c.SDL_GetRendererOutputSize(self.ren, &ow, &oh);
+        const scale: f32 = if (ww > 0) @as(f32, @floatFromInt(ow)) / @as(f32, @floatFromInt(ww)) else 1;
+        const px: u32 = @intFromFloat(@round(@as(f32, @floatFromInt(self.theme.font.size)) * scale));
+        self.font = Font.init(self.gpa, self.ren, self.theme.font.family.slice(), px, self.theme.font.line_height) catch |err| blk: {
+            std.log.warn("fonte '{s}' falhou ({s}); usando monospace", .{ self.theme.font.family.slice(), @errorName(err) });
+            break :blk try Font.init(self.gpa, self.ren, "monospace", px, self.theme.font.line_height);
+        };
+    }
+
+    pub fn reloadFont(self: *App) void {
+        self.font.deinit();
+        self.loadFont() catch @panic("nenhuma fonte monoespaçada disponível");
+        self.renderer.font = &self.font;
+        self.dirty = true;
+    }
+
+    pub fn applyOpacity(self: *App) void {
+        _ = c.SDL_SetWindowOpacity(self.window, @as(f32, @floatFromInt(self.theme.layout.opacity)) / 100.0);
+    }
+
+    // ================================================================ loop
+
+    pub fn run(self: *App) void {
+        var e: c.SDL_Event = undefined;
+        while (self.running) {
+            const timeout: c_int = if (self.theme.layout.cursor_blink and self.screen != .boot) 530 else 1000;
+            if (c.SDL_WaitEventTimeout(&e, timeout) != 0) {
+                self.handleSdl(&e);
+                while (c.SDL_PollEvent(&e) != 0) self.handleSdl(&e);
+            }
+            while (self.events.tryPop()) |ne| {
+                self.applyEvent(ne);
+                ne.destroy(self.gpa);
+                self.dirty = true;
+            }
+            const t = sys.monoMs();
+            if (self.theme.layout.cursor_blink and t - self.last_blink >= 530) {
+                self.blink_on = !self.blink_on;
+                self.last_blink = t;
+                self.dirty = true;
+            }
+            // expiração de "digitando…"
+            if (self.screen == .main and @mod(t, 1000) < 600) self.dirty = true;
+            if (self.dirty) {
+                self.render();
+                self.dirty = false;
+            }
+        }
+    }
+
+    fn render(self: *App) void {
+        _ = self.frame.reset(.retain_capacity);
+        self.hits.clearRetainingCapacity();
+        var ow: c_int = 0;
+        var oh: c_int = 0;
+        _ = c.SDL_GetRendererOutputSize(self.ren, &ow, &oh);
+        const cols = @divTrunc(ow, self.font.cell_w);
+        const rows = @divTrunc(oh, self.font.cell_h);
+        self.renderer.pad_x = @divTrunc(ow - cols * self.font.cell_w, 2);
+        self.renderer.pad_y = @divTrunc(oh - rows * self.font.cell_h, 2);
+        self.grid.resize(cols, rows) catch return;
+        const bg = self.theme.get(.background);
+        self.grid.clear(bg);
+        views.draw(self);
+        const show_cursor = self.blink_on or !self.theme.layout.cursor_blink;
+        self.renderer.draw(&self.grid, bg, show_cursor, self.theme.layout.cursor, self.theme.tuiColor(.cursor));
+    }
+
+    pub fn addHit(self: *App, r: Rect, a: HitAction) void {
+        self.hits.append(self.gpa, .{ .rect = r, .action = a }) catch {};
+    }
+
+    pub fn fa(self: *App) std.mem.Allocator {
+        return self.frame.allocator();
+    }
+
+    pub fn setNotice(self: *App, comptime fmt: []const u8, args: anytype, err: bool) void {
+        const s = std.fmt.bufPrint(&self.notice.text, fmt, args) catch self.notice.text[0..0];
+        self.notice.len = s.len;
+        self.notice.err = err;
+        self.notice.at = sys.monoMs();
+        self.dirty = true;
+    }
+
+    pub fn noticeText(self: *const App) ?[]const u8 {
+        if (self.notice.len == 0) return null;
+        if (sys.monoMs() - self.notice.at > 8000) return null;
+        return self.notice.text[0..self.notice.len];
+    }
+
+    // ================================================================ jobs
+
+    fn submitSimple(self: *App, k: @import("worker.zig").Job.Kind) void {
+        const j = self.worker.newJob() catch return;
+        j.kind = k;
+        self.worker.submit(j);
+    }
+
+    fn submitWith(self: *App, comptime f: fn (*@import("worker.zig").Job, anytype) anyerror!void, args: anytype) void {
+        const j = self.worker.newJob() catch return;
+        f(j, args) catch {
+            j.arena.deinit();
+            self.gpa.destroy(j);
+            return;
+        };
+        self.worker.submit(j);
+    }
+
+    pub fn requestHistory(self: *App, channel: []const u8, before: ?[]const u8) void {
+        const cm = self.store.channelMessages(channel) catch return;
+        if (cm.loading) return;
+        cm.loading = true;
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .history = .{
+            .channel = a.dupe(u8, channel) catch return,
+            .before = if (before) |b| a.dupe(u8, b) catch null else null,
+        } };
+        self.worker.submit(j);
+    }
+
+    fn requestMembers(self: *App, server: []const u8) void {
+        if (self.members_requested.contains(server)) return;
+        const key = self.gpa.dupe(u8, server) catch return;
+        self.members_requested.put(self.gpa, key, {}) catch {
+            self.gpa.free(key);
+            return;
+        };
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .members = j.alloc().dupe(u8, server) catch return };
+        self.worker.submit(j);
+    }
+
+    fn ack(self: *App) void {
+        const ch_id = self.sel_channel orelse return;
+        const cm = self.store.messages.get(ch_id) orelse return;
+        if (cm.list.items.len == 0) return;
+        const last = cm.list.items[cm.list.items.len - 1];
+        if (last.pending) return;
+        if (self.last_ack) |la| if (std.mem.eql(u8, la, last._id)) return;
+        if (self.last_ack) |la| self.gpa.free(la);
+        self.last_ack = self.gpa.dupe(u8, last._id) catch null;
+        self.store.markRead(ch_id, last._id) catch {};
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .ack = .{ .channel = a.dupe(u8, ch_id) catch return, .id = a.dupe(u8, last._id) catch return } };
+        self.worker.submit(j);
+    }
+
+    // ================================================================ eventos
+
+    fn applyEvent(self: *App, e: *ev.Event) void {
+        const now = sys.nowMs();
+        switch (e.kind) {
+            .root_config => |rc| {
+                if (self.root_ws) |x| self.gpa.free(x);
+                self.root_ws = self.gpa.dupe(u8, rc.ws) catch null;
+                if (self.autumn_url) |x| self.gpa.free(x);
+                self.autumn_url = if (rc.features.autumn.enabled) self.gpa.dupe(u8, rc.features.autumn.url) catch null else null;
+                for (self.voice_nodes.items) |n| self.gpa.free(n);
+                self.voice_nodes.clearRetainingCapacity();
+                if (rc.features.livekit.enabled) for (rc.features.livekit.nodes) |n| {
+                    self.voice_nodes.append(self.gpa, self.gpa.dupe(u8, n.name) catch continue) catch {};
+                };
+                if (self.autumn_url) |u| {
+                    const j = self.worker.newJob() catch return;
+                    j.kind = .{ .set_autumn = j.alloc().dupe(u8, u) catch return };
+                    self.worker.submit(j);
+                }
+                if (self.session) |s| {
+                    self.startSession(s.session.token, s.session.user_id);
+                } else {
+                    self.screen = .login;
+                }
+            },
+            .login_ok => |s| {
+                self.login_busy = false;
+                config.saveSession(self.gpa, self.io, &self.paths, s) catch |err| {
+                    self.setNotice("não consegui salvar a sessão: {s}", .{@errorName(err)}, true);
+                };
+                if (self.session) |*old| old.deinit();
+                self.session = config.loadSession(self.gpa, self.io, &self.paths);
+                for (self.login_fields[2..]) |*f| f.wipe();
+                const a = self.cfg_arena.allocator();
+                self.cfg.email = a.dupe(u8, self.login_fields[1].slice()) catch null;
+                self.startSession(s.token, s.user_id);
+            },
+            .login_mfa => |m| {
+                self.login_busy = false;
+                if (self.login_ticket) |t| self.gpa.free(t);
+                self.login_ticket = self.gpa.dupe(u8, m.ticket) catch null;
+                self.login_sel = 3;
+                self.setLoginError("digite o código do app autenticador (ou um código de recuperação)");
+            },
+            .login_failed => |msg| {
+                self.login_busy = false;
+                self.setLoginError(msg);
+            },
+            .session_invalid => {
+                self.setNotice("sessão expirada — faça login de novo", .{}, true);
+                self.logoutLocal();
+            },
+            .conn => |s| {
+                self.conn_state = s.state;
+                const n = @min(s.info.len, self.conn_info.len);
+                @memcpy(self.conn_info[0..n], s.info[0..n]);
+                self.conn_info_len = n;
+            },
+            .ready => {
+                self.store.apply(&e.kind, now) catch {};
+                self.screen = .main;
+                self.restoreSelection();
+            },
+            .notice => |n| self.setNotice("{s}", .{n.text}, n.err),
+            .send_failed => |f| {
+                self.store.apply(&e.kind, now) catch {};
+                self.setNotice("falha ao enviar: {s}", .{f.reason}, true);
+            },
+            .history => |h| {
+                self.store.apply(&e.kind, now) catch {};
+                if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel) and h.before == null) self.ack();
+            },
+            .message => |m| {
+                const mentioned = blk: {
+                    for (m.mentions orelse &.{}) |u| if (std.mem.eql(u8, u, self.store.self_id)) break :blk true;
+                    break :blk false;
+                };
+                self.store.apply(&e.kind, now) catch {};
+                const here = if (self.sel_channel) |ch| std.mem.eql(u8, ch, m.channel) else false;
+                if (here and self.focused_window) self.ack();
+                if (mentioned and (!here or !self.focused_window) and self.cfg.flash_on_mention) {
+                    _ = c.SDL_FlashWindow(self.window, c.SDL_FLASH_UNTIL_FOCUSED);
+                }
+                if (here and self.msg_sel != null) self.msg_sel = self.msg_sel.? + 1;
+            },
+            .dm_opened => |ch| {
+                self.store.apply(&e.kind, now) catch {};
+                self.sel_server = null;
+                self.openChannel(ch._id);
+            },
+            .voice_token => |vt| self.startVoice(vt.channel, vt.token.url, vt.token.token),
+            .voice_status => |vs| {
+                self.voice_connected = vs.connected;
+                if (vs.info.len > 0) self.setNotice("voz: {s}", .{vs.info}, !vs.connected);
+                if (!vs.connected) self.leaveVoice();
+            },
+            .voice_speaking => |sp| {
+                if (sp.speaking) {
+                    if (!self.voice_speaking.contains(sp.identity)) {
+                        const k = self.gpa.dupe(u8, sp.identity) catch return;
+                        self.voice_speaking.put(self.gpa, k, {}) catch self.gpa.free(k);
+                    }
+                } else if (self.voice_speaking.fetchRemove(sp.identity)) |kv| self.gpa.free(kv.key);
+            },
+            else => self.store.apply(&e.kind, now) catch {},
+        }
+    }
+
+    fn setLoginError(self: *App, s: []const u8) void {
+        const n = @min(s.len, self.login_error.len);
+        @memcpy(self.login_error[0..n], s[0..n]);
+        self.login_error_len = n;
+    }
+
+    fn startSession(self: *App, token: []const u8, user_id: []const u8) void {
+        self.store.setSelf(user_id) catch {};
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .set_token = j.alloc().dupe(u8, token) catch return };
+        self.worker.submit(j);
+        if (self.bonfire) |b| {
+            b.shutdown();
+            self.gpa.destroy(b);
+            self.bonfire = null;
+        }
+        const ws = self.root_ws orelse return;
+        const b = self.gpa.create(Bonfire) catch return;
+        b.init(self.gpa, self.io, self.sink()) catch {
+            self.gpa.destroy(b);
+            return;
+        };
+        b.start(ws, token) catch {
+            self.gpa.destroy(b);
+            return;
+        };
+        self.bonfire = b;
+        self.screen = .boot;
+    }
+
+    fn logoutLocal(self: *App) void {
+        self.leaveVoice();
+        if (self.bonfire) |b| {
+            b.shutdown();
+            self.gpa.destroy(b);
+            self.bonfire = null;
+        }
+        config.deleteSession(self.io, &self.paths);
+        if (self.session) |*s| s.deinit();
+        self.session = null;
+        self.submitSimple(.{ .set_token = null });
+        self.store.clear();
+        if (self.sel_channel) |x| self.gpa.free(x);
+        self.sel_channel = null;
+        self.screen = .login;
+        self.conn_state = .offline;
+    }
+
+    fn restoreSelection(self: *App) void {
+        if (self.sel_channel) |ch| if (self.store.channels.get(ch) != null) {
+            const dup = self.gpa.dupe(u8, ch) catch return;
+            defer self.gpa.free(dup);
+            self.openChannel(dup);
+            return;
+        };
+        if (self.cfg.last_channel) |ch| if (self.store.channels.get(ch)) |chan| {
+            if (chan.server) |sid| self.sel_server = self.store.serverIndex(sid);
+            self.openChannel(ch);
+            return;
+        };
+        if (self.store.servers.items.len > 0) {
+            self.selectServer(0);
+        } else self.selectServer(null);
+    }
+
+    // ================================================================ navegação
+
+    pub fn currentServer(self: *App) ?*model.StoredServer {
+        const i = self.sel_server orelse return null;
+        if (i >= self.store.servers.items.len) return null;
+        return &self.store.servers.items[i];
+    }
+
+    pub fn currentChannel(self: *App) ?*model.Channel {
+        const id = self.sel_channel orelse return null;
+        return self.store.channels.get(id);
+    }
+
+    pub fn selectServer(self: *App, idx: ?usize) void {
+        self.sel_server = idx;
+        self.chan_scroll = 0;
+        self.member_scroll = 0;
+        if (idx) |i| {
+            if (i >= self.store.servers.items.len) return;
+            const s = &self.store.servers.items[i];
+            self.requestMembers(s._id);
+            // primeiro canal de texto
+            var tmp = std.heap.ArenaAllocator.init(self.gpa);
+            defer tmp.deinit();
+            const rows = self.store.serverChannelRows(tmp.allocator(), s) catch return;
+            for (rows) |r| switch (r) {
+                .channel => |ch| if (ch.kind() == .text) {
+                    self.openChannel(ch._id);
+                    return;
+                },
+                else => {},
+            };
+        } else {
+            var tmp = std.heap.ArenaAllocator.init(self.gpa);
+            defer tmp.deinit();
+            const dms = self.store.directChannels(tmp.allocator()) catch return;
+            if (dms.len > 0) self.openChannel(dms[0]._id);
+        }
+    }
+
+    pub fn openChannel(self: *App, id: []const u8) void {
+        const ch = self.store.channels.get(id) orelse return;
+        if (ch.kind() == .voice) {
+            self.joinVoice(id);
+            return;
+        }
+        if (self.sel_channel) |old| {
+            if (std.mem.eql(u8, old, id)) return;
+            self.stopTyping();
+            self.gpa.free(old);
+        }
+        self.sel_channel = self.gpa.dupe(u8, id) catch null;
+        if (ch.server) |sid| self.sel_server = self.store.serverIndex(sid);
+        self.scroll = 0;
+        self.msg_sel = null;
+        self.cancelReplyEdit();
+        const cm = self.store.channelMessages(id) catch return;
+        if (!cm.loaded) self.requestHistory(id, null) else self.ack();
+        c.SDL_SetWindowTitle(self.window, self.titleZ());
+        self.dirty = true;
+    }
+
+    fn titleZ(self: *App) [*:0]const u8 {
+        const ch = self.currentChannel() orelse return "toca";
+        const b = self.fa().allocSentinel(u8, 0, 0) catch return "toca";
+        _ = b;
+        const name = self.store.channelName(ch);
+        const s = std.fmt.allocPrintSentinel(self.fa(), "toca — {s}", .{name}, 0) catch return "toca";
+        return s.ptr;
+    }
+
+    /// Lista "plana" de canais navegáveis do contexto atual.
+    pub fn channelList(self: *App, a: std.mem.Allocator) []*model.Channel {
+        var out: std.ArrayList(*model.Channel) = .empty;
+        if (self.currentServer()) |s| {
+            const rows = self.store.serverChannelRows(a, s) catch return &.{};
+            for (rows) |r| switch (r) {
+                .channel => |ch| out.append(a, ch) catch {},
+                else => {},
+            };
+        } else {
+            return self.store.directChannels(a) catch &.{};
+        }
+        return out.items;
+    }
+
+    fn moveChannel(self: *App, delta: i32) void {
+        var tmp = std.heap.ArenaAllocator.init(self.gpa);
+        defer tmp.deinit();
+        const list = self.channelList(tmp.allocator());
+        if (list.len == 0) return;
+        var cur: i32 = 0;
+        if (self.sel_channel) |id| for (list, 0..) |ch, i| if (std.mem.eql(u8, ch._id, id)) {
+            cur = @intCast(i);
+        };
+        var next = cur;
+        var tries: usize = 0;
+        while (tries < list.len) : (tries += 1) {
+            next = @mod(next + delta, @as(i32, @intCast(list.len)));
+            if (list[@intCast(next)].kind() != .voice) break;
+        }
+        self.openChannel(list[@intCast(next)]._id);
+    }
+
+    fn moveServer(self: *App, delta: i32) void {
+        const n: i32 = @intCast(self.store.servers.items.len + 1); // +1 = DMs
+        var cur: i32 = if (self.sel_server) |i| @as(i32, @intCast(i)) + 1 else 0;
+        cur = @mod(cur + delta, n);
+        self.selectServer(if (cur == 0) null else @intCast(cur - 1));
+    }
+
+    // ================================================================ mensagens
+
+    pub fn currentMessages(self: *App) []model.Message {
+        const id = self.sel_channel orelse return &.{};
+        const cm = self.store.messages.get(id) orelse return &.{};
+        return cm.list.items;
+    }
+
+    /// Mensagem selecionada (msg_sel conta a partir da mais recente).
+    pub fn selectedMessage(self: *App) ?*model.Message {
+        const s = self.msg_sel orelse return null;
+        const list = self.currentMessages();
+        if (s >= list.len) return null;
+        return &list[list.len - 1 - s];
+    }
+
+    fn cancelReplyEdit(self: *App) void {
+        if (self.reply_to) |r| self.gpa.free(r);
+        self.reply_to = null;
+        if (self.editing) |r| {
+            self.gpa.free(r);
+            self.input.wipe();
+        }
+        self.editing = null;
+    }
+
+    fn stopTyping(self: *App) void {
+        if (self.typing_channel) |tc| {
+            if (self.bonfire) |b| if (self.cfg.send_typing) b.endTyping(tc);
+            self.gpa.free(tc);
+            self.typing_channel = null;
+        }
+    }
+
+    fn noteTyping(self: *App) void {
+        if (!self.cfg.send_typing) return;
+        const ch = self.sel_channel orelse return;
+        const b = self.bonfire orelse return;
+        const t = sys.monoMs();
+        if (t - self.last_typing_sent < 2500) return;
+        self.last_typing_sent = t;
+        b.beginTyping(ch);
+        if (self.typing_channel == null) self.typing_channel = self.gpa.dupe(u8, ch) catch null;
+    }
+
+    fn newNonce(self: *App, buf: []u8) []const u8 {
+        var r: [10]u8 = undefined;
+        self.io.random(&r);
+        self.nonce_counter += 1;
+        var hex: [20]u8 = undefined;
+        for (r, 0..) |b, i| {
+            hex[i * 2] = "0123456789ABCDEF"[b >> 4];
+            hex[i * 2 + 1] = "0123456789ABCDEF"[b & 15];
+        }
+        return std.fmt.bufPrint(buf, "toca{s}", .{hex[0..20]}) catch "toca";
+    }
+
+    pub fn sendInput(self: *App) void {
+        const text = std.mem.trim(u8, self.input.slice(), " \n\t");
+        const ch = self.sel_channel orelse return;
+        if (text.len == 0) return;
+        if (self.editing) |id| {
+            const j = self.worker.newJob() catch return;
+            const a = j.alloc();
+            j.kind = .{ .edit = .{ .channel = a.dupe(u8, ch) catch return, .id = a.dupe(u8, id) catch return, .content = a.dupe(u8, text) catch return } };
+            self.worker.submit(j);
+            self.cancelReplyEdit();
+            self.input.wipe();
+            return;
+        }
+        // comandos locais
+        if (std.mem.startsWith(u8, text, "/")) {
+            if (self.slashCommand(text)) {
+                self.input.wipe();
+                return;
+            }
+        }
+        var nb: [32]u8 = undefined;
+        const nonce = self.newNonce(&nb);
+        // mostra na hora como pendente
+        self.store.insertMessage(.{ ._id = nonce, .channel = ch, .author = self.store.self_id, .content = text, .pending = true }) catch {};
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .send = .{
+            .channel = a.dupe(u8, ch) catch return,
+            .content = a.dupe(u8, text) catch return,
+            .nonce = a.dupe(u8, nonce) catch return,
+            .reply = if (self.reply_to) |r| .{ .id = a.dupe(u8, r) catch return, .mention = self.reply_mention } else null,
+            .file = null,
+        } };
+        self.worker.submit(j);
+        self.input.wipe();
+        self.cancelReplyEdit();
+        self.stopTyping();
+        self.scroll = 0;
+        self.msg_sel = null;
+    }
+
+    fn slashCommand(self: *App, text: []const u8) bool {
+        var it = std.mem.tokenizeScalar(u8, text[1..], ' ');
+        const cmd = it.next() orelse return false;
+        const rest = std.mem.trim(u8, it.rest(), " ");
+        if (std.mem.eql(u8, cmd, "anexar") or std.mem.eql(u8, cmd, "upload")) {
+            if (rest.len == 0) {
+                self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/");
+            } else self.attachFile(rest);
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "status")) {
+            self.setStatus(if (rest.len > 0) rest else "Online", null);
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "tema")) {
+            if (rest.len > 0) if (self.library.find(rest)) |i| self.applyTheme(self.library.entries.items[i].theme, true);
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "shrug")) {
+            self.input.set("¯\\_(ツ)_/¯");
+            return false;
+        }
+        return false;
+    }
+
+    pub fn attachFile(self: *App, raw_path: []const u8) void {
+        const ch = self.sel_channel orelse return;
+        const path = paths_mod.expandUser(self.fa(), self.paths.home, raw_path) catch {
+            self.setNotice("caminho inválido", .{}, true);
+            return;
+        };
+        var nb: [32]u8 = undefined;
+        const nonce = self.newNonce(&nb);
+        const caption = std.mem.trim(u8, self.input.slice(), " \n");
+        self.store.insertMessage(.{ ._id = nonce, .channel = ch, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = &.{.{ ._id = "", .filename = std.fs.path.basename(path) }} }) catch {};
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .send = .{
+            .channel = a.dupe(u8, ch) catch return,
+            .content = a.dupe(u8, caption) catch return,
+            .nonce = a.dupe(u8, nonce) catch return,
+            .reply = null,
+            .file = a.dupe(u8, path) catch return,
+        } };
+        self.worker.submit(j);
+        self.input.wipe();
+        self.setNotice("enviando {s}…", .{std.fs.path.basename(path)}, false);
+    }
+
+    pub fn setStatus(self: *App, presence: []const u8, text: ?[]const u8) void {
+        const valid = [_][]const u8{ "Online", "Idle", "Focus", "Busy", "Invisible" };
+        var p: []const u8 = "Online";
+        for (valid) |v| if (std.ascii.eqlIgnoreCase(v, presence)) {
+            p = v;
+        };
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .status = .{ .presence = a.dupe(u8, p) catch return, .text = if (text) |t| a.dupe(u8, t) catch null else null } };
+        self.worker.submit(j);
+    }
+
+    fn react(self: *App, emoji: []const u8) void {
+        const m = self.selectedMessage() orelse return;
+        const e = std.mem.trim(u8, emoji, " :");
+        if (e.len == 0 or e.len > 64) return;
+        // :nome: de emoji do servidor -> id
+        var target = e;
+        var it = self.store.emojis.map.iterator();
+        while (it.next()) |x| if (std.mem.eql(u8, x.value_ptr.*, e)) {
+            target = x.key_ptr.*;
+        };
+        var have = false;
+        for (m.reactions) |r| if (std.mem.eql(u8, r.emoji, target)) for (r.users) |u| if (std.mem.eql(u8, u, self.store.self_id)) {
+            have = true;
+        };
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .react = .{ .channel = a.dupe(u8, m.channel) catch return, .id = a.dupe(u8, m._id) catch return, .emoji = a.dupe(u8, target) catch return, .add = !have } };
+        self.worker.submit(j);
+    }
+
+    fn startEditLast(self: *App) void {
+        const list = self.currentMessages();
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            const m = list[i];
+            if (std.mem.eql(u8, m.author, self.store.self_id) and !m.pending and m.system == null) {
+                self.msg_sel = list.len - 1 - i;
+                self.startEdit();
+                return;
+            }
+        }
+    }
+
+    fn startEdit(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        if (!std.mem.eql(u8, m.author, self.store.self_id) or m.pending) return;
+        self.cancelReplyEdit();
+        self.editing = self.gpa.dupe(u8, m._id) catch return;
+        self.input.set(m.content orelse "");
+        self.focusInput();
+    }
+
+    fn startReply(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        if (m.pending) return;
+        self.cancelReplyEdit();
+        self.reply_to = self.gpa.dupe(u8, m._id) catch return;
+        self.reply_mention = true;
+        self.focusInput();
+    }
+
+    fn focusInput(self: *App) void {
+        self.focus = .input;
+        self.mode = .insert;
+    }
+
+    fn openLinks(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        self.clearLinks();
+        const a = self.fa();
+        if (m.content) |ct| {
+            const l = markdown.collectLinks(a, ct) catch &.{};
+            for (l) |u| self.links.append(self.gpa, self.gpa.dupe(u8, u) catch continue) catch {};
+        }
+        if (self.autumn_url) |au| for (m.attachments orelse &.{}) |f| {
+            if (f._id.len == 0) continue;
+            const u = std.fmt.allocPrint(self.gpa, "{s}/{s}/{s}", .{ std.mem.trimEnd(u8, au, "/"), f.tag, f._id }) catch continue;
+            self.links.append(self.gpa, u) catch self.gpa.free(u);
+        };
+        if (self.links.items.len == 0) {
+            self.setNotice("nenhum link ou anexo nessa mensagem", .{}, false);
+            return;
+        }
+        self.openOverlay(.links);
+    }
+
+    fn clearLinks(self: *App) void {
+        for (self.links.items) |l| self.gpa.free(l);
+        self.links.clearRetainingCapacity();
+    }
+
+    fn copySelected(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        const s = std.fmt.allocPrintSentinel(self.fa(), "{s}", .{m.content orelse ""}, 0) catch return;
+        _ = c.SDL_SetClipboardText(s.ptr);
+        self.setNotice("mensagem copiada", .{}, false);
+    }
+
+    // ================================================================ voz
+
+    fn joinVoice(self: *App, channel: []const u8) void {
+        if (self.voice_channel) |vc| if (std.mem.eql(u8, vc, channel)) return;
+        self.leaveVoice();
+        self.voice_channel = self.gpa.dupe(u8, channel) catch return;
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .join_call = .{
+            .channel = a.dupe(u8, channel) catch return,
+            .node = if (self.voice_nodes.items.len > 0) a.dupe(u8, self.voice_nodes.items[0]) catch null else null,
+        } };
+        self.worker.submit(j);
+        self.setNotice("entrando na voz…", .{}, false);
+    }
+
+    fn startVoice(self: *App, channel: []const u8, url: []const u8, token: []const u8) void {
+        const vc = self.voice_channel orelse return;
+        if (!std.mem.eql(u8, vc, channel)) return;
+        self.voice_muted = self.cfg.join_muted;
+        self.voice_deafened = false;
+        self.voice = voice.Session.create(self.gpa, self.io, self.sink(), url, token, .{
+            .muted = self.voice_muted,
+            .mic_gain = self.cfg.mic_gain,
+            .out_volume = self.cfg.out_volume,
+        }) catch |err| {
+            self.setNotice("voz indisponível: {s}", .{@errorName(err)}, true);
+            self.leaveVoice();
+            return;
+        };
+    }
+
+    pub fn leaveVoice(self: *App) void {
+        if (self.voice) |v| v.destroy();
+        self.voice = null;
+        self.voice_connected = false;
+        if (self.voice_channel) |vc| self.gpa.free(vc);
+        self.voice_channel = null;
+        self.clearSpeaking();
+    }
+
+    fn clearSpeaking(self: *App) void {
+        var it = self.voice_speaking.iterator();
+        while (it.next()) |e| self.gpa.free(e.key_ptr.*);
+        self.voice_speaking.clearRetainingCapacity();
+    }
+
+    pub fn toggleMute(self: *App) void {
+        self.voice_muted = !self.voice_muted;
+        if (self.voice) |v| v.setMuted(self.voice_muted);
+        self.setNotice("microfone {s}", .{if (self.voice_muted) "mutado" else "aberto"}, false);
+    }
+
+    pub fn toggleDeafen(self: *App) void {
+        self.voice_deafened = !self.voice_deafened;
+        if (self.voice) |v| v.setDeafened(self.voice_deafened);
+        if (self.voice_deafened and !self.voice_muted) self.toggleMute();
+    }
+
+    // ================================================================ temas
+
+    pub fn pushUndo(self: *App) void {
+        if (self.undo.items.len >= 32) _ = self.undo.orderedRemove(0);
+        self.undo.append(self.gpa, self.theme) catch {};
+    }
+
+    pub fn popUndo(self: *App) void {
+        const t = self.undo.pop() orelse return;
+        self.applyTheme(t, false);
+    }
+
+    /// Troca o tema ativo (recarrega a fonte se mudou).
+    pub fn applyTheme(self: *App, t: Theme, undoable: bool) void {
+        if (undoable) self.pushUndo();
+        const font_changed = !std.mem.eql(u8, t.font.family.slice(), self.theme.font.family.slice()) or
+            t.font.size != self.theme.font.size or t.font.line_height != self.theme.font.line_height;
+        const opacity_changed = t.layout.opacity != self.theme.layout.opacity;
+        self.theme = t;
+        if (font_changed) self.reloadFont();
+        if (opacity_changed) self.applyOpacity();
+        self.dirty = true;
+    }
+
+    pub fn themeModified(self: *const App) bool {
+        return !std.mem.eql(u8, std.mem.asBytes(&self.theme), std.mem.asBytes(&self.saved_theme));
+    }
+
+    // ================================================================ overlays
+
+    pub fn openOverlay(self: *App, k: OverlayKind) void {
+        self.overlay = k;
+        self.overlay_input.wipe();
+        self.overlay_sel = 0;
+        self.dirty = true;
+    }
+
+    pub fn closeOverlay(self: *App) void {
+        if (self.overlay == .editor) {
+            config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch {};
+        }
+        self.overlay = .none;
+        self.overlay_input.wipe();
+        self.freeConfirm();
+        self.prompt = null;
+        self.dirty = true;
+    }
+
+    pub fn openConfirm(self: *App, action: ConfirmAction, comptime fmt: []const u8, args: anytype) void {
+        self.freeConfirm();
+        self.confirm = action;
+        const s = std.fmt.bufPrint(&self.confirm_text, fmt, args) catch self.confirm_text[0..0];
+        self.confirm_len = s.len;
+        self.overlay = .confirm;
+        self.dirty = true;
+    }
+
+    fn freeConfirm(self: *App) void {
+        if (self.confirm) |a| switch (a) {
+            .open_url => |u| self.gpa.free(u),
+            .delete_message => |d| {
+                self.gpa.free(d.channel);
+                self.gpa.free(d.id);
+            },
+            else => {},
+        };
+        self.confirm = null;
+    }
+
+    pub fn openPrompt(self: *App, action: PromptAction, title: []const u8, initial: []const u8) void {
+        // prompts abertos de dentro do editor voltam para ele
+        if (self.overlay == .editor) self.ed.return_to_editor = true;
+        self.prompt = action;
+        const n = @min(title.len, self.prompt_title.len);
+        @memcpy(self.prompt_title[0..n], title[0..n]);
+        self.prompt_title_len = n;
+        self.overlay = .prompt;
+        self.overlay_input.set(initial);
+        self.dirty = true;
+    }
+
+    fn submitPrompt(self: *App) void {
+        const action = self.prompt orelse return self.closeOverlay();
+        const txt_raw = self.overlay_input.slice();
+        const txt = self.fa().dupe(u8, std.mem.trim(u8, txt_raw, " \t\n")) catch return;
+        const back = self.ed.return_to_editor;
+        self.ed.return_to_editor = false;
+        self.prompt = null;
+        self.overlay = .none;
+        self.overlay_input.wipe();
+        switch (action) {
+            .attach_file => if (txt.len > 0) self.attachFile(txt),
+            .react => self.react(txt),
+            .status_text => {
+                const pres = if (self.store.me()) |u| (if (u.status) |s| s.presence orelse "Online" else "Online") else "Online";
+                self.setStatus(pres, if (txt.len > 0) txt else null);
+            },
+            else => editor.onPrompt(self, action, txt),
+        }
+        if (back) self.overlay = .editor;
+        self.dirty = true;
+    }
+
+    fn runConfirm(self: *App) void {
+        const a = self.confirm orelse return;
+        switch (a) {
+            .open_url => |u| sys.openUrl(u) catch |err| self.setNotice("não abriu: {s}", .{@errorName(err)}, true),
+            .delete_message => |d| {
+                const j = self.worker.newJob() catch return;
+                const al = j.alloc();
+                j.kind = .{ .delete = .{ .channel = al.dupe(u8, d.channel) catch return, .id = al.dupe(u8, d.id) catch return } };
+                self.worker.submit(j);
+            },
+            .logout => {
+                self.submitSimple(.{ .logout = {} });
+                self.logoutLocal();
+            },
+            .delete_preset => |i| {
+                self.library.delete(i) catch |err| self.setNotice("não apagou: {s}", .{@errorName(err)}, true);
+                self.closeOverlay();
+                self.overlay = .editor;
+                return;
+            },
+        }
+        self.closeOverlay();
+    }
+
+    // ================================================================ entrada
+
+    fn handleSdl(self: *App, e: *const c.SDL_Event) void {
+        switch (e.type) {
+            c.SDL_QUIT => self.running = false,
+            c.SDL_WINDOWEVENT => {
+                switch (e.window.event) {
+                    c.SDL_WINDOWEVENT_FOCUS_GAINED => {
+                        self.focused_window = true;
+                        if (self.screen == .main and self.scroll == 0) self.ack();
+                    },
+                    c.SDL_WINDOWEVENT_FOCUS_LOST => self.focused_window = false,
+                    else => {},
+                }
+                self.dirty = true;
+            },
+            c.SDL_KEYDOWN => {
+                self.blink_on = true;
+                self.last_blink = sys.monoMs();
+                // Alt+tecla pode gerar um TEXTINPUT no mesmo instante; Ctrl não gera
+                if ((e.key.keysym.mod & c.KMOD_ALT) != 0) self.swallow_ts = @max(1, e.key.timestamp);
+                self.onKey(e.key.keysym.sym, e.key.keysym.mod);
+                self.dirty = true;
+            },
+            c.SDL_TEXTINPUT => {
+                if (self.swallow_ts != 0 and e.text.timestamp -% self.swallow_ts <= 2) {
+                    self.swallow_ts = 0;
+                    return;
+                }
+                const txt = std.mem.sliceTo(&e.text.text, 0);
+                self.onText(txt);
+                self.dirty = true;
+            },
+            c.SDL_MOUSEBUTTONDOWN => {
+                self.onClick(e.button.x, e.button.y, e.button.button, e.button.clicks);
+                self.dirty = true;
+            },
+            c.SDL_MOUSEWHEEL => {
+                var mx: c_int = 0;
+                var my: c_int = 0;
+                _ = c.SDL_GetMouseState(&mx, &my);
+                self.onWheel(mx, my, e.wheel.y);
+                self.dirty = true;
+            },
+            else => if (e.type == self.user_event) {
+                self.dirty = true;
+            },
+        }
+    }
+
+    fn cellAt(self: *App, wx: c_int, wy: c_int) struct { x: i32, y: i32 } {
+        var ww: c_int = 0;
+        var wh: c_int = 0;
+        var ow: c_int = 0;
+        var oh: c_int = 0;
+        c.SDL_GetWindowSize(self.window, &ww, &wh);
+        _ = c.SDL_GetRendererOutputSize(self.ren, &ow, &oh);
+        const sx: f32 = if (ww > 0) @as(f32, @floatFromInt(ow)) / @as(f32, @floatFromInt(ww)) else 1;
+        const px: i32 = @intFromFloat(@as(f32, @floatFromInt(wx)) * sx);
+        const py: i32 = @intFromFloat(@as(f32, @floatFromInt(wy)) * sx);
+        return .{
+            .x = @divFloor(px - self.renderer.pad_x, self.font.cell_w),
+            .y = @divFloor(py - self.renderer.pad_y, self.font.cell_h),
+        };
+    }
+
+    fn hitAt(self: *App, x: i32, y: i32) ?HitAction {
+        var i = self.hits.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (self.hits.items[i].rect.contains(x, y)) return self.hits.items[i].action;
+        }
+        return null;
+    }
+
+    fn onClick(self: *App, wx: c_int, wy: c_int, button: u8, clicks: u8) void {
+        const cell = self.cellAt(wx, wy);
+        const hit = self.hitAt(cell.x, cell.y) orelse return;
+        switch (hit) {
+            .server => |s| {
+                self.focus = .servers;
+                self.selectServer(s);
+            },
+            .channel => |id| {
+                const dup = self.gpa.dupe(u8, id) catch return;
+                defer self.gpa.free(dup);
+                self.openChannel(dup);
+            },
+            .message => |idx| {
+                self.focus = .messages;
+                self.mode = .normal;
+                self.msg_sel = idx;
+                if (button == c.SDL_BUTTON_RIGHT or clicks >= 2) self.startReply();
+            },
+            .input => self.focusInput(),
+            .member => |uid| {
+                if (clicks >= 2 and !std.mem.eql(u8, uid, self.store.self_id)) {
+                    const j = self.worker.newJob() catch return;
+                    j.kind = .{ .open_dm = j.alloc().dupe(u8, uid) catch return };
+                    self.worker.submit(j);
+                }
+            },
+            .list_item => |i| {
+                self.overlay_sel = i;
+                if (clicks >= 2) self.onKey(c.SDLK_RETURN, 0);
+            },
+            .editor_tab => |t| editor.setTab(self, t),
+            .login_field => |f| self.login_sel = f,
+        }
+    }
+
+    fn onWheel(self: *App, wx: c_int, wy: c_int, dy: i32) void {
+        if (self.overlay == .editor) {
+            editor.scroll(self, -dy * 3);
+            return;
+        }
+        const cell = self.cellAt(wx, wy);
+        if (self.hitAt(cell.x, cell.y)) |h| switch (h) {
+            .server, .channel => {
+                self.chan_scroll = @max(0, self.chan_scroll - dy * 3);
+                return;
+            },
+            .member => {
+                self.member_scroll = @max(0, self.member_scroll - dy * 3);
+                return;
+            },
+            else => {},
+        };
+        self.scrollMessages(dy * 3);
+    }
+
+    pub fn scrollMessages(self: *App, d: i32) void {
+        self.scroll = std.math.clamp(self.scroll + d, 0, @max(0, self.max_scroll));
+        if (self.scroll >= self.max_scroll and d > 0) {
+            // chegou no topo: pede mais histórico
+            if (self.sel_channel) |ch| if (self.store.messages.get(ch)) |cm| if (cm.has_more and cm.list.items.len > 0) {
+                const oldest = cm.list.items[0]._id;
+                if (!cm.list.items[0].pending) self.requestHistory(ch, oldest);
+            };
+        }
+    }
+
+    const KMOD_CTRL = c.KMOD_CTRL;
+    const KMOD_ALT = c.KMOD_ALT;
+    const KMOD_SHIFT = c.KMOD_SHIFT;
+
+    fn onKey(self: *App, key: c.SDL_Keycode, mod: u16) void {
+        const ctrl = (mod & KMOD_CTRL) != 0;
+        const alt = (mod & KMOD_ALT) != 0;
+        const shift = (mod & KMOD_SHIFT) != 0;
+
+        if (ctrl and key == c.SDLK_q) {
+            self.running = false;
+            return;
+        }
+        switch (self.screen) {
+            .boot => return,
+            .login => return self.loginKey(key, ctrl, shift),
+            .main => {},
+        }
+        if (self.overlay != .none) return self.overlayKey(key, ctrl, alt, shift);
+
+        // atalhos globais
+        if (ctrl) switch (key) {
+            c.SDLK_k => return self.openOverlay(.switcher),
+            c.SDLK_p => return self.openOverlay(.palette),
+            c.SDLK_t => return editor.open(self),
+            c.SDLK_o => return self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            c.SDLK_m => return self.toggleMute(),
+            else => {},
+        };
+        if (key == c.SDLK_F1) return self.openOverlay(.help);
+        if (key == c.SDLK_F2) return editor.open(self);
+        if (alt) switch (key) {
+            c.SDLK_UP => return if (shift) self.moveServer(-1) else self.moveChannel(-1),
+            c.SDLK_DOWN => return if (shift) self.moveServer(1) else self.moveChannel(1),
+            c.SDLK_0 => return self.selectServer(null),
+            c.SDLK_1...c.SDLK_9 => {
+                const i: usize = @intCast(key - c.SDLK_1);
+                if (i < self.store.servers.items.len) self.selectServer(i);
+                return;
+            },
+            c.SDLK_m => return self.toggleMute(),
+            c.SDLK_d => return self.toggleDeafen(),
+            c.SDLK_l => return self.leaveVoice(),
+            c.SDLK_s => {
+                self.theme.layout.show_servers = !self.theme.layout.show_servers;
+                return;
+            },
+            c.SDLK_b => {
+                self.theme.layout.show_members = !self.theme.layout.show_members;
+                return;
+            },
+            else => {},
+        };
+        switch (key) {
+            c.SDLK_PAGEUP => return self.scrollMessages(10),
+            c.SDLK_PAGEDOWN => return self.scrollMessages(-10),
+            c.SDLK_TAB => {
+                if (self.focus == .input and self.mode == .insert) {
+                    self.focus = .messages;
+                    self.mode = .normal;
+                    if (self.msg_sel == null and self.currentMessages().len > 0) self.msg_sel = 0;
+                } else self.focusInput();
+                return;
+            },
+            else => {},
+        }
+
+        if (self.mode == .insert) return self.insertKey(key, ctrl, alt, shift);
+        // modo normal
+        switch (key) {
+            c.SDLK_ESCAPE => {
+                if (self.reply_to != null or self.editing != null) {
+                    self.cancelReplyEdit();
+                } else self.msg_sel = null;
+            },
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => self.focusInput(),
+            c.SDLK_UP => self.moveSel(1),
+            c.SDLK_DOWN => self.moveSel(-1),
+            c.SDLK_HOME => self.moveSel(1_000_000),
+            c.SDLK_END => {
+                self.msg_sel = 0;
+                self.scroll = 0;
+            },
+            else => {},
+        }
+    }
+
+    fn moveSel(self: *App, d: i32) void {
+        const n = self.currentMessages().len;
+        if (n == 0) return;
+        const cur: i64 = if (self.msg_sel) |s| @intCast(s) else -1;
+        const next = std.math.clamp(cur + d, 0, @as(i64, @intCast(n - 1)));
+        self.msg_sel = @intCast(next);
+        if (next == n - 1 and d > 0) self.scrollMessages(10);
+    }
+
+    fn onText(self: *App, txt: []const u8) void {
+        switch (self.screen) {
+            .boot => return,
+            .login => {
+                if (self.login_busy) return;
+                self.login_fields[self.login_sel].insert(txt);
+                return;
+            },
+            .main => {},
+        }
+        if (self.overlay != .none) {
+            switch (self.overlay) {
+                .switcher, .palette, .prompt => {
+                    self.overlay_input.insert(txt);
+                    self.overlay_sel = 0;
+                },
+                .editor => editor.onText(self, txt),
+                .confirm => {
+                    if (std.mem.eql(u8, txt, "s") or std.mem.eql(u8, txt, "y")) self.runConfirm();
+                    if (std.mem.eql(u8, txt, "n")) self.closeOverlay();
+                },
+                .help => self.closeOverlay(),
+                else => {},
+            }
+            return;
+        }
+        if (self.mode == .insert) {
+            if (self.sel_channel == null) return;
+            self.input.insert(txt);
+            self.noteTyping();
+            return;
+        }
+        // comandos do modo normal (por caractere, respeita o layout do teclado)
+        if (txt.len != 1) return;
+        switch (txt[0]) {
+            'j' => self.moveSel(-1),
+            'k' => self.moveSel(1),
+            'G' => {
+                self.msg_sel = 0;
+                self.scroll = 0;
+            },
+            'g' => self.moveSel(1_000_000),
+            'i', 'a' => self.focusInput(),
+            'r' => self.startReply(),
+            'e' => self.startEdit(),
+            'd' => if (self.selectedMessage()) |m| {
+                if (std.mem.eql(u8, m.author, self.store.self_id)) {
+                    const ch = self.gpa.dupe(u8, m.channel) catch return;
+                    const id = self.gpa.dupe(u8, m._id) catch return;
+                    self.openConfirm(.{ .delete_message = .{ .channel = ch, .id = id } }, "Apagar esta mensagem?", .{});
+                }
+            },
+            '+' => if (self.selectedMessage() != null) self.openPrompt(.react, "Reagir com (emoji ou :nome:)", ""),
+            'y' => self.copySelected(),
+            'o' => self.openLinks(),
+            '?' => self.openOverlay(.help),
+            'J' => self.moveChannel(1),
+            'K' => self.moveChannel(-1),
+            ']' => self.moveServer(1),
+            '[' => self.moveServer(-1),
+            else => {},
+        }
+    }
+
+    fn insertKey(self: *App, key: c.SDL_Keycode, ctrl: bool, alt: bool, shift: bool) void {
+        const in = &self.input;
+        _ = alt;
+        switch (key) {
+            c.SDLK_ESCAPE => {
+                if (self.reply_to != null or self.editing != null) {
+                    self.cancelReplyEdit();
+                } else {
+                    self.mode = .normal;
+                    self.focus = .messages;
+                    if (self.currentMessages().len > 0) self.msg_sel = 0;
+                }
+            },
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => {
+                if (shift) in.insert("\n") else self.sendInput();
+            },
+            c.SDLK_BACKSPACE => if (ctrl) in.killWord() else in.backspace(),
+            c.SDLK_DELETE => in.delete(),
+            c.SDLK_LEFT => if (ctrl) in.wordLeft() else in.left(),
+            c.SDLK_RIGHT => if (ctrl) in.wordRight() else in.right(),
+            c.SDLK_HOME => in.home(),
+            c.SDLK_END => in.end(),
+            c.SDLK_UP => if (in.isEmpty()) self.startEditLast(),
+            else => if (ctrl) switch (key) {
+                c.SDLK_a => in.home(),
+                c.SDLK_e => in.end(),
+                c.SDLK_u => in.killToStart(),
+                c.SDLK_w => in.killWord(),
+                c.SDLK_v => self.paste(in),
+                c.SDLK_l => {
+                    in.wipe();
+                    self.cancelReplyEdit();
+                },
+                else => {},
+            },
+        }
+    }
+
+    fn paste(self: *App, in: *Input) void {
+        _ = self;
+        const t = c.SDL_GetClipboardText() orelse return;
+        defer c.SDL_free(t);
+        in.insert(std.mem.span(t));
+    }
+
+    fn loginKey(self: *App, key: c.SDL_Keycode, ctrl: bool, shift: bool) void {
+        const f = &self.login_fields[self.login_sel];
+        const max_field: u8 = if (self.login_ticket != null) 3 else 2;
+        switch (key) {
+            c.SDLK_TAB, c.SDLK_DOWN => {
+                if (shift) {
+                    self.login_sel = if (self.login_sel == 0) max_field else self.login_sel - 1;
+                } else self.login_sel = if (self.login_sel >= max_field) 0 else self.login_sel + 1;
+            },
+            c.SDLK_UP => self.login_sel = if (self.login_sel == 0) max_field else self.login_sel - 1,
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitLogin(),
+            c.SDLK_BACKSPACE => if (ctrl) f.killWord() else f.backspace(),
+            c.SDLK_LEFT => f.left(),
+            c.SDLK_RIGHT => f.right(),
+            c.SDLK_HOME => f.home(),
+            c.SDLK_END => f.end(),
+            c.SDLK_ESCAPE => if (self.login_ticket) |t| {
+                self.gpa.free(t);
+                self.login_ticket = null;
+                self.login_fields[3].wipe();
+                self.login_sel = 2;
+                self.login_error_len = 0;
+            },
+            else => if (ctrl and key == c.SDLK_v) self.paste(f) else if (ctrl and key == c.SDLK_u) f.killToStart(),
+        }
+    }
+
+    fn submitLogin(self: *App) void {
+        if (self.login_busy) return;
+        const instance = std.mem.trim(u8, self.login_fields[0].slice(), " ");
+        if (!std.mem.eql(u8, instance, std.mem.trimEnd(u8, self.cfg.instance, "/"))) {
+            // trocar de instância exige reiniciar (a URL vai no construtor do cliente)
+            const a = self.cfg_arena.allocator();
+            self.cfg.instance = a.dupe(u8, instance) catch return;
+            config.save(self.gpa, self.io, &self.paths, self.cfg) catch {};
+            self.setLoginError("instância salva — reinicie o toca para usar a nova URL");
+            return;
+        }
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        if (self.login_ticket) |t| {
+            const code = std.mem.trim(u8, self.login_fields[3].slice(), " ");
+            if (code.len == 0) return;
+            const recovery = code.len > 8 or std.mem.findScalar(u8, code, '-') != null;
+            j.kind = .{ .login_mfa = .{ .ticket = a.dupe(u8, t) catch return, .code = a.dupe(u8, code) catch return, .recovery = recovery } };
+        } else {
+            const email = std.mem.trim(u8, self.login_fields[1].slice(), " ");
+            const pass = self.login_fields[2].slice();
+            if (email.len == 0 or pass.len == 0) {
+                self.setLoginError("preencha e-mail e senha");
+                return;
+            }
+            j.kind = .{ .login = .{ .email = a.dupe(u8, email) catch return, .password = a.dupe(u8, pass) catch return } };
+        }
+        self.login_busy = true;
+        self.login_error_len = 0;
+        self.worker.submit(j);
+    }
+
+    fn overlayKey(self: *App, key: c.SDL_Keycode, ctrl: bool, alt: bool, shift: bool) void {
+        if (self.overlay == .editor) return editor.onKey(self, key, ctrl, alt, shift);
+        if (key == c.SDLK_ESCAPE) {
+            const back = self.ed.return_to_editor;
+            self.ed.return_to_editor = false;
+            self.closeOverlay();
+            if (back) self.overlay = .editor;
+            return;
+        }
+        switch (self.overlay) {
+            .confirm => switch (key) {
+                c.SDLK_RETURN, c.SDLK_KP_ENTER => self.runConfirm(),
+                else => {},
+            },
+            .help => self.closeOverlay(),
+            .prompt => switch (key) {
+                c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
+                c.SDLK_BACKSPACE => if (ctrl) self.overlay_input.killWord() else self.overlay_input.backspace(),
+                c.SDLK_LEFT => self.overlay_input.left(),
+                c.SDLK_RIGHT => self.overlay_input.right(),
+                c.SDLK_HOME => self.overlay_input.home(),
+                c.SDLK_END => self.overlay_input.end(),
+                else => if (ctrl and key == c.SDLK_v) self.paste(&self.overlay_input) else if (ctrl and key == c.SDLK_u) self.overlay_input.killToStart(),
+            },
+            .switcher, .palette, .links => switch (key) {
+                c.SDLK_UP => self.overlay_sel -|= 1,
+                c.SDLK_DOWN => self.overlay_sel += 1,
+                c.SDLK_RETURN, c.SDLK_KP_ENTER => views.activatePicker(self),
+                c.SDLK_BACKSPACE => {
+                    self.overlay_input.backspace();
+                    self.overlay_sel = 0;
+                },
+                else => if (ctrl and key == c.SDLK_n) {
+                    self.overlay_sel += 1;
+                } else if (ctrl and key == c.SDLK_p) {
+                    self.overlay_sel -|= 1;
+                },
+            },
+            else => {},
+        }
+    }
+
+    // ---------------------------------------------------------------- comandos da paleta
+
+    pub const Command = enum {
+        theme_editor,
+        toggle_members,
+        toggle_servers,
+        density,
+        status_online,
+        status_idle,
+        status_busy,
+        status_focus,
+        status_invisible,
+        status_text,
+        attach,
+        leave_voice,
+        mute,
+        deafen,
+        copy_channel_id,
+        mark_read,
+        help,
+        logout,
+        quit,
+
+        pub fn label(cmd: Command) []const u8 {
+            return switch (cmd) {
+                .theme_editor => "Abrir editor de temas",
+                .toggle_members => "Mostrar/ocultar membros",
+                .toggle_servers => "Mostrar/ocultar servidores",
+                .density => "Alternar densidade (compacta/confortável)",
+                .status_online => "Status: online",
+                .status_idle => "Status: ausente",
+                .status_busy => "Status: ocupado",
+                .status_focus => "Status: foco",
+                .status_invisible => "Status: invisível",
+                .status_text => "Definir texto de status…",
+                .attach => "Anexar arquivo…",
+                .leave_voice => "Sair do canal de voz",
+                .mute => "Mutar/desmutar microfone",
+                .deafen => "Ensurdecer/ouvir",
+                .copy_channel_id => "Copiar ID do canal",
+                .mark_read => "Marcar canal como lido",
+                .help => "Atalhos de teclado",
+                .logout => "Sair da conta (logout)",
+                .quit => "Fechar o toca",
+            };
+        }
+    };
+
+    pub fn runCommand(self: *App, cmd: Command) void {
+        self.closeOverlay();
+        switch (cmd) {
+            .theme_editor => editor.open(self),
+            .toggle_members => self.theme.layout.show_members = !self.theme.layout.show_members,
+            .toggle_servers => self.theme.layout.show_servers = !self.theme.layout.show_servers,
+            .density => self.theme.layout.density = if (self.theme.layout.density == .cozy) .compact else .cozy,
+            .status_online => self.setStatus("Online", null),
+            .status_idle => self.setStatus("Idle", null),
+            .status_busy => self.setStatus("Busy", null),
+            .status_focus => self.setStatus("Focus", null),
+            .status_invisible => self.setStatus("Invisible", null),
+            .status_text => self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
+            .attach => self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            .leave_voice => self.leaveVoice(),
+            .mute => self.toggleMute(),
+            .deafen => self.toggleDeafen(),
+            .copy_channel_id => if (self.sel_channel) |ch| {
+                const z = self.fa().dupeSentinel(u8, ch, 0) catch return;
+                _ = c.SDL_SetClipboardText(z.ptr);
+            },
+            .mark_read => self.ack(),
+            .help => self.openOverlay(.help),
+            .logout => self.openConfirm(.{ .logout = {} }, "Sair da conta? A sessão salva será apagada.", .{}),
+            .quit => self.running = false,
+        }
+    }
+
+    pub fn confirmOpenUrl(self: *App, url: []const u8) void {
+        if (!sys.isSafeUrl(url)) {
+            self.setNotice("link recusado (esquema ou caracteres inválidos)", .{}, true);
+            return;
+        }
+        const u = self.gpa.dupe(u8, url) catch return;
+        const host = markdown.urlHost(url);
+        self.openConfirm(.{ .open_url = u }, "Abrir no navegador?\n\n{s}\n\ndomínio: {s}", .{ url, host });
+    }
+};

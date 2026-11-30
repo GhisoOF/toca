@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=toca
+GenericName=Cliente Stoat
+Comment=Cliente nativo do Stoat com visual de TUI
+Exec=toca
+Icon=utilities-terminal
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=stoat;revolt;chat;tui;
+StartupWMClass=toca

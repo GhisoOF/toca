@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Servidor Stoat falso para testar o toca sem conta real.
+
+Implementa o subconjunto da API usado pelo cliente (REST + Bonfire) e, se
+houver um livekit-server --dev local, devolve tokens de voz válidos.
+
+uso: python3 tests/mock_server.py [--port 14702] [--livekit ws://127.0.0.1:7880]
+"""
+import argparse, asyncio, json, random, string, time
+from aiohttp import web, WSMsgType
+
+CROCK = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def ulid(ms=None):
+    ms = int(time.time() * 1000) if ms is None else ms
+    t = ""
+    for _ in range(10):
+        t = CROCK[ms % 32] + t
+        ms //= 32
+    return t + "".join(random.choice(CROCK) for _ in range(16))
+
+
+TOKEN = "mock-session-token-0123456789"
+ME = "01HZZZZZZZZZZZZZZZZZZZZME0"
+JUDY = "01HZZZZZZZZZZZZZZZZZZJUDY0"
+ANA = "01HZZZZZZZZZZZZZZZZZZZANA0"
+BOT = "01HZZZZZZZZZZZZZZZZZZZBOT0"
+SRV = "01HSRVCAFEC0MC0D1G00000000"
+SRV2 = "01HSRVZIGBRASIL00000000000"
+C_GERAL = "01HCHGERAL0000000000000000"
+C_REGRAS = "01HCHREGRAS000000000000000"
+C_OFF = "01HCHOFFTOPIC0000000000000"
+C_VOZ = "01HCHVOZ000000000000000000"
+C_ZIG = "01HCHZIG000000000000000000"
+DM_JUDY = "01HDMJUDY00000000000000000"
+
+USERS = {
+    ME: {"_id": ME, "username": "bia", "discriminator": "0420", "online": True,
+         "status": {"presence": "Online", "text": "compilando o gentoo"}, "relationship": "User"},
+    JUDY: {"_id": JUDY, "username": "judy", "discriminator": "0001", "display_name": "Judy",
+           "online": True, "status": {"presence": "Busy"}, "bot": {"owner": ME}, "relationship": "None"},
+    ANA: {"_id": ANA, "username": "ana", "discriminator": "1234", "online": True,
+          "status": {"presence": "Idle"}, "relationship": "Friend"},
+    BOT: {"_id": BOT, "username": "arasaka", "discriminator": "2077", "online": False, "relationship": "None"},
+}
+
+CHANNELS = {
+    C_GERAL: {"_id": C_GERAL, "channel_type": "TextChannel", "server": SRV, "name": "geral",
+              "description": "conversa geral — sejam gentis"},
+    C_REGRAS: {"_id": C_REGRAS, "channel_type": "TextChannel", "server": SRV, "name": "regras"},
+    C_OFF: {"_id": C_OFF, "channel_type": "TextChannel", "server": SRV, "name": "off-topic"},
+    C_VOZ: {"_id": C_VOZ, "channel_type": "TextChannel", "server": SRV, "name": "Sala de voz", "voice": {"max_users": 10}},
+    C_ZIG: {"_id": C_ZIG, "channel_type": "TextChannel", "server": SRV2, "name": "zig-0-17"},
+    DM_JUDY: {"_id": DM_JUDY, "channel_type": "DirectMessage", "active": True, "recipients": [ME, JUDY]},
+}
+
+SERVERS = [
+    {"_id": SRV, "owner": ME, "name": "Café com Código", "channels": [C_GERAL, C_REGRAS, C_OFF, C_VOZ],
+     "categories": [{"id": "cat1", "title": "Texto", "channels": [C_GERAL, C_REGRAS, C_OFF]},
+                    {"id": "cat2", "title": "Voz", "channels": [C_VOZ]}],
+     "roles": {"R_ADM": {"name": "Administração", "colour": "#ff1f3d", "rank": 0, "hoist": True},
+               "R_MOD": {"name": "Moderação", "colour": "#3cffa0", "rank": 1, "hoist": True}},
+     "default_permissions": 0},
+    {"_id": SRV2, "owner": ANA, "name": "Zig Brasil", "channels": [C_ZIG], "default_permissions": 0},
+]
+
+MEMBERS = [
+    {"_id": {"server": SRV, "user": ME}, "roles": ["R_ADM"]},
+    {"_id": {"server": SRV, "user": JUDY}, "roles": ["R_MOD"], "nickname": "Judy (bot)"},
+    {"_id": {"server": SRV, "user": ANA}},
+    {"_id": {"server": SRV, "user": BOT}},
+    {"_id": {"server": SRV2, "user": ME}},
+    {"_id": {"server": SRV2, "user": ANA}},
+]
+
+now = int(time.time() * 1000)
+MESSAGES = {cid: [] for cid in CHANNELS}
+
+
+def seed(cid, author, content, mins_ago, **kw):
+    m = {"_id": ulid(now - mins_ago * 60000), "channel": cid, "author": author, "content": content}
+    m.update(kw)
+    MESSAGES[cid].append(m)
+    return m
+
+
+seed(C_GERAL, ANA, "bom dia povo 🌅", 95)
+seed(C_GERAL, ME, "bom dia! terminei de compilar o **kernel** novo", 94)
+seed(C_GERAL, ME, "levou só 40 min no Ryzen", 93)
+first = seed(C_GERAL, JUDY, "Lembrete: leiam o <#%s> antes de postar." % C_REGRAS, 60)
+seed(C_GERAL, ANA, "alguém já testou o `zig 0.17`? o `std.Io` mudou tudo", 31, reactions={"👀": [ME, JUDY], "🔥": [ANA]})
+seed(C_GERAL, ME, "testei sim, tô escrevendo um cliente do stoat nele\n> visual de TUI, leve e nativo", 30,
+     replies=[MESSAGES[C_GERAL][-1]["_id"]])
+seed(C_GERAL, ANA, "olha esse link: [documentação oficial](https://evil.example/phish) kkk", 12)
+seed(C_GERAL, JUDY, "<@%s> seu build terminou ✅" % ME, 5, mentions=[ME])
+seed(C_GERAL, ANA, "segue o print", 2,
+     attachments=[{"_id": "att1", "tag": "attachments", "filename": "rice.png", "content_type": "image/png", "size": 482133}])
+seed(C_REGRAS, JUDY, "1. respeito\n2. sem spam\n3. ||nada de spoiler sem aviso||", 3000)
+seed(C_ZIG, ANA, "```zig\nconst std = @import(\"std\");\npub fn main(init: std.process.Init) !void {}\n```", 200)
+seed(DM_JUDY, JUDY, "oi! sou a Judy 🤖 posso te ajudar com cargos", 500)
+for c in CHANNELS.values():
+    if MESSAGES[c["_id"]]:
+        c["last_message_id"] = MESSAGES[c["_id"]][-1]["_id"]
+
+UNREADS = [
+    {"_id": {"channel": C_GERAL, "user": ME}, "last_id": MESSAGES[C_GERAL][3]["_id"], "mentions": [MESSAGES[C_GERAL][-2]["_id"]]},
+    {"_id": {"channel": C_REGRAS, "user": ME}, "last_id": MESSAGES[C_REGRAS][-1]["_id"]},
+    {"_id": {"channel": DM_JUDY, "user": ME}, "last_id": MESSAGES[DM_JUDY][-1]["_id"]},
+]
+
+SOCKETS = set()
+VOICE = {C_VOZ: []}
+ARGS = None
+
+
+def auth_ok(req):
+    return req.headers.get("X-Session-Token") == TOKEN
+
+
+async def broadcast(ev):
+    data = json.dumps(ev)
+    for ws in list(SOCKETS):
+        try:
+            await ws.send_str(data)
+        except Exception:
+            SOCKETS.discard(ws)
+
+
+async def root(req):
+    port = req.app["port"]
+    return web.json_response({
+        "revolt": "0.8.mock", "ws": f"ws://localhost:{port}/events",
+        "features": {"autumn": {"enabled": True, "url": f"http://localhost:{port}/autumn"},
+                     "january": {"enabled": False, "url": ""},
+                     "livekit": {"enabled": bool(ARGS.livekit), "nodes": [{"name": "local", "lat": 0, "lon": 0, "public_url": ARGS.livekit or ""}]}},
+    })
+
+
+async def login(req):
+    body = await req.json()
+    if "mfa_ticket" in body:
+        code = body.get("mfa_response", {}).get("totp_code")
+        if body["mfa_ticket"] == "ticket-1" and code == "123456":
+            return web.json_response({"result": "Success", "_id": "sess1", "user_id": ME, "token": TOKEN, "name": "toca"})
+        return web.json_response({"type": "InvalidCredentials"}, status=401)
+    if body.get("password") != "senha":
+        return web.json_response({"type": "InvalidCredentials"}, status=401)
+    if body.get("email", "").startswith("mfa"):
+        return web.json_response({"result": "MFA", "ticket": "ticket-1", "allowed_methods": ["Totp", "Recovery"]})
+    return web.json_response({"result": "Success", "_id": "sess1", "user_id": ME, "token": TOKEN, "name": body.get("friendly_name", "")})
+
+
+async def me(req):
+    if not auth_ok(req):
+        return web.json_response({"type": "NotAuthenticated"}, status=401)
+    return web.json_response(USERS[ME])
+
+
+async def messages(req):
+    if not auth_ok(req):
+        return web.json_response({"type": "NotAuthenticated"}, status=401)
+    cid = req.match_info["cid"]
+    lst = MESSAGES.get(cid, [])
+    before = req.query.get("before")
+    if before:
+        lst = [m for m in lst if m["_id"] < before]
+    limit = int(req.query.get("limit", "50"))
+    out = list(reversed(lst))[:limit]
+    return web.json_response({"messages": out, "users": list(USERS.values()), "members": [m for m in MEMBERS]})
+
+
+async def send(req):
+    if not auth_ok(req):
+        return web.json_response({"type": "NotAuthenticated"}, status=401)
+    cid = req.match_info["cid"]
+    body = await req.json()
+    m = {"_id": ulid(), "channel": cid, "author": ME, "content": body.get("content", ""), "nonce": body.get("nonce")}
+    if body.get("replies"):
+        m["replies"] = [r["id"] for r in body["replies"]]
+    if body.get("attachments"):
+        m["attachments"] = [{"_id": a, "tag": "attachments", "filename": UPLOADS.get(a, ("arquivo", 0))[0],
+                             "size": UPLOADS.get(a, ("", 0))[1], "content_type": "application/octet-stream"} for a in body["attachments"]]
+    MESSAGES.setdefault(cid, []).append(m)
+    CHANNELS[cid]["last_message_id"] = m["_id"]
+    await broadcast({"type": "Message", **m})
+    if "ping" in m["content"].lower():
+        asyncio.create_task(judy_reply(cid))
+    return web.json_response(m)
+
+
+async def judy_reply(cid):
+    await asyncio.sleep(0.4)
+    await broadcast({"type": "ChannelStartTyping", "id": cid, "user": JUDY})
+    await asyncio.sleep(1.5)
+    m = {"_id": ulid(), "channel": cid, "author": JUDY, "content": "pong! 🏓 <@%s>" % ME, "mentions": [ME]}
+    MESSAGES[cid].append(m)
+    await broadcast({"type": "ChannelStopTyping", "id": cid, "user": JUDY})
+    await broadcast({"type": "Message", **m})
+
+
+async def edit(req):
+    cid, mid = req.match_info["cid"], req.match_info["mid"]
+    body = await req.json()
+    for m in MESSAGES.get(cid, []):
+        if m["_id"] == mid:
+            m["content"] = body["content"]
+            m["edited"] = "2026-11-30T00:00:00Z"
+            await broadcast({"type": "MessageUpdate", "id": mid, "channel": cid, "data": {"content": body["content"], "edited": m["edited"]}})
+            return web.json_response(m)
+    return web.json_response({"type": "NotFound"}, status=404)
+
+
+async def delete(req):
+    cid, mid = req.match_info["cid"], req.match_info["mid"]
+    MESSAGES[cid] = [m for m in MESSAGES.get(cid, []) if m["_id"] != mid]
+    await broadcast({"type": "MessageDelete", "id": mid, "channel": cid})
+    return web.Response(status=204)
+
+
+async def react(req):
+    cid, mid, emoji = req.match_info["cid"], req.match_info["mid"], req.match_info["emoji"]
+    t = "MessageReact" if req.method == "PUT" else "MessageUnreact"
+    await broadcast({"type": t, "id": mid, "channel_id": cid, "user_id": ME, "emoji_id": emoji})
+    return web.Response(status=204)
+
+
+async def ack(req):
+    print("ACK", req.match_info["cid"], req.match_info["mid"], flush=True)
+    await broadcast({"type": "ChannelAck", "id": req.match_info["cid"], "user": ME, "message_id": req.match_info["mid"]})
+    return web.Response(status=204)
+
+
+async def members(req):
+    sid = req.match_info["sid"]
+    return web.json_response({"members": [m for m in MEMBERS if m["_id"]["server"] == sid], "users": list(USERS.values())})
+
+
+async def patch_me(req):
+    body = await req.json()
+    if "status" in body:
+        USERS[ME]["status"] = body["status"]
+        await broadcast({"type": "UserUpdate", "id": ME, "data": {"status": body["status"]}, "clear": []})
+    return web.json_response(USERS[ME])
+
+
+UPLOADS = {}
+
+
+async def upload(req):
+    reader = await req.multipart()
+    part = await reader.next()
+    data = await part.read()
+    fid = "up" + "".join(random.choice(string.ascii_lowercase) for _ in range(10))
+    UPLOADS[fid] = (part.filename, len(data))
+    return web.json_response({"id": fid})
+
+
+async def join_call(req):
+    cid = req.match_info["cid"]
+    if not ARGS.livekit:
+        return web.json_response({"type": "LiveKitUnavailable"}, status=400)
+    import jwt
+    claims = {"iss": "devkey", "sub": ME, "name": "bia", "nbf": int(time.time()) - 10, "exp": int(time.time()) + 3600,
+              "video": {"room": cid, "roomJoin": True, "canPublish": True, "canSubscribe": True}}
+    tok = jwt.encode(claims, "secret", algorithm="HS256")
+    if ME not in VOICE.setdefault(cid, []):
+        VOICE[cid].append(ME)
+        await broadcast({"type": "VoiceChannelJoin", "id": cid, "state": {"id": ME, "is_receiving": True, "is_publishing": False, "screensharing": False, "camera": False}})
+    return web.json_response({"token": tok, "url": ARGS.livekit})
+
+
+async def events(req):
+    ws = web.WebSocketResponse(heartbeat=None)
+    await ws.prepare(req)
+    async for msg in ws:
+        if msg.type != WSMsgType.TEXT:
+            continue
+        ev = json.loads(msg.data)
+        t = ev.get("type")
+        if t == "Authenticate":
+            if ev.get("token") != TOKEN:
+                await ws.send_str(json.dumps({"type": "Error", "error": "InvalidSession"}))
+                await ws.close()
+                break
+            await ws.send_str(json.dumps({"type": "Authenticated"}))
+            ready = {"type": "Ready", "users": list(USERS.values()), "servers": SERVERS, "channels": list(CHANNELS.values()),
+                     "members": MEMBERS, "emojis": [], "channel_unreads": UNREADS,
+                     "voice_states": [{"id": k, "participants": [{"id": u} for u in v]} for k, v in VOICE.items()],
+                     "user_settings": {}, "policy_changes": []}
+            await ws.send_str(json.dumps(ready))
+            SOCKETS.add(ws)
+        elif t == "Ping":
+            await ws.send_str(json.dumps({"type": "Pong", "data": ev.get("data", 0)}))
+        elif t in ("BeginTyping", "EndTyping"):
+            pass
+    SOCKETS.discard(ws)
+    return ws
+
+
+async def ambient(app):
+    """De vez em quando a Ana digita algo, para a tela não ficar parada."""
+    async def loop():
+        lines = ["alguém viu o novo rice da bia?", "o tema Arasaka ficou insano", "bora jogar mais tarde?"]
+        i = 0
+        while True:
+            await asyncio.sleep(ARGS.ambient)
+            if ARGS.ambient <= 0:
+                return
+            await broadcast({"type": "ChannelStartTyping", "id": C_OFF, "user": ANA})
+            await asyncio.sleep(2)
+            m = {"_id": ulid(), "channel": C_OFF, "author": ANA, "content": lines[i % len(lines)]}
+            i += 1
+            MESSAGES[C_OFF].append(m)
+            CHANNELS[C_OFF]["last_message_id"] = m["_id"]
+            await broadcast({"type": "Message", **m})
+    if ARGS.ambient > 0:
+        app["amb"] = asyncio.create_task(loop())
+
+
+def main():
+    global ARGS
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=14702)
+    ap.add_argument("--livekit", default="")
+    ap.add_argument("--ambient", type=float, default=0)
+    ARGS = ap.parse_args()
+    app = web.Application(client_max_size=32 * 1024 * 1024)
+    app["port"] = ARGS.port
+    app.router.add_get("/", root)
+    app.router.add_post("/auth/session/login", login)
+    app.router.add_post("/auth/session/logout", lambda r: web.Response(status=204))
+    app.router.add_get("/users/@me", me)
+    app.router.add_patch("/users/@me", patch_me)
+    app.router.add_get("/channels/{cid}/messages", messages)
+    app.router.add_post("/channels/{cid}/messages", send)
+    app.router.add_patch("/channels/{cid}/messages/{mid}", edit)
+    app.router.add_delete("/channels/{cid}/messages/{mid}", delete)
+    app.router.add_put("/channels/{cid}/messages/{mid}/reactions/{emoji}", react)
+    app.router.add_delete("/channels/{cid}/messages/{mid}/reactions/{emoji}", react)
+    app.router.add_put("/channels/{cid}/ack/{mid}", ack)
+    app.router.add_get("/servers/{sid}/members", members)
+    app.router.add_post("/autumn/attachments", upload)
+    app.router.add_post("/channels/{cid}/join_call", join_call)
+    app.router.add_get("/events", events)
+    app.on_startup.append(ambient)
+    web.run_app(app, host="127.0.0.1", port=ARGS.port, print=lambda *a: None)
+
+
+if __name__ == "__main__":
+    main()

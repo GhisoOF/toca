@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<name>GhisoOF</name>
+	</maintainer>
+	<longdescription lang="pt">
+		toca é um cliente nativo do Stoat com cara de TUI: janela própria
+		desenhada como uma grade de terminal, temas compatíveis com o Revite,
+		editor de temas embutido e voz via LiveKit/WebRTC.
+	</longdescription>
+	<upstream>
+		<remote-id type="github">ghisoof/toca</remote-id>
+	</upstream>
+</pkgmetadata>

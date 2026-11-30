@@ -1,0 +1,323 @@
+//! Cliente REST do Stoat (bloqueante — usado só pela thread de trabalho).
+const std = @import("std");
+const Io = std.Io;
+const http = std.http;
+const model = @import("model.zig");
+const ws = @import("ws.zig");
+
+pub const max_response = 8 * 1024 * 1024;
+pub const user_agent = "toca/0.1 (+https://github.com/ghisoof/toca)";
+
+pub const Response = struct {
+    status: http.Status,
+    body: []u8,
+};
+
+pub const Error = error{
+    InsecureUrl,
+    BadUrl,
+    HttpError,
+    Unauthorized,
+    RateLimited,
+    TooLarge,
+} || std.mem.Allocator.Error;
+
+pub const Client = struct {
+    gpa: std.mem.Allocator,
+    io: Io,
+    http: http.Client,
+    /// ex.: "https://stoat.chat/api" (sem barra no fim)
+    base: []const u8,
+    token: ?[]const u8 = null,
+    token_header: []const u8 = "X-Session-Token",
+
+    pub fn init(gpa: std.mem.Allocator, io: Io, base: []const u8) Client {
+        return .{
+            .gpa = gpa,
+            .io = io,
+            .http = .{ .allocator = gpa, .io = io },
+            .base = std.mem.trimEnd(u8, base, "/"),
+        };
+    }
+
+    pub fn deinit(self: *Client) void {
+        self.http.deinit();
+    }
+
+    /// Configura proxies a partir de HTTPS_PROXY/HTTP_PROXY.
+    pub fn useEnvProxies(self: *Client, arena: std.mem.Allocator, env: *const std.process.Environ.Map) void {
+        self.http.initDefaultProxies(arena, env) catch {};
+    }
+
+    /// Adiciona uma CA extra (instâncias self-hosted com CA própria).
+    pub fn addCaFile(self: *Client, path: []const u8) !void {
+        const now = Io.Clock.real.now(self.io);
+        try self.http.ca_bundle.rescan(self.gpa, self.io, now);
+        try self.http.ca_bundle.addCertsFromFilePathAbsolute(self.gpa, self.io, now, path);
+        self.http.now = now;
+    }
+
+    pub fn request(self: *Client, method: http.Method, full_url: []const u8, body: ?[]const u8, content_type: []const u8) !Response {
+        var ubuf: [4096]u8 = undefined;
+        const hurl = try ws.httpUrlFor(&ubuf, full_url, true);
+        const uri = std.Uri.parse(hurl) catch return error.BadUrl;
+        var hdrs: [2]http.Header = undefined;
+        var nh: usize = 0;
+        if (self.token) |t| {
+            hdrs[nh] = .{ .name = self.token_header, .value = t };
+            nh += 1;
+        }
+        var req = try self.http.request(method, uri, .{
+            .redirect_behavior = .not_allowed, // nunca reenviar o token para outro host
+            .headers = .{
+                .user_agent = .{ .override = user_agent },
+                .accept_encoding = .omit,
+                .content_type = if (body != null) .{ .override = content_type } else .default,
+            },
+            // obs.: o std 0.17 não envia `privileged_headers`; como redirecionamentos
+            // estão desligados, mandar o token em extra_headers é equivalente.
+            .extra_headers = hdrs[0..nh],
+        });
+        defer req.deinit();
+        if (body) |b| {
+            req.transfer_encoding = .{ .content_length = b.len };
+            var bw = try req.sendBodyUnflushed(&.{});
+            try bw.writer.writeAll(b);
+            try bw.end();
+            try req.connection.?.flush();
+        } else {
+            try req.sendBodiless();
+        }
+        var redirect_buf: [0]u8 = .{};
+        var res = try req.receiveHead(&redirect_buf);
+        const st = res.head.status;
+        // 204/304 não têm corpo: ler "até o fim" travaria até o servidor fechar
+        if (st == .no_content or st == .not_modified or (res.head.content_length orelse 1) == 0) {
+            // e o deinit do std tentaria descartar um "corpo" lendo até o EOF
+            req.reader.state = .ready;
+            return .{ .status = st, .body = try self.gpa.alloc(u8, 0) };
+        }
+        if (res.head.content_length) |cl| if (cl > max_response) return error.TooLarge;
+        var transfer: [64]u8 = undefined;
+        const rd = res.reader(&transfer);
+        const data = rd.allocRemaining(self.gpa, .limited(max_response)) catch |e| switch (e) {
+            error.StreamTooLong => return error.TooLarge,
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.HttpError,
+        };
+        return .{ .status = res.head.status, .body = data };
+    }
+
+    fn url(self: *Client, buf: []u8, comptime fmt: []const u8, args: anytype) ![]const u8 {
+        var w: Io.Writer = .fixed(buf);
+        try w.writeAll(self.base);
+        try w.print(fmt, args);
+        return w.buffered();
+    }
+
+    /// Faz a requisição e parseia JSON. Erros HTTP viram erro com o corpo
+    /// guardado em `last_error` (para mostrar ao usuário).
+    pub fn json(self: *Client, comptime T: type, arena: std.mem.Allocator, method: http.Method, path_url: []const u8, body: ?[]const u8) !T {
+        const res = try self.request(method, path_url, body, "application/json");
+        defer self.gpa.free(res.body);
+        try checkStatus(res, arena);
+        if (T == void) return;
+        return std.json.parseFromSliceLeaky(T, arena, res.body, .{
+            .ignore_unknown_fields = true,
+            .allocate = .alloc_always,
+        }) catch error.HttpError;
+    }
+
+    pub threadlocal var last_error: [256]u8 = undefined;
+    pub threadlocal var last_error_len: usize = 0;
+
+    fn checkStatus(res: Response, arena: std.mem.Allocator) !void {
+        const code = @intFromEnum(res.status);
+        if (code >= 200 and code < 300) return;
+        last_error_len = 0;
+        if (std.json.parseFromSliceLeaky(model.ApiError, arena, res.body, .{ .ignore_unknown_fields = true })) |e| {
+            const msg = std.fmt.bufPrint(&last_error, "{s}", .{e.type}) catch "";
+            last_error_len = msg.len;
+        } else |_| {
+            const msg = std.fmt.bufPrint(&last_error, "HTTP {d}", .{code}) catch "";
+            last_error_len = msg.len;
+        }
+        return switch (code) {
+            401 => error.Unauthorized,
+            429 => error.RateLimited,
+            else => error.HttpError,
+        };
+    }
+
+    pub fn lastError() []const u8 {
+        return last_error[0..last_error_len];
+    }
+
+    // ------------------------------------------------------------ endpoints
+
+    pub fn rootConfig(self: *Client, arena: std.mem.Allocator) !model.RootConfig {
+        var b: [1024]u8 = undefined;
+        return self.json(model.RootConfig, arena, .GET, try self.url(&b, "/", .{}), null);
+    }
+
+    pub fn login(self: *Client, arena: std.mem.Allocator, email: []const u8, password: []const u8, friendly: []const u8) !model.LoginResponse {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{
+            .email = email,
+            .password = password,
+            .friendly_name = friendly,
+        }, .{});
+        return self.json(model.LoginResponse, arena, .POST, try self.url(&b, "/auth/session/login", .{}), body);
+    }
+
+    pub fn loginMfa(self: *Client, arena: std.mem.Allocator, ticket: []const u8, code: []const u8, recovery: bool, friendly: []const u8) !model.LoginResponse {
+        var b: [1024]u8 = undefined;
+        const body = if (recovery)
+            try std.json.Stringify.valueAlloc(arena, .{
+                .mfa_ticket = ticket,
+                .mfa_response = .{ .recovery_code = code },
+                .friendly_name = friendly,
+            }, .{})
+        else
+            try std.json.Stringify.valueAlloc(arena, .{
+                .mfa_ticket = ticket,
+                .mfa_response = .{ .totp_code = code },
+                .friendly_name = friendly,
+            }, .{});
+        return self.json(model.LoginResponse, arena, .POST, try self.url(&b, "/auth/session/login", .{}), body);
+    }
+
+    pub fn logout(self: *Client, arena: std.mem.Allocator) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .POST, try self.url(&b, "/auth/session/logout", .{}), null);
+    }
+
+    pub fn fetchSelf(self: *Client, arena: std.mem.Allocator) !model.User {
+        var b: [1024]u8 = undefined;
+        return self.json(model.User, arena, .GET, try self.url(&b, "/users/@me", .{}), null);
+    }
+
+    pub fn fetchMessages(self: *Client, arena: std.mem.Allocator, channel: []const u8, before: ?[]const u8, limit: u32) !model.MessagesWithUsers {
+        var b: [1024]u8 = undefined;
+        const u = if (before) |bf|
+            try self.url(&b, "/channels/{s}/messages?limit={d}&include_users=true&sort=Latest&before={s}", .{ channel, limit, bf })
+        else
+            try self.url(&b, "/channels/{s}/messages?limit={d}&include_users=true&sort=Latest", .{ channel, limit });
+        return self.json(model.MessagesWithUsers, arena, .GET, u, null);
+    }
+
+    pub const Reply = struct { id: []const u8, mention: bool };
+
+    pub fn sendMessage(self: *Client, arena: std.mem.Allocator, channel: []const u8, content: []const u8, nonce: []const u8, replies: []const Reply, attachments: []const []const u8) !model.WireMessage {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{
+            .content = content,
+            .nonce = nonce,
+            .replies = replies,
+            .attachments = attachments,
+        }, .{});
+        return self.json(model.WireMessage, arena, .POST, try self.url(&b, "/channels/{s}/messages", .{channel}), body);
+    }
+
+    pub fn editMessage(self: *Client, arena: std.mem.Allocator, channel: []const u8, id: []const u8, content: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .content = content }, .{});
+        _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/channels/{s}/messages/{s}", .{ channel, id }), body);
+    }
+
+    pub fn deleteMessage(self: *Client, arena: std.mem.Allocator, channel: []const u8, id: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .DELETE, try self.url(&b, "/channels/{s}/messages/{s}", .{ channel, id }), null);
+    }
+
+    pub fn react(self: *Client, arena: std.mem.Allocator, channel: []const u8, id: []const u8, emoji: []const u8, add: bool) !void {
+        var b: [1024]u8 = undefined;
+        var eb: [256]u8 = undefined;
+        const enc = percentEncode(&eb, emoji) orelse return error.BadUrl;
+        return self.json(void, arena, if (add) .PUT else .DELETE, try self.url(&b, "/channels/{s}/messages/{s}/reactions/{s}", .{ channel, id, enc }), null);
+    }
+
+    pub fn ack(self: *Client, arena: std.mem.Allocator, channel: []const u8, id: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .PUT, try self.url(&b, "/channels/{s}/ack/{s}", .{ channel, id }), null);
+    }
+
+    pub fn fetchMembers(self: *Client, arena: std.mem.Allocator, server: []const u8) !model.AllMembers {
+        var b: [1024]u8 = undefined;
+        return self.json(model.AllMembers, arena, .GET, try self.url(&b, "/servers/{s}/members?exclude_offline=true", .{server}), null);
+    }
+
+    pub fn joinCall(self: *Client, arena: std.mem.Allocator, channel: []const u8, node: ?[]const u8) !model.VoiceToken {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .node = node, .force_disconnect = true }, .{});
+        return self.json(model.VoiceToken, arena, .POST, try self.url(&b, "/channels/{s}/join_call", .{channel}), body);
+    }
+
+    pub fn setStatus(self: *Client, arena: std.mem.Allocator, presence: []const u8, text: ?[]const u8) !void {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .status = .{ .presence = presence, .text = text } }, .{});
+        _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/users/@me", .{}), body);
+    }
+
+    pub fn openDm(self: *Client, arena: std.mem.Allocator, user: []const u8) !model.Channel {
+        var b: [1024]u8 = undefined;
+        return self.json(model.Channel, arena, .GET, try self.url(&b, "/users/{s}/dm", .{user}), null);
+    }
+
+    /// Envia um arquivo para o Autumn (multipart) e devolve o id.
+    pub fn upload(self: *Client, arena: std.mem.Allocator, autumn_base: []const u8, filename: []const u8, data: []const u8) ![]const u8 {
+        var boundary_raw: [12]u8 = undefined;
+        self.io.random(&boundary_raw);
+        var boundary: [16]u8 = undefined;
+        _ = std.base64.url_safe_no_pad.Encoder.encode(&boundary, &boundary_raw);
+        // nome de arquivo sem aspas/quebras (evita injeção no cabeçalho multipart)
+        var safe_name: [128]u8 = undefined;
+        var sn: usize = 0;
+        for (filename) |ch| {
+            if (sn == safe_name.len) break;
+            safe_name[sn] = if (ch < 0x20 or ch == '"' or ch == '\\') '_' else ch;
+            sn += 1;
+        }
+        var aw: Io.Writer.Allocating = .init(arena);
+        const w = &aw.writer;
+        try w.print("--{s}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{s}\"\r\nContent-Type: application/octet-stream\r\n\r\n", .{ &boundary, safe_name[0..sn] });
+        try w.writeAll(data);
+        try w.print("\r\n--{s}--\r\n", .{&boundary});
+        var ct_buf: [96]u8 = undefined;
+        const ct = try std.fmt.bufPrint(&ct_buf, "multipart/form-data; boundary={s}", .{&boundary});
+        var ub: [1024]u8 = undefined;
+        const u = try std.fmt.bufPrint(&ub, "{s}/attachments", .{std.mem.trimEnd(u8, autumn_base, "/")});
+        const res = try self.request(.POST, u, aw.written(), ct);
+        defer self.gpa.free(res.body);
+        try checkStatus(res, arena);
+        const Id = struct { id: []const u8 };
+        const parsed = std.json.parseFromSliceLeaky(Id, arena, res.body, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return error.HttpError;
+        return parsed.id;
+    }
+};
+
+/// Codifica um segmento de URL (emoji unicode em reações).
+pub fn percentEncode(buf: []u8, s: []const u8) ?[]const u8 {
+    var n: usize = 0;
+    const hex = "0123456789ABCDEF";
+    for (s) |ch| {
+        if (std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.' or ch == '~') {
+            if (n + 1 > buf.len) return null;
+            buf[n] = ch;
+            n += 1;
+        } else {
+            if (n + 3 > buf.len) return null;
+            buf[n] = '%';
+            buf[n + 1] = hex[ch >> 4];
+            buf[n + 2] = hex[ch & 15];
+            n += 3;
+        }
+    }
+    return buf[0..n];
+}
+
+test "percent encode" {
+    var b: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("%F0%9F%91%8D", percentEncode(&b, "👍").?);
+    try std.testing.expectEqualStrings("01ABC", percentEncode(&b, "01ABC").?);
+}

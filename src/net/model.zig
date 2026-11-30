@@ -1,0 +1,381 @@
+//! Tipos de dados do Stoat (formato do fio = JSON da API v0).
+//! Parseados com `ignore_unknown_fields` — campos novos da API não quebram nada.
+const std = @import("std");
+
+pub const File = struct {
+    _id: []const u8,
+    tag: []const u8 = "attachments",
+    filename: []const u8 = "",
+    content_type: []const u8 = "",
+    size: u64 = 0,
+};
+
+pub const UserStatus = struct {
+    text: ?[]const u8 = null,
+    presence: ?[]const u8 = null, // Online | Idle | Focus | Busy | Invisible
+};
+
+pub const Bot = struct { owner: []const u8 = "" };
+
+pub const User = struct {
+    _id: []const u8,
+    username: []const u8 = "",
+    discriminator: []const u8 = "",
+    display_name: ?[]const u8 = null,
+    avatar: ?File = null,
+    status: ?UserStatus = null,
+    relationship: ?[]const u8 = null, // None | User | Friend | Outgoing | Incoming | Blocked | BlockedOther
+    online: ?bool = null,
+    bot: ?Bot = null,
+    flags: ?u32 = null,
+
+    pub fn name(u: *const User) []const u8 {
+        if (u.display_name) |d| if (d.len > 0) return d;
+        return u.username;
+    }
+    pub fn isBlocked(u: *const User) bool {
+        const r = u.relationship orelse return false;
+        return std.mem.eql(u8, r, "Blocked");
+    }
+};
+
+pub const VoiceInfo = struct { max_users: ?u32 = null };
+
+pub const Channel = struct {
+    _id: []const u8,
+    channel_type: []const u8, // SavedMessages | DirectMessage | Group | TextChannel | VoiceChannel
+    name: ?[]const u8 = null,
+    server: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    recipients: ?[]const []const u8 = null,
+    user: ?[]const u8 = null,
+    owner: ?[]const u8 = null,
+    last_message_id: ?[]const u8 = null,
+    active: ?bool = null,
+    nsfw: ?bool = null,
+    voice: ?VoiceInfo = null,
+
+    pub const Kind = enum { saved, dm, group, text, voice, unknown };
+    pub fn kind(c: *const Channel) Kind {
+        const t = c.channel_type;
+        if (std.mem.eql(u8, t, "SavedMessages")) return .saved;
+        if (std.mem.eql(u8, t, "DirectMessage")) return .dm;
+        if (std.mem.eql(u8, t, "Group")) return .group;
+        if (std.mem.eql(u8, t, "VoiceChannel")) return .voice;
+        if (std.mem.eql(u8, t, "TextChannel")) return if (c.voice != null) .voice else .text;
+        return .unknown;
+    }
+};
+
+pub const Category = struct {
+    id: []const u8,
+    title: []const u8 = "",
+    channels: []const []const u8 = &.{},
+};
+
+pub const Role = struct {
+    name: []const u8 = "",
+    colour: ?[]const u8 = null,
+    hoist: ?bool = null,
+    rank: ?i64 = null,
+};
+
+/// Versão "achatada" do mapa de cargos para guardar no store.
+pub const RoleEntry = struct {
+    id: []const u8,
+    name: []const u8,
+    colour: ?[]const u8 = null,
+    hoist: bool = false,
+    rank: i64 = 0,
+};
+
+pub const Server = struct {
+    _id: []const u8,
+    owner: []const u8 = "",
+    name: []const u8 = "",
+    description: ?[]const u8 = null,
+    channels: []const []const u8 = &.{},
+    categories: ?[]const Category = null,
+    icon: ?File = null,
+    roles: ?std.json.ArrayHashMap(Role) = null,
+};
+
+pub const MemberId = struct { server: []const u8, user: []const u8 };
+
+pub const Member = struct {
+    _id: MemberId,
+    nickname: ?[]const u8 = null,
+    avatar: ?File = null,
+    roles: ?[]const []const u8 = null,
+    timeout: ?[]const u8 = null,
+};
+
+pub const Masquerade = struct {
+    name: ?[]const u8 = null,
+    avatar: ?[]const u8 = null,
+    colour: ?[]const u8 = null,
+};
+
+pub const SystemMessage = struct {
+    type: []const u8,
+    content: ?[]const u8 = null,
+    id: ?[]const u8 = null,
+    by: ?[]const u8 = null,
+    name: ?[]const u8 = null,
+    from: ?[]const u8 = null,
+    to: ?[]const u8 = null,
+};
+
+pub const Embed = struct {
+    type: []const u8 = "",
+    url: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    site_name: ?[]const u8 = null,
+};
+
+pub const Webhook = struct { name: []const u8 = "" };
+
+/// Mensagem como vem da API.
+pub const WireMessage = struct {
+    _id: []const u8,
+    channel: []const u8,
+    author: []const u8,
+    nonce: ?[]const u8 = null,
+    content: ?[]const u8 = null,
+    system: ?SystemMessage = null,
+    attachments: ?[]const File = null,
+    edited: ?[]const u8 = null,
+    embeds: ?[]const Embed = null,
+    mentions: ?[]const []const u8 = null,
+    replies: ?[]const []const u8 = null,
+    reactions: ?std.json.ArrayHashMap([]const []const u8) = null,
+    masquerade: ?Masquerade = null,
+    webhook: ?Webhook = null,
+    user: ?User = null,
+    member: ?Member = null,
+};
+
+pub const Reaction = struct {
+    emoji: []const u8,
+    users: []const []const u8,
+};
+
+/// Mensagem guardada no store (sem mapas — fácil de copiar/liberar).
+pub const Message = struct {
+    _id: []const u8,
+    channel: []const u8,
+    author: []const u8,
+    content: ?[]const u8 = null,
+    system: ?SystemMessage = null,
+    attachments: ?[]const File = null,
+    edited: ?[]const u8 = null,
+    embeds: ?[]const Embed = null,
+    mentions: ?[]const []const u8 = null,
+    replies: ?[]const []const u8 = null,
+    reactions: []const Reaction = &.{},
+    masquerade: ?Masquerade = null,
+    webhook: ?Webhook = null,
+    /// Mensagem enviada por nós ainda não confirmada pelo servidor.
+    pending: bool = false,
+    failed: bool = false,
+};
+
+/// Converte para o formato do store; os slices continuam apontando para o
+/// arena de origem (use deep.clone depois).
+pub fn flattenMessage(arena: std.mem.Allocator, w: WireMessage) !Message {
+    var reactions: []Reaction = &.{};
+    if (w.reactions) |r| {
+        reactions = try arena.alloc(Reaction, r.map.count());
+        var it = r.map.iterator();
+        var i: usize = 0;
+        // as chaves do mapa podem apontar para o Value de origem: copia
+        while (it.next()) |e| : (i += 1) reactions[i] = .{ .emoji = try arena.dupe(u8, e.key_ptr.*), .users = e.value_ptr.* };
+    }
+    return .{
+        ._id = w._id,
+        .channel = w.channel,
+        .author = w.author,
+        .content = w.content,
+        .system = w.system,
+        .attachments = w.attachments,
+        .edited = w.edited,
+        .embeds = w.embeds,
+        .mentions = w.mentions,
+        .replies = w.replies,
+        .reactions = reactions,
+        .masquerade = w.masquerade,
+        .webhook = w.webhook,
+    };
+}
+
+pub fn flattenRoles(arena: std.mem.Allocator, roles: ?std.json.ArrayHashMap(Role)) ![]const RoleEntry {
+    const r = roles orelse return &.{};
+    const out = try arena.alloc(RoleEntry, r.map.count());
+    var it = r.map.iterator();
+    var i: usize = 0;
+    while (it.next()) |e| : (i += 1) {
+        out[i] = .{
+            .id = try arena.dupe(u8, e.key_ptr.*),
+            .name = e.value_ptr.name,
+            .colour = e.value_ptr.colour,
+            .hoist = e.value_ptr.hoist orelse false,
+            .rank = e.value_ptr.rank orelse 0,
+        };
+    }
+    std.mem.sort(RoleEntry, out, {}, struct {
+        fn lt(_: void, a: RoleEntry, b: RoleEntry) bool {
+            return a.rank < b.rank;
+        }
+    }.lt);
+    return out;
+}
+
+/// Servidor guardado no store.
+pub const StoredServer = struct {
+    _id: []const u8,
+    owner: []const u8,
+    name: []const u8,
+    description: ?[]const u8 = null,
+    channels: []const []const u8,
+    categories: []const Category = &.{},
+    roles: []const RoleEntry = &.{},
+};
+
+pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {
+    return .{
+        ._id = s._id,
+        .owner = s.owner,
+        .name = s.name,
+        .description = s.description,
+        .channels = s.channels,
+        .categories = s.categories orelse &.{},
+        .roles = try flattenRoles(arena, s.roles),
+    };
+}
+
+pub const UnreadId = struct { channel: []const u8, user: []const u8 = "" };
+pub const ChannelUnread = struct {
+    _id: UnreadId,
+    last_id: ?[]const u8 = null,
+    mentions: ?[]const []const u8 = null,
+};
+
+pub const VoiceParticipant = struct {
+    id: []const u8,
+    is_receiving: bool = true,
+    is_publishing: bool = false,
+    screensharing: bool = false,
+    camera: bool = false,
+};
+pub const ChannelVoiceState = struct {
+    id: []const u8,
+    participants: []const VoiceParticipant = &.{},
+};
+
+pub const Emoji = struct {
+    _id: []const u8,
+    name: []const u8 = "",
+};
+
+pub const Ready = struct {
+    users: []const User = &.{},
+    servers: []const Server = &.{},
+    channels: []const Channel = &.{},
+    members: []const Member = &.{},
+    emojis: []const Emoji = &.{},
+    channel_unreads: []const ChannelUnread = &.{},
+    voice_states: []const ChannelVoiceState = &.{},
+    /// preenchido pelo cliente (não vem no JSON): servidores já achatados
+    flat_servers: []const StoredServer = &.{},
+};
+
+// ----------------------------------------------------------- configuração
+
+pub const Feature = struct { enabled: bool = false, url: []const u8 = "" };
+pub const VoiceNode = struct { name: []const u8, public_url: []const u8 = "" };
+pub const VoiceFeature = struct { enabled: bool = false, nodes: []const VoiceNode = &.{} };
+pub const Features = struct {
+    autumn: Feature = .{},
+    january: Feature = .{},
+    livekit: VoiceFeature = .{},
+};
+pub const RootConfig = struct {
+    revolt: []const u8 = "",
+    ws: []const u8,
+    features: Features = .{},
+};
+
+// ----------------------------------------------------------- autenticação
+
+pub const LoginResponse = struct {
+    result: []const u8,
+    _id: ?[]const u8 = null,
+    user_id: ?[]const u8 = null,
+    token: ?[]const u8 = null,
+    name: ?[]const u8 = null,
+    ticket: ?[]const u8 = null,
+    allowed_methods: ?[]const []const u8 = null,
+};
+
+pub const Session = struct {
+    _id: []const u8 = "",
+    user_id: []const u8,
+    token: []const u8,
+    name: []const u8 = "",
+};
+
+pub const MessagesWithUsers = struct {
+    messages: []const WireMessage = &.{},
+    users: []const User = &.{},
+    members: []const Member = &.{},
+};
+
+pub const AllMembers = struct {
+    members: []const Member = &.{},
+    users: []const User = &.{},
+};
+
+pub const VoiceToken = struct { token: []const u8, url: []const u8 };
+
+pub const ApiError = struct { type: []const u8 = "", @"error": ?[]const u8 = null };
+
+// ----------------------------------------------------------- ULID
+
+const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Milissegundos Unix codificados nos 10 primeiros caracteres do ULID.
+pub fn ulidTimestamp(id: []const u8) ?u64 {
+    if (id.len < 10) return null;
+    var v: u64 = 0;
+    for (id[0..10]) |ch| {
+        const up = std.ascii.toUpper(ch);
+        const d = std.mem.findScalar(u8, crockford, up) orelse return null;
+        v = v * 32 + d;
+    }
+    return v;
+}
+
+/// Compara dois ULIDs (ordem lexicográfica = ordem temporal).
+pub fn ulidLess(a: []const u8, b: []const u8) bool {
+    return std.mem.order(u8, a, b) == .lt;
+}
+
+test "ulid" {
+    // 01ARZ3NDEK... -> 1469922850259 ms (conferido à parte)
+    try std.testing.expectEqual(@as(u64, 1469922850259), ulidTimestamp("01ARZ3NDEKTSV4RRFFQ69G5FAV").?);
+}
+
+test "parse mensagem com reações e campos novos" {
+    const gpa = std.testing.allocator;
+    const js =
+        \\{"_id":"01H","channel":"c","author":"u","content":"oi","reactions":{"👍":["a","b"]},
+        \\ "campo_novo_da_api":123,"interactions":{}}
+    ;
+    const p = try std.json.parseFromSlice(WireMessage, gpa, js, .{ .ignore_unknown_fields = true });
+    defer p.deinit();
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const m = try flattenMessage(arena.allocator(), p.value);
+    try std.testing.expectEqual(@as(usize, 2), m.reactions[0].users.len);
+}

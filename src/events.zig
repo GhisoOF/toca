@@ -1,0 +1,113 @@
+//! Eventos que chegam à thread principal (vindos do Bonfire, da thread de
+//! trabalho HTTP ou da voz). Cada evento é dono de um arena com os dados.
+const std = @import("std");
+const model = @import("net/model.zig");
+
+pub const PartialChannel = struct {
+    name: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    last_message_id: ?[]const u8 = null,
+    active: ?bool = null,
+    nsfw: ?bool = null,
+    recipients: ?[]const []const u8 = null,
+};
+pub const PartialServer = struct {
+    name: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    channels: ?[]const []const u8 = null,
+    categories: ?[]const model.Category = null,
+    owner: ?[]const u8 = null,
+};
+pub const PartialUser = struct {
+    username: ?[]const u8 = null,
+    discriminator: ?[]const u8 = null,
+    display_name: ?[]const u8 = null,
+    avatar: ?model.File = null,
+    status: ?model.UserStatus = null,
+    online: ?bool = null,
+    relationship: ?[]const u8 = null,
+};
+pub const PartialMember = struct {
+    nickname: ?[]const u8 = null,
+    roles: ?[]const []const u8 = null,
+    timeout: ?[]const u8 = null,
+};
+pub const PartialRole = struct {
+    name: ?[]const u8 = null,
+    colour: ?[]const u8 = null,
+    hoist: ?bool = null,
+    rank: ?i64 = null,
+};
+
+pub const ConnState = enum { offline, connecting, authenticating, ready, reconnecting };
+
+pub const Kind = union(enum) {
+    // ---- Bonfire
+    conn: struct { state: ConnState, info: []const u8 = "" },
+    session_invalid: void,
+    ready: model.Ready,
+    message: model.Message,
+    message_update: struct { id: []const u8, channel: []const u8, content: ?[]const u8, edited: ?[]const u8, embeds: ?[]const model.Embed },
+    message_append: struct { id: []const u8, channel: []const u8, embeds: ?[]const model.Embed },
+    message_delete: struct { id: []const u8, channel: []const u8 },
+    bulk_delete: struct { channel: []const u8, ids: []const []const u8 },
+    react: struct { id: []const u8, channel: []const u8, user: []const u8, emoji: []const u8, add: bool },
+    reaction_clear: struct { id: []const u8, channel: []const u8, emoji: []const u8 },
+    channel_create: model.Channel,
+    channel_update: struct { id: []const u8, data: PartialChannel, clear: []const []const u8 },
+    channel_delete: []const u8,
+    group_member: struct { id: []const u8, user: []const u8, join: bool },
+    typing: struct { channel: []const u8, user: []const u8, start: bool },
+    channel_ack: struct { channel: []const u8, message_id: []const u8 },
+    server_create: struct { server: model.StoredServer, channels: []const model.Channel },
+    server_update: struct { id: []const u8, data: PartialServer, clear: []const []const u8 },
+    server_delete: []const u8,
+    member_update: struct { id: model.MemberId, data: PartialMember, clear: []const []const u8 },
+    member_join: model.MemberId,
+    member_leave: model.MemberId,
+    role_update: struct { server: []const u8, role_id: []const u8, data: PartialRole },
+    role_delete: struct { server: []const u8, role_id: []const u8 },
+    user_update: struct { id: []const u8, data: PartialUser, clear: []const []const u8 },
+    user_relationship: struct { user: model.User, status: []const u8 },
+    emoji_create: model.Emoji,
+    emoji_delete: []const u8,
+    voice_join: struct { channel: []const u8, participant: model.VoiceParticipant },
+    voice_leave: struct { channel: []const u8, user: []const u8 },
+    voice_state: struct { channel: ?[]const u8, user: []const u8, is_publishing: ?bool, is_receiving: ?bool },
+
+    // ---- resultados HTTP
+    root_config: model.RootConfig,
+    login_ok: model.Session,
+    login_mfa: struct { ticket: []const u8, methods: []const []const u8 },
+    login_failed: []const u8,
+    history: struct { channel: []const u8, before: ?[]const u8, data: model.MessagesWithUsers },
+    members: struct { server: []const u8, data: model.AllMembers },
+    sent: struct { nonce: []const u8, message: model.Message },
+    send_failed: struct { channel: []const u8, nonce: []const u8, reason: []const u8 },
+    dm_opened: model.Channel,
+    voice_token: struct { channel: []const u8, token: model.VoiceToken },
+    notice: struct { text: []const u8, err: bool },
+
+    // ---- voz
+    voice_status: struct { connected: bool, info: []const u8 },
+    voice_speaking: struct { identity: []const u8, speaking: bool },
+};
+
+pub const Event = struct {
+    arena: std.heap.ArenaAllocator,
+    kind: Kind,
+
+    /// Cria um evento com arena próprio (alocado no heap).
+    pub fn create(gpa: std.mem.Allocator) !*Event {
+        const e = try gpa.create(Event);
+        e.* = .{ .arena = .init(gpa), .kind = .{ .session_invalid = {} } };
+        return e;
+    }
+    pub fn destroy(e: *Event, gpa: std.mem.Allocator) void {
+        e.arena.deinit();
+        gpa.destroy(e);
+    }
+    pub fn alloc(e: *Event) std.mem.Allocator {
+        return e.arena.allocator();
+    }
+};
