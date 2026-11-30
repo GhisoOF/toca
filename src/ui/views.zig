@@ -974,6 +974,19 @@ fn drawStatus(app: *App, r: Rect) void {
         const vcol = if (!app.voice_connected) t.get(.warning) else if (app.voice_muted) t.get(.@"error") else t.get(.success);
         const s = std.fmt.allocPrint(a, " {s} {s}{s} ", .{ vg, name, if (!app.voice_connected) " (conectando)" else if (app.voice_muted) " (mudo)" else "" }) catch "";
         x += g.text(x, r.y, s, .{ .fg = vcol.contrasting(), .bg = vcol, .style = .{ .bold = true } }) + 1;
+        // medidor do microfone + "o servidor te ouve" (vem do LiveKit)
+        if (app.voice) |v| {
+            const lvl = v.inLevel();
+            const db = if (lvl > 0.0001) 20.0 * std.math.log10(lvl) else -80.0;
+            const n: usize = @intFromFloat(std.math.clamp((db + 60.0) / 60.0 * 8.0, 0, 8));
+            const bars = [_][]const u8{ " ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" };
+            x += g.text(x, r.y, "mic ", .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+            x += g.text(x, r.y, bars[n], .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
+            x += 1;
+            if (app.voice_speaking.contains(app.store.self_id)) {
+                x += g.text(x, r.y, "◉ te ouvindo", .{ .fg = t.get(.success), .bg = bg }) + 1;
+            }
+        }
     }
     if (app.noticeText()) |n| {
         x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = r.x + r.w - x - 40 });

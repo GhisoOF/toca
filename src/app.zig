@@ -334,7 +334,8 @@ pub const App = struct {
     pub fn run(self: *App) void {
         var e: c.SDL_Event = undefined;
         while (self.running) {
-            const timeout: c_int = if (self.theme.layout.cursor_blink and self.screen != .boot) 530 else 1000;
+            // em chamada, redesenha mais vezes para o medidor do microfone
+            const timeout: c_int = if (self.voice != null) 120 else if (self.theme.layout.cursor_blink and self.screen != .boot) 530 else 1000;
             if (c.SDL_WaitEventTimeout(&e, timeout) != 0) {
                 self.handleSdl(&e);
                 while (c.SDL_PollEvent(&e) != 0) self.handleSdl(&e);
@@ -350,6 +351,7 @@ pub const App = struct {
                 self.last_blink = t;
                 self.dirty = true;
             }
+            if (self.voice != null) self.dirty = true;
             // expiração de "digitando…"
             if (self.screen == .main and @mod(t, 1000) < 600) self.dirty = true;
             if (self.dirty) {

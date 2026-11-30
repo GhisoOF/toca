@@ -170,8 +170,40 @@ zig build test                          # unitários (temas, JSON, store, markdo
 python3 tests/mock_server.py &          # Stoat falso (REST + Bonfire) em :14702
 tests/run_ui.sh                         # abre o toca contra o servidor falso (num HOME temporário)
 zig build voice-probe && ./zig-out/bin/rtc-loopback   # WebRTC local: Opus via DTLS-SRTP
-LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh        # voz ponta a ponta contra um LiveKit seu
+LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh        # voz ponta a ponta contra um LiveKit local (Docker)
 PYTHONPATH=<protoc out> python3 tests/proto_check.py ./zig-out/bin/proto-check
+```
+
+## Testar a voz (sem servidor próprio)
+
+Não precisa de Stoat self-hosted — dá para testar no stoat.chat normal:
+
+1. **Diagnóstico automático.** Faça login no toca uma vez (a sessão fica salva) e rode:
+
+   ```sh
+   toca --voice-check                 # lista os canais de voz dos seus servidores
+   toca --voice-check "Sala de voz"   # entra e confere cada etapa
+   toca --voice-check "Sala de voz" --mic   # idem, usando o seu microfone de verdade
+   ```
+
+   Ele confere: token de voz do Stoat → sinalização LiveKit → conexão de mídia
+   (ICE + DTLS-SRTP) → microfone publicado → **o servidor te marcando como "falando"**
+   (prova de que o seu áudio chegou e foi decodificado lá) → áudio chegando dos outros.
+   Sem `--mic` ele manda um tom de 440 Hz por até 25 s, então use um canal vazio ou
+   avise quem estiver nele.
+
+2. **Recepção:** entre no mesmo canal pelo app do Stoat no celular (ou pelo navegador)
+   e fale — o diagnóstico mostra "chegando áudio dos outros participantes", e no toca
+   aberto o nome de quem fala acende na lista de canais.
+
+3. **Na janela:** em chamada, a barra de status mostra o medidor do microfone (`mic ▅`)
+   e `◉ te ouvindo` quando o servidor detecta a sua voz.
+
+Sem conta nenhuma, dá para usar um LiveKit local via Docker:
+
+```sh
+docker run --rm --network host livekit/livekit-server --dev   # chaves devkey/secret
+LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A → B
 ```
 
 ## Limitações conhecidas

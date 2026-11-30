@@ -1,0 +1,202 @@
+//! `toca --voice-check`: diagnóstico de voz contra o Stoat de verdade
+//! (stoat.chat ou qualquer instância), usando a sessão salva pelo login.
+//!
+//! Sem argumento lista os canais de voz. Com um canal, entra nele e
+//! confere cada etapa: sinalização LiveKit, conexão de mídia (ICE/DTLS),
+//! publicação do microfone, se o servidor está recebendo o seu áudio (ele
+//! te marca como "falando") e se chega áudio dos outros participantes.
+const std = @import("std");
+const Io = std.Io;
+const paths = @import("util/paths.zig");
+const config = @import("config.zig");
+const api_mod = @import("net/api.zig");
+const model = @import("net/model.zig");
+const ev = @import("events.zig");
+const Queue = @import("util/queue.zig").Queue;
+const Bonfire = @import("net/bonfire.zig").Bonfire;
+const Sink = @import("net/bonfire.zig").Sink;
+const voice = @import("voice/session.zig");
+const sys = @import("util/sys.zig");
+
+fn post(ctx: *anyopaque, e: *ev.Event) void {
+    const q: *Queue(*ev.Event) = @ptrCast(@alignCast(ctx));
+    q.push(e) catch e.destroy(q.gpa);
+}
+
+fn sleepMs(ms: u64) void {
+    var ts: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * 1_000_000) };
+    _ = std.c.nanosleep(&ts, null);
+}
+
+fn die(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print("toca: " ++ fmt ++ "\n", args);
+    std.process.exit(1);
+}
+
+const VoiceChan = struct { id: []const u8, name: []const u8, server: []const u8 };
+
+pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, p: *const paths.Paths, args: []const []const u8) !void {
+    var target: ?[]const u8 = null;
+    var use_mic = false;
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "--mic")) use_mic = true else target = a;
+    }
+
+    var stored = config.loadSession(gpa, io, p) orelse die("nenhuma sessão salva — abra o toca e faça login primeiro", .{});
+    defer stored.deinit();
+    var loaded = config.load(gpa, io, p);
+    defer loaded.arena.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var api = api_mod.Client.init(gpa, io, loaded.cfg.instance);
+    defer api.deinit();
+    api.useEnvProxies(a, env);
+    if (loaded.cfg.ca_file) |ca| api.addCaFile(ca) catch {};
+    api.token = stored.session.token;
+
+    std.debug.print("· instância: {s}\n", .{loaded.cfg.instance});
+    const rc = api.rootConfig(a) catch |e| die("não consegui ler a configuração da instância: {s}", .{@errorName(e)});
+    if (!rc.features.livekit.enabled or rc.features.livekit.nodes.len == 0) die("esta instância não tem voz habilitada", .{});
+    std.debug.print("· nós de voz: ", .{});
+    for (rc.features.livekit.nodes) |n| std.debug.print("{s} ", .{n.name});
+    std.debug.print("\n", .{});
+
+    // Ready do Bonfire para conhecer os canais de voz
+    var q = Queue(*ev.Event).init(gpa, io);
+    defer {
+        while (q.tryPop()) |e| e.destroy(gpa);
+        q.deinit();
+    }
+    const sink: Sink = .{ .ctx = &q, .postFn = post };
+    var chans: std.ArrayList(VoiceChan) = .empty;
+    {
+        const b = try gpa.create(Bonfire);
+        defer gpa.destroy(b);
+        try b.init(gpa, io, sink);
+        try b.start(rc.ws, stored.session.token);
+        defer b.shutdown();
+        const deadline = sys.monoMs() + 20_000;
+        var got = false;
+        while (!got and sys.monoMs() < deadline) {
+            const e = q.tryPop() orelse {
+                sleepMs(50);
+                continue;
+            };
+            defer e.destroy(gpa);
+            switch (e.kind) {
+                .session_invalid => die("sessão expirada — faça login de novo no toca", .{}),
+                .ready => |r| {
+                    for (r.channels) |ch| {
+                        if (ch.kind() != .voice) continue;
+                        var srv: []const u8 = "?";
+                        for (r.flat_servers) |s| if (ch.server != null and std.mem.eql(u8, s._id, ch.server.?)) {
+                            srv = s.name;
+                        };
+                        try chans.append(a, .{ .id = try a.dupe(u8, ch._id), .name = try a.dupe(u8, ch.name orelse "?"), .server = try a.dupe(u8, srv) });
+                    }
+                    got = true;
+                },
+                else => {},
+            }
+        }
+        if (!got) die("o Bonfire não respondeu em 20 s", .{});
+    }
+
+    if (target == null) {
+        if (chans.items.len == 0) {
+            std.debug.print("nenhum canal de voz nos seus servidores\n", .{});
+            return;
+        }
+        std.debug.print("\ncanais de voz:\n", .{});
+        for (chans.items) |ch| std.debug.print("  {s}  {s} / {s}\n", .{ ch.id, ch.server, ch.name });
+        std.debug.print("\nuso: toca --voice-check <id ou nome> [--mic]\n", .{});
+        return;
+    }
+    var chosen: ?VoiceChan = null;
+    for (chans.items) |ch| {
+        if (std.mem.eql(u8, ch.id, target.?) or std.ascii.eqlIgnoreCase(ch.name, target.?)) chosen = ch;
+    }
+    const ch = chosen orelse die("canal de voz não encontrado: {s} (rode sem argumento para listar)", .{target.?});
+
+    std.debug.print("· entrando em \"{s} / {s}\"\n", .{ ch.server, ch.name });
+    if (use_mic) {
+        std.debug.print("  (usando o seu microfone — fale algo durante o teste)\n", .{});
+    } else {
+        std.debug.print("  (sem --mic: o toca envia um tom de 440 Hz por até 25 s — quem estiver no canal vai ouvir)\n", .{});
+    }
+    const vt = api.joinCall(a, ch.id, rc.features.livekit.nodes[0].name) catch |e|
+        die("join_call falhou: {s} ({s})", .{ @errorName(e), api_mod.Client.lastError() });
+    std.debug.print("  ✓ token de voz recebido do Stoat ({s})\n", .{vt.url});
+
+    const sess = try voice.Session.create(gpa, io, sink, vt.url, vt.token, .{
+        .muted = false,
+        .audio = if (use_mic) .sdl else .synthetic,
+    });
+    defer sess.destroy();
+
+    const self_id = stored.session.user_id;
+    var ok_conn = false;
+    var ok_pub = false;
+    var ok_heard = false;
+    var ok_rx = false;
+    var others = false;
+    var dying = false;
+    const start = sys.monoMs();
+    while (sys.monoMs() - start < 25_000) {
+        while (q.tryPop()) |e| {
+            defer e.destroy(gpa);
+            switch (e.kind) {
+                .voice_status => |st| {
+                    if (st.connected and !ok_conn) {
+                        ok_conn = true;
+                        std.debug.print("  ✓ mídia conectada (ICE + DTLS-SRTP) em {d} ms\n", .{sys.monoMs() - start});
+                    } else if (!st.connected and st.info.len > 0) {
+                        std.debug.print("  · {s}\n", .{st.info});
+                    }
+                },
+                .voice_speaking => |sp| {
+                    if (std.mem.eql(u8, sp.identity, self_id)) {
+                        if (sp.speaking and !ok_heard) {
+                            ok_heard = true;
+                            std.debug.print("  ✓ o servidor está recebendo o seu áudio (te marcou como falando)\n", .{});
+                        }
+                    } else if (sp.speaking and !others) {
+                        others = true;
+                        std.debug.print("  · outra pessoa está falando no canal\n", .{});
+                    }
+                },
+                else => {},
+            }
+        }
+        if (!ok_pub and sess.published.load(.acquire)) {
+            ok_pub = true;
+            std.debug.print("  ✓ microfone publicado no LiveKit\n", .{});
+        }
+        if (!ok_rx and sess.outLevel() > 0.01) {
+            ok_rx = true;
+            std.debug.print("  ✓ chegando áudio dos outros participantes\n", .{});
+        }
+        if (ok_conn and ok_pub and ok_heard and (ok_rx or sys.monoMs() - start > 15_000)) break;
+        // a sessão morreu: dá mais uma volta para imprimir os eventos pendentes
+        if (dying) break;
+        if (sess.dead.load(.acquire)) dying = true;
+        sleepMs(50);
+    }
+
+    std.debug.print("\nresultado:\n", .{});
+    const mark = struct {
+        fn m(b: bool) []const u8 {
+            return if (b) "✓" else "✗";
+        }
+    }.m;
+    std.debug.print("  {s} conexão de mídia\n  {s} publicação do microfone\n  {s} servidor recebendo seu áudio\n", .{ mark(ok_conn), mark(ok_pub), mark(ok_heard) });
+    if (ok_rx) {
+        std.debug.print("  ✓ recebendo áudio\n", .{});
+    } else {
+        std.debug.print("  – recepção não verificada (ninguém falou no canal; peça para alguém falar, ou entre pelo celular)\n", .{});
+    }
+    if (!(ok_conn and ok_pub and ok_heard)) std.process.exit(1);
+}

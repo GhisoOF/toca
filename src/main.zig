@@ -19,6 +19,8 @@ const usage =
     \\  --export-theme NOME ARQ   exporta um preset (formato toca)
     \\  --export-revite NOME ARQ  exporta um preset no formato do Revite
     \\  --export-presets DIR      exporta todos os presets para DIR
+    \\  --voice-check [CANAL] [--mic]
+    \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
     \\Arquivos:
     \\  ~/.config/toca/config.json   configuração (instância, CA extra, voz…)
@@ -51,6 +53,10 @@ pub fn main(init: std.process.Init) !void {
     try paths.ensureDir(io, p.config);
     try paths.ensureDir(io, p.data);
     try paths.ensureDir(io, p.themes);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {
+        try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);
+        return;
+    }
     if (args.len > 1 and std.mem.startsWith(u8, args[1], "--")) {
         if (try cli(gpa, io, &p, args[1..])) return;
     }

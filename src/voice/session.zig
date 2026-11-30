@@ -110,6 +110,8 @@ pub const Session = struct {
     muted: std.atomic.Value(bool) = .init(true),
     rtp_ts: u32 = 0,
     connected: std.atomic.Value(bool) = .init(false),
+    /// a thread de sinalização terminou (erro ou servidor encerrou)
+    dead: std.atomic.Value(bool) = .init(false),
 
     // só a thread de sinalização mexe nestes
     participants: std.ArrayList(Participant) = .empty,
@@ -182,6 +184,12 @@ pub const Session = struct {
 
     pub fn outLevel(self: *Session) f32 {
         return if (self.audio) |a| a.outLevel() else 0;
+    }
+
+    /// Nível (RMS 0..1) do microfone, mesmo quando mudo.
+    pub fn inLevel(self: *Session) f32 {
+        const a = self.audio orelse return 0;
+        return @bitCast(a.in_level.load(.acquire));
     }
 
     // ------------------------------------------------------------ eventos p/ UI
@@ -288,6 +296,7 @@ pub const Session = struct {
     // ------------------------------------------------------------ thread
 
     fn run(self: *Session) void {
+        defer self.dead.store(true, .release);
         self.session() catch |err| {
             if (!self.stop.load(.acquire)) {
                 var b: [96]u8 = undefined;

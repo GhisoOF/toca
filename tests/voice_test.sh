@@ -1,7 +1,8 @@
 #!/bin/sh
-# Teste de voz ponta a ponta contra um LiveKit seu (ex.: o do seu Stoat
-# self-hosted ou `livekit-server --dev`). Dois clientes entram na mesma sala;
-# A toca um tom de 440 Hz e B confere se o áudio chegou.
+# Teste de voz ponta a ponta contra um LiveKit local, sem Stoat:
+#   docker run --rm --network host livekit/livekit-server --dev
+# Dois clientes entram na mesma sala; A toca um tom de 440 Hz e B confere se
+# o áudio chegou. (Para testar no stoat.chat use `toca --voice-check`.)
 #
 # uso: LK_URL=ws://127.0.0.1:7880 LK_KEY=devkey LK_SECRET=secret tests/voice_test.sh
 # requer: python3 + pyjwt (pip install pyjwt)
