@@ -20,6 +20,7 @@ const Sink = @import("net/bonfire.zig").Sink;
 const grid_mod = @import("ui/grid.zig");
 const Font = @import("ui/font.zig").Font;
 const video = @import("ui/video.zig");
+const audio_settings = @import("ui/audio_settings.zig");
 const Renderer = @import("ui/render.zig").Renderer;
 const Input = @import("ui/input.zig").Input;
 const markdown = @import("ui/markdown.zig");
@@ -49,10 +50,12 @@ pub const HitAction = union(enum) {
     list_item: usize,
     editor_tab: u8,
     login_field: u8,
+    /// linha da tela de áudio
+    audio_row: u8,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -163,6 +166,12 @@ pub const App = struct {
     reply_mention: bool = true,
     editing: ?[]u8 = null,
     msg_sel: ?usize = null,
+    /// participante escolhido no painel de voz (←→), para o volume local
+    voice_sel: ?usize = null,
+    /// tecla do push-to-talk segurada agora
+    voice_ptt_held: bool = false,
+    ptt_sym: c.SDL_Keycode = c.SDLK_RCTRL,
+    asettings: audio_settings.State = .{},
     /// A seleção mudou pelo teclado: o próximo frame rola até ela. Só nesse
     /// caso — se fosse em todo frame, a roda do mouse nunca saía da mensagem.
     reveal_sel: bool = false,
@@ -315,6 +324,7 @@ pub const App = struct {
         };
         _ = &loaded;
         cfg_owned = false;
+        self.ptt_sym = keyFromName(self.cfg.ptt_key);
         self.login_fields[2].mask = true;
         self.login_fields[0].set(self.cfg.instance);
         if (self.cfg.email) |e| self.login_fields[1].set(e);
@@ -434,7 +444,9 @@ pub const App = struct {
         var e: c.SDL_Event = undefined;
         while (self.running) {
             // em chamada, redesenha mais vezes para o medidor do microfone
-            const timeout: c_int = if (self.voice != null) 120 else if (self.theme.layout.cursor_blink and self.screen != .boot) 530 else 1000;
+            // call aberta ou tela de áudio: medidores precisam de redesenho contínuo
+            const live = self.voice != null or self.overlay == .audio;
+            const timeout: c_int = if (live) 120 else if (self.theme.layout.cursor_blink and self.screen != .boot) 530 else 1000;
             if (c.SDL_WaitEventTimeout(&e, timeout) != 0) {
                 self.handleSdl(&e);
                 while (c.SDL_PollEvent(&e) != 0) self.handleSdl(&e);
@@ -450,7 +462,7 @@ pub const App = struct {
                 self.last_blink = t;
                 self.dirty = true;
             }
-            if (self.voice != null) self.dirty = true;
+            if (live) self.dirty = true;
             // expiração de "digitando…"
             if (self.screen == .main and @mod(t, 1000) < 600) self.dirty = true;
             if (self.dirty) {
@@ -1229,6 +1241,10 @@ pub const App = struct {
             self.openDiscover();
             return true;
         }
+        if (std.mem.eql(u8, cmd, "audio") or std.mem.eql(u8, cmd, "áudio")) {
+            audio_settings.open(self);
+            return true;
+        }
         if (std.mem.eql(u8, cmd, "status")) {
             self.setStatus(if (rest.len > 0) rest else "Online", null);
             return true;
@@ -1267,18 +1283,8 @@ pub const App = struct {
     /// "caminho inválido" mostrando o que chegou (higienizado e cortado), para
     /// dar para saber o que o arrastar/colar entregou.
     fn badPathNotice(self: *App, raw: []const u8) void {
-        var buf: [80]u8 = undefined;
-        var n: usize = 0;
-        var it: width.Iter = .{ .s = raw };
-        while (it.next()) |cp| {
-            const c2: u21 = if (width.isDangerous(cp) or cp < 0x20) '?' else cp;
-            var tmp: [4]u8 = undefined;
-            const l = std.unicode.utf8Encode(c2, &tmp) catch continue;
-            if (n + l > buf.len) break;
-            @memcpy(buf[n..][0..l], tmp[0..l]);
-            n += l;
-        }
-        self.setNotice("caminho inválido ({d} bytes): \"{s}\"", .{ raw.len, buf[0..n] }, true);
+        const shown = width.sanitizeMax(self.fa(), raw, 80) catch "";
+        self.setNotice("caminho inválido ({d} bytes): \"{s}\"", .{ raw.len, shown }, true);
     }
 
     /// Guarda os bytes (fica dono de `data`), pede a prévia se for imagem e
@@ -1575,12 +1581,23 @@ pub const App = struct {
     fn startVoice(self: *App, channel: []const u8, url: []const u8, token: []const u8) void {
         const vc = self.voice_channel orelse return;
         if (!std.mem.eql(u8, vc, channel)) return;
-        self.voice_muted = self.cfg.join_muted;
+        // push-to-talk: começa sempre mudo (abre só com a tecla segurada)
+        self.voice_muted = self.cfg.join_muted or self.pttMode();
         self.voice_deafened = false;
+        self.voice_ptt_held = false;
+        self.voice_sel = null;
+        var vols: std.ArrayList(voice.UserVolume) = .empty;
+        if (self.cfg.user_volumes) |m| {
+            var it = m.map.iterator();
+            while (it.next()) |e| vols.append(self.fa(), .{ .id = e.key_ptr.*, .pct = @min(e.value_ptr.*, audio_settings.max_pct) }) catch {};
+        }
         self.voice = voice.Session.create(self.gpa, self.io, self.sink(), url, token, .{
             .muted = self.voice_muted,
-            .mic_gain = self.cfg.mic_gain,
-            .out_volume = self.cfg.out_volume,
+            .mic_gain = @min(self.cfg.mic_gain, audio_settings.max_pct),
+            .out_volume = @min(self.cfg.out_volume, audio_settings.max_pct),
+            .mic_device = self.cfg.mic_device,
+            .out_device = self.cfg.out_device,
+            .user_volumes = vols.items,
         }) catch |err| {
             self.voiceFailed(channel, @errorName(err));
             return;
@@ -1604,6 +1621,7 @@ pub const App = struct {
     }
 
     pub fn toggleMute(self: *App) void {
+        if (self.pttMode()) return self.setNotice("aperte para falar: segure {s} (F3 muda o modo)", .{self.cfg.ptt_key}, false);
         self.voice_muted = !self.voice_muted;
         if (self.voice) |v| v.setMuted(self.voice_muted);
         self.setNotice("microfone {s}", .{if (self.voice_muted) "mutado" else "aberto"}, false);
@@ -1612,7 +1630,141 @@ pub const App = struct {
     pub fn toggleDeafen(self: *App) void {
         self.voice_deafened = !self.voice_deafened;
         if (self.voice) |v| v.setDeafened(self.voice_deafened);
-        if (self.voice_deafened and !self.voice_muted) self.toggleMute();
+        if (self.voice_deafened and !self.voice_muted and !self.pttMode()) self.toggleMute();
+        if (self.voice_deafened and self.voice_ptt_held) self.pttRelease();
+    }
+
+    // ================================================================ áudio
+
+    pub fn saveConfig(self: *App) void {
+        config.save(self.gpa, self.io, &self.paths, self.cfg) catch |e| std.log.warn("salvar config: {s}", .{@errorName(e)});
+    }
+
+    pub fn pttMode(self: *const App) bool {
+        return std.mem.eql(u8, self.cfg.mic_mode, "ptt");
+    }
+
+    pub fn setPtt(self: *App, on: bool) void {
+        self.cfg.mic_mode = if (on) "ptt" else "open";
+        self.saveConfig();
+        if (self.voice) |v| {
+            // trocar de modo no meio da call: fica mudo até a tecla (ou M)
+            self.voice_ptt_held = false;
+            self.voice_muted = true;
+            v.setMuted(true);
+        }
+        self.setNotice("{s}", .{if (on) "aperte para falar ligado" else "microfone sempre aberto (M muta)"}, false);
+    }
+
+    pub fn setPttKey(self: *App, name: []const u8) void {
+        const sym = keyFromName(name);
+        if (sym == c.SDLK_UNKNOWN) return self.setNotice("tecla desconhecida: {s}", .{name}, true);
+        self.cfg.ptt_key = self.cfg_arena.allocator().dupe(u8, name) catch return;
+        self.ptt_sym = sym;
+        self.saveConfig();
+        self.setNotice("push-to-talk: {s}", .{name}, false);
+    }
+
+    pub fn setAudioDevice(self: *App, mic: bool, name: ?[]const u8) void {
+        const dup = if (name) |n| self.cfg_arena.allocator().dupe(u8, n) catch return else null;
+        if (mic) self.cfg.mic_device = dup else self.cfg.out_device = dup;
+        self.saveConfig();
+        if (self.voice) |v| {
+            v.setDevices(self.cfg.mic_device, self.cfg.out_device) catch |err|
+                return self.setNotice("não abriu o dispositivo: {s}", .{@errorName(err)}, true);
+        } else if (mic) {
+            const z = if (dup) |d| self.fa().dupeSentinel(u8, d, 0) catch null else null;
+            self.asettings.meter.open(z);
+        }
+    }
+
+    pub fn setMicGain(self: *App, pct: u16) void {
+        self.cfg.mic_gain = pct;
+        self.asettings.meter.gain_pct.store(pct, .release);
+        if (self.voice) |v| v.setGain(pct);
+        self.saveConfig();
+    }
+
+    pub fn setOutVolume(self: *App, pct: u16) void {
+        self.cfg.out_volume = pct;
+        if (self.voice) |v| v.setVolume(pct);
+        self.saveConfig();
+    }
+
+    /// Volume local de um usuário na call (%), guardado no config.json.
+    pub fn userVolume(self: *const App, user: []const u8) u16 {
+        const m = self.cfg.user_volumes orelse return 100;
+        return @min(m.map.get(user) orelse 100, audio_settings.max_pct);
+    }
+
+    pub fn setUserVolume(self: *App, user: []const u8, pct: u16) void {
+        const a = self.cfg_arena.allocator();
+        if (self.cfg.user_volumes == null) self.cfg.user_volumes = .{};
+        const m = &self.cfg.user_volumes.?;
+        if (pct == 100) {
+            _ = m.map.orderedRemove(user);
+        } else if (m.map.getPtr(user)) |p| {
+            p.* = pct;
+        } else {
+            const k = a.dupe(u8, user) catch return;
+            m.map.put(a, k, pct) catch return;
+        }
+        if (self.voice) |v| v.setUserVolume(user, pct);
+        self.saveConfig();
+    }
+
+    /// ←→/+/-/0 no painel de voz: participante escolhido e o volume dele.
+    fn voiceParticipants(self: *App) []const model.VoiceParticipant {
+        const ch = self.sel_channel orelse return &.{};
+        return if (self.store.voice.get(ch)) |ps| ps.* else &.{};
+    }
+
+    fn voicePanelMove(self: *App, d: i32) void {
+        const n = self.voiceParticipants().len;
+        if (n == 0) return;
+        const cur: i32 = if (self.voice_sel) |s| @intCast(@min(s, n - 1)) else -1;
+        const next = cur + d;
+        self.voice_sel = if (next < 0) null else @intCast(@min(next, @as(i32, @intCast(n - 1))));
+    }
+
+    fn voicePanelVolume(self: *App, op: enum { up, down, mute }) void {
+        const parts = self.voiceParticipants();
+        const s = self.voice_sel orelse return self.setNotice("←→ escolhe alguém da chamada; +/- ajusta o volume", .{}, false);
+        if (s >= parts.len) return;
+        const uid = parts[s].id;
+        if (std.mem.eql(u8, uid, self.store.self_id)) return self.setNotice("o seu volume é o ganho do microfone (F3)", .{}, false);
+        const cur = self.userVolume(uid);
+        const next: u16 = switch (op) {
+            .up => audio_settings.stepPct(cur, 1),
+            .down => audio_settings.stepPct(cur, -1),
+            .mute => if (cur == 0) 100 else 0,
+        };
+        self.setUserVolume(uid, next);
+        const server_id = if (self.currentServer()) |sv| sv._id else null;
+        self.setNotice("volume de {s}: {d}%{s}", .{ self.store.displayName(uid, server_id), next, if (next == 0) " (silenciado só para você)" else "" }, false);
+    }
+
+    /// Tecla do push-to-talk apertada/solta (só com a janela em foco: o SDL
+    /// não vê teclas de outras janelas).
+    fn pttEvent(self: *App, sym: c.SDL_Keycode, down: bool, repeat: bool) void {
+        if (!self.pttMode() or self.asettings.capturing or sym != self.ptt_sym) return;
+        if (down and repeat) return;
+        if (down) {
+            const v = self.voice orelse return;
+            if (self.voice_deafened) return;
+            self.voice_ptt_held = true;
+            self.voice_muted = false;
+            v.setMuted(false);
+            self.dirty = true;
+        } else self.pttRelease();
+    }
+
+    fn pttRelease(self: *App) void {
+        if (!self.voice_ptt_held) return;
+        self.voice_ptt_held = false;
+        self.voice_muted = true;
+        if (self.voice) |v| v.setMuted(true);
+        self.dirty = true;
     }
 
     // ================================================================ temas
@@ -1653,6 +1805,7 @@ pub const App = struct {
     }
 
     pub fn closeOverlay(self: *App) void {
+        if (self.overlay == .audio) audio_settings.close(self);
         if (self.overlay == .editor) {
             config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch {};
         }
@@ -1775,7 +1928,11 @@ pub const App = struct {
                         self.focused_window = true;
                         if (self.screen == .main and self.scroll == 0) self.ack();
                     },
-                    c.SDL_WINDOWEVENT_FOCUS_LOST => self.focused_window = false,
+                    c.SDL_WINDOWEVENT_FOCUS_LOST => {
+                        self.focused_window = false;
+                        // a tecla solta fora da janela não chega: fecha o microfone
+                        self.pttRelease();
+                    },
                     else => {},
                 }
                 self.dirty = true;
@@ -1787,7 +1944,9 @@ pub const App = struct {
                 if (self.screen == .main and self.overlay == .none) self.attachFile(std.mem.span(f));
                 self.dirty = true;
             },
+            c.SDL_KEYUP => self.pttEvent(e.key.keysym.sym, false, false),
             c.SDL_KEYDOWN => {
+                self.pttEvent(e.key.keysym.sym, true, e.key.repeat != 0);
                 self.blink_on = true;
                 self.last_blink = sys.monoMs();
                 // Alt+tecla pode gerar um TEXTINPUT no mesmo instante; Ctrl não gera
@@ -1884,6 +2043,10 @@ pub const App = struct {
             },
             .editor_tab => |t| editor.setTab(self, t),
             .login_field => |f| self.login_sel = f,
+            .audio_row => |i| {
+                self.asettings.sel = i;
+                if (clicks >= 2) audio_settings.onKey(self, c.SDLK_RIGHT);
+            },
         }
     }
 
@@ -1949,6 +2112,7 @@ pub const App = struct {
         };
         if (key == c.SDLK_F1) return self.openOverlay(.help);
         if (key == c.SDLK_F2) return editor.open(self);
+        if (key == c.SDLK_F3) return audio_settings.open(self);
         if (alt) switch (key) {
             c.SDLK_UP => return if (shift) self.moveServer(-1) else self.moveChannel(-1),
             c.SDLK_DOWN => return if (shift) self.moveServer(1) else self.moveChannel(1),
@@ -2000,6 +2164,8 @@ pub const App = struct {
                 } else self.msg_sel = null;
             },
             c.SDLK_RETURN, c.SDLK_KP_ENTER => if (self.focus == .voice_panel) self.toggleVoiceHere() else self.focusInput(),
+            c.SDLK_LEFT => if (self.focus == .voice_panel) self.voicePanelMove(-1),
+            c.SDLK_RIGHT => if (self.focus == .voice_panel) self.voicePanelMove(1),
             c.SDLK_UP => self.moveSel(1),
             c.SDLK_DOWN => self.moveSel(-1),
             c.SDLK_HOME => self.moveSel(1_000_000),
@@ -2060,6 +2226,13 @@ pub const App = struct {
         }
         // comandos do modo normal (por caractere, respeita o layout do teclado)
         if (txt.len != 1) return;
+        if (self.focus == .voice_panel) switch (txt[0]) {
+            '+', '=' => return self.voicePanelVolume(.up),
+            '-' => return self.voicePanelVolume(.down),
+            '0' => return self.voicePanelVolume(.mute),
+            'c' => return audio_settings.open(self),
+            else => {},
+        };
         switch (txt[0]) {
             'j' => self.moveSel(-1),
             'k' => self.moveSel(1),
@@ -2203,6 +2376,8 @@ pub const App = struct {
 
     fn overlayKey(self: *App, key: c.SDL_Keycode, ctrl: bool, alt: bool, shift: bool) void {
         if (self.overlay == .editor) return editor.onKey(self, key, ctrl, alt, shift);
+        // capturando a tecla do push-to-talk: até o Esc vai para a tela de áudio
+        if (self.overlay == .audio and self.asettings.capturing) return audio_settings.onKey(self, key);
         if (key == c.SDLK_ESCAPE) {
             const back = self.ed.return_to_editor;
             self.ed.return_to_editor = false;
@@ -2221,6 +2396,7 @@ pub const App = struct {
                 else => {},
             },
             .help => self.closeOverlay(),
+            .audio => audio_settings.onKey(self, key),
             .prompt => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
                 c.SDLK_TAB => if (self.prompt != null and self.prompt.? == .attach_file) self.completeAttachPath(),
@@ -2253,6 +2429,7 @@ pub const App = struct {
 
     pub const Command = enum {
         theme_editor,
+        audio_settings,
         toggle_members,
         toggle_servers,
         density,
@@ -2279,6 +2456,7 @@ pub const App = struct {
         pub fn label(cmd: Command) []const u8 {
             return switch (cmd) {
                 .theme_editor => "Abrir editor de temas",
+                .audio_settings => "Configurações de áudio (microfone, saída, push-to-talk)",
                 .toggle_members => "Mostrar/ocultar membros",
                 .toggle_servers => "Mostrar/ocultar servidores",
                 .density => "Alternar densidade (compacta/confortável)",
@@ -2309,6 +2487,7 @@ pub const App = struct {
         self.closeOverlay();
         switch (cmd) {
             .theme_editor => editor.open(self),
+            .audio_settings => audio_settings.open(self),
             .toggle_members => self.theme.layout.show_members = !self.theme.layout.show_members,
             .toggle_servers => self.theme.layout.show_servers = !self.theme.layout.show_servers,
             .density => self.theme.layout.density = if (self.theme.layout.density == .cozy) .compact else .cozy,
@@ -2347,3 +2526,10 @@ pub const App = struct {
         self.openConfirm(.{ .open_url = u }, "Abrir no navegador?\n\n{s}\n\ndomínio: {s}", .{ url, host });
     }
 };
+
+/// Nome de tecla do SDL ("Right Ctrl", "F12", "`") → código.
+fn keyFromName(name: []const u8) c.SDL_Keycode {
+    var buf: [64]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return c.SDLK_UNKNOWN;
+    return c.SDL_GetKeyFromName(z.ptr);
+}

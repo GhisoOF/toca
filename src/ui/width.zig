@@ -83,6 +83,34 @@ pub const Iter = struct {
     }
 };
 
+/// Cópia de uma linha para mostrar: controle/bidi (e quebras) viram "?" e
+/// UTF-8 inválido vira U+FFFD. `max` corta em bytes, sem partir um caractere.
+pub fn sanitizeMax(a: std.mem.Allocator, s: []const u8, max: usize) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var it: Iter = .{ .s = s };
+    while (it.next()) |cp| {
+        const ch: u21 = if (isDangerous(cp) or cp < 0x20) '?' else cp;
+        var tmp: [4]u8 = undefined;
+        const l = std.unicode.utf8Encode(ch, &tmp) catch continue;
+        if (out.items.len + l > max) break;
+        try out.appendSlice(a, tmp[0..l]);
+    }
+    return out.items;
+}
+
+pub fn sanitize(a: std.mem.Allocator, s: []const u8) ![]const u8 {
+    return sanitizeMax(a, s, 256);
+}
+
+test "sanitize" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("a?b?c", try sanitize(a, "a\x1bb\u{202E}c"));
+    try std.testing.expectEqualStrings("ação", try sanitize(a, "ação"));
+    try std.testing.expectEqualStrings("ab", try sanitizeMax(a, "abç", 3)); // não parte o ç
+}
+
 /// Primeiro codepoint de uma string (ou null se vazia).
 pub fn firstCp(s: []const u8) ?u21 {
     var it: Iter = .{ .s = s };

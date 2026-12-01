@@ -56,6 +56,12 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   estado, botão entrar/sair (`Alt+J` / `Alt+L`, clique, ou `Tab` até o painel + `Enter`)
   e os participantes, com quem está falando em destaque
 - mutar / ensurdecer / sair, indicador de quem está falando
+- **tela de áudio** (`F3`, `/audio` ou na paleta): microfone e saída, ganho do microfone
+  (até 200%) com medidor ao vivo — também fora de call, para testar —, volume geral,
+  **aperte para falar** (push-to-talk) com tecla configurável e "entrar mudo". Tudo vale
+  na hora, inclusive no meio da call, e fica no `config.json`
+- **volume por pessoa**: no painel da call, `←→` escolhe alguém, `+`/`-` ajusta (0–200%)
+  e `0` silencia só para você; fica salvo para as próximas calls
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros clientes do Stoat te veem falando
 - escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários
@@ -173,6 +179,8 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | `Ctrl+V` sem texto copiado / `Ctrl+Shift+V` | colar imagem da área de transferência |
 | `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
 | `Ctrl+M`/`Alt+M`, `Alt+D` | mutar, ensurdecer |
+| `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |
+| painel de voz: `←→` `+` `-` `0` | escolher participante, volume, silenciar |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
 | mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |
 
@@ -199,6 +207,11 @@ Arquivos:
   "send_typing": true,
   "mic_gain": 100,
   "out_volume": 100,
+  "mic_device": null,
+  "out_device": null,
+  "mic_mode": "open",
+  "ptt_key": "Right Ctrl",
+  "user_volumes": {},
   "media": "on",
   "media_cache_mb": 200,
   "discover_url": "https://stt.gg"
@@ -207,6 +220,14 @@ Arquivos:
 
 `media`: `"on"` mostra imagens, `"click"` mostra avatares/ícones/emojis mas deixa os
 anexos ocultos até você selecionar a mensagem e apertar `v`, `"off"` não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
+
+Voz: `mic_gain`/`out_volume` em % (0–200); `mic_device`/`out_device` pelo nome que o
+SDL lista (`null` = padrão do sistema; se o dispositivo sumir, volta ao padrão);
+`mic_mode` `"open"` (sempre aberto, `M` muta) ou `"ptt"` (aperte para falar, segurando
+`ptt_key` — nome de tecla do SDL, como `"Right Ctrl"` ou `"F12"`); `user_volumes` guarda o
+volume local de cada usuário (id → %). O push-to-talk só funciona com a janela do toca em
+foco: o SDL não vê teclas de outras janelas (atalho global no Wayland exigiria o portal
+GlobalShortcuts).
 
 `renderer: "software"` (padrão) não carrega OpenGL — para uma grade de texto é rápido
 e economiza ~100 MB. Use `"gpu"` se preferir aceleração.

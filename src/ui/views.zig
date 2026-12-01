@@ -46,6 +46,7 @@ pub fn draw(app: *App) void {
         .prompt => drawPrompt(app),
         .help => drawHelp(app),
         .profile => drawProfile(app),
+        .audio => @import("audio_settings.zig").draw(app),
         .discover => {
             var area = app.grid.bounds();
             if (app.theme.layout.statusbar) _ = area.takeBottom(1);
@@ -1158,6 +1159,13 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     if (here and app.voice_connected) {
         if (app.voice_deafened) {
             x += g.text(x, y, " · ensurdecido", .{ .fg = t.get(.@"error"), .max = btn_x - x - 1 });
+        } else if (app.pttMode()) {
+            if (app.voice_ptt_held) {
+                x += g.text(x, y, " · falando", .{ .fg = t.get(.success), .style = .{ .bold = true }, .max = btn_x - x - 1 });
+            } else {
+                const hint = std.fmt.allocPrint(a, " · segure {s} para falar", .{app.cfg.ptt_key}) catch "";
+                x += g.text(x, y, hint, .{ .fg = t.get(.tertiary_foreground), .max = btn_x - x - 1 });
+            }
         } else if (app.voice_muted) {
             x += g.text(x, y, " · mudo", .{ .fg = t.get(.@"error"), .max = btn_x - x - 1 });
         }
@@ -1187,7 +1195,10 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     const names = a.alloc([]const u8, parts.len) catch return;
     const widths = a.alloc(usize, parts.len) catch return;
     for (parts, names, widths) |p, *nm, *w| {
-        nm.* = app.store.displayName(p.id, server_id);
+        // volume local diferente do normal aparece junto do nome
+        const vol = app.userVolume(p.id);
+        const base = app.store.displayName(p.id, server_id);
+        nm.* = if (vol == 100) base else std.fmt.allocPrint(a, "{s} {d}%", .{ base[0..@min(base.len, 64)], vol }) catch base;
         w.* = 2 + @min(width.strWidth(nm.*), 24); // glifo + espaço + nome (cortado em 24)
     }
     const avail: usize = @intCast(@max(0, r.w - 2));
@@ -1196,11 +1207,18 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     for (parts[0..shown], names[0..shown], 0..) |p, nm, i| {
         if (i > 0) cx += @intCast(chips.gap);
         const speaking = app.voice_speaking.contains(p.id);
-        const gl = if (speaking) t.glyph(.voice_speaking) else "·";
-        cx += g.text(cx, y2, gl, .{ .fg = if (speaking) t.get(.success) else t.get(.tertiary_foreground) }) + 1;
+        // escolhido com ←→ no painel: +/- ajusta o volume, 0 silencia
+        const chosen = focused and app.voice_sel != null and app.voice_sel.? == i;
+        const silenced = app.userVolume(p.id) == 0;
+        const gl = if (silenced) "×" else if (speaking) t.glyph(.voice_speaking) else "·";
+        const bg: ?Color = if (chosen) t.tuiColor(.selection_bg) else null;
+        cx += g.text(cx, y2, gl, .{ .fg = if (silenced) t.get(.@"error") else if (speaking) t.get(.success) else t.get(.tertiary_foreground), .bg = bg });
+        if (chosen) g.put(cx, y2, ' ', t.get(.foreground), bg, .{});
+        cx += 1;
         cx += g.text(cx, y2, nm, .{
-            .fg = if (speaking) t.get(.success) else t.get(.secondary_foreground),
-            .style = .{ .bold = speaking },
+            .fg = if (chosen) t.get(.accent) else if (silenced) t.get(.tertiary_foreground) else if (speaking) t.get(.success) else t.get(.secondary_foreground),
+            .bg = bg,
+            .style = .{ .bold = speaking or chosen, .strike = silenced },
             .max = 24,
         });
     }
@@ -1432,7 +1450,7 @@ fn drawStatus(app: *App, r: Rect) void {
 
 // ================================================================ overlays
 
-fn overlayBox(app: *App, w: i32, h: i32, title: []const u8) Rect {
+pub fn overlayBox(app: *App, w: i32, h: i32, title: []const u8) Rect {
     const g = &app.grid;
     const t = &app.theme;
     const r = g.bounds().centered(w, h);
@@ -1999,6 +2017,8 @@ fn drawHelp(app: *App) void {
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
         .{ "Enter (painel de voz)", "entra/sai da chamada" },
         .{ "Alt+D", "ensurdecer" },
+        .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
+        .{ "←→ +/- 0 (painel de voz)", "escolher alguém / volume / silenciar" },
         .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
         .{ "Ctrl+Q", "sair" },
     };

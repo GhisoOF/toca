@@ -94,10 +94,12 @@ pub fn main(init: std.process.Init) !void {
     _ = c.rtcSetLocalDescription(g_pc_a, "offer");
 
     var dummy: u8 = 0;
-    g_audio_b = try Audio.create(gpa, .synthetic, &dummy, onAudioB);
+    var ctl_a: toca.audio.Controls = .{};
+    var ctl_b: toca.audio.Controls = .{};
+    g_audio_b = try Audio.create(gpa, .synthetic, &ctl_b, .{}, &dummy, onAudioB);
     defer g_audio_b.?.destroy();
     g_audio_b.?.muted.store(true, .release);
-    const a = try Audio.create(gpa, .synthetic, &dummy, onAudioA);
+    const a = try Audio.create(gpa, .synthetic, &ctl_a, .{}, &dummy, onAudioA);
     defer a.destroy();
     a.muted.store(false, .release);
 

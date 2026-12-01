@@ -17,12 +17,19 @@ const log = std.log.scoped(.voz);
 
 pub const Options = struct {
     muted: bool = true,
-    mic_gain: u8 = 100,
-    out_volume: u8 = 100,
+    mic_gain: u16 = 100,
+    out_volume: u16 = 100,
+    /// dispositivos por nome (null = padrão do sistema); copiados na criação
+    mic_device: ?[]const u8 = null,
+    out_device: ?[]const u8 = null,
+    /// volumes locais por usuário (id → %) já salvos
+    user_volumes: []const UserVolume = &.{},
     audio: audio_mod.Mode = .sdl,
     /// só testes: não posta eventos de UI
     quiet: bool = false,
 };
+
+pub const UserVolume = struct { id: []const u8, pct: u16 };
 
 const Participant = struct { sid: []u8, identity: []u8 };
 
@@ -102,6 +109,10 @@ pub const Session = struct {
     waker: ws_mod.Waker,
     outbox: Queue([]u8),
     audio: ?*audio_mod.Audio = null,
+    /// ganho, volumes e quem é dono de cada trilha (lido pelo mixer)
+    ctl: audio_mod.Controls = .{},
+    mic_dev: ?[:0]u8 = null,
+    out_dev: ?[:0]u8 = null,
 
     pub_pc: c_int = -1,
     sub_pc: c_int = -1,
@@ -155,6 +166,14 @@ pub const Session = struct {
             .outbox = .init(gpa, io),
         };
         self.muted.store(opts.muted, .release);
+        self.ctl.gain_pct.store(opts.mic_gain, .release);
+        self.ctl.volume_pct.store(opts.out_volume, .release);
+        for (opts.user_volumes) |v| self.ctl.setUserVolume(v.id, v.pct);
+        if (opts.mic_device) |d| self.mic_dev = try gpa.dupeSentinel(u8, d, 0);
+        if (opts.out_device) |d| self.out_dev = try gpa.dupeSentinel(u8, d, 0);
+        self.opts.mic_device = null; // as cópias ficam em mic_dev/out_dev
+        self.opts.out_device = null;
+        self.opts.user_volumes = &.{};
         var r: [10]u8 = undefined;
         io.random(&r);
         _ = std.fmt.bufPrint(&self.mic_cid, "toca-mic-{x}", .{r[0..5].*}) catch {};
@@ -197,6 +216,8 @@ pub const Session = struct {
         var it = self.subscribed.iterator();
         while (it.next()) |e| self.gpa.free(e.key_ptr.*);
         self.subscribed.deinit(self.gpa);
+        if (self.mic_dev) |d| self.gpa.free(d);
+        if (self.out_dev) |d| self.gpa.free(d);
         std.crypto.secureZero(u8, self.token);
         self.gpa.free(self.token);
         self.gpa.free(self.url);
@@ -214,6 +235,35 @@ pub const Session = struct {
 
     pub fn setDeafened(self: *Session, d: bool) void {
         if (self.audio) |a| a.deafened.store(d, .release);
+    }
+
+    pub fn setGain(self: *Session, pct: u16) void {
+        self.ctl.gain_pct.store(pct, .release);
+    }
+
+    pub fn setVolume(self: *Session, pct: u16) void {
+        self.ctl.volume_pct.store(pct, .release);
+    }
+
+    /// Volume local de um usuário (id do Stoat), em % (100 = normal).
+    pub fn setUserVolume(self: *Session, user: []const u8, pct: u16) void {
+        self.ctl.setUserVolume(user, pct);
+    }
+
+    /// Troca microfone/saída no meio da call (null = padrão do sistema).
+    pub fn setDevices(self: *Session, mic: ?[]const u8, out: ?[]const u8) !void {
+        const m = if (mic) |d| try self.gpa.dupeSentinel(u8, d, 0) else null;
+        errdefer if (m) |d| self.gpa.free(d);
+        const o = if (out) |d| try self.gpa.dupeSentinel(u8, d, 0) else null;
+        if (self.mic_dev) |d| self.gpa.free(d);
+        if (self.out_dev) |d| self.gpa.free(d);
+        self.mic_dev = m;
+        self.out_dev = o;
+        if (self.audio) |a| try a.reopen(self.devices());
+    }
+
+    fn devices(self: *Session) audio_mod.Audio.Devices {
+        return .{ .mic = if (self.mic_dev) |d| d else null, .out = if (self.out_dev) |d| d else null };
     }
 
     pub fn outLevel(self: *Session) f32 {
@@ -306,6 +356,8 @@ pub const Session = struct {
         log.debug("trilha remota {d}: {s}", .{ tr, if (n > 0) desc[0..@min(@as(usize, @intCast(n)), 80)] else "?" });
         // a descrição vem como "m=audio 9 …" (com o prefixo)
         if (n > 0 and !isAudioDesc(desc[0..@intCast(n)])) return;
+        // dono da trilha (para o volume por usuário)
+        if (n > 0) if (audio_mod.msidParticipant(desc[0..@intCast(n)])) |sid| self.ctl.setTrackSid(tr, sid);
         c.rtcSetUserPointer(tr, self);
         _ = c.rtcSetClosedCallback(tr, onTrackClosed);
         _ = c.rtcSetOpusDepacketizer(tr);
@@ -333,6 +385,7 @@ pub const Session = struct {
         const self = fromPtr(ptr);
         log.debug("trilha remota {d} fechada", .{tr});
         if (self.audio) |a| a.removeTrack(tr);
+        self.ctl.dropTrack(tr);
     }
 
     fn onFrame(tr: c_int, data: [*c]const u8, size: c_int, info: [*c]const c.rtcFrameInfo, ptr: ?*anyopaque) callconv(.c) void {
@@ -414,16 +467,12 @@ pub const Session = struct {
             if (msg.leave(arena.allocator())) |m| sock.sendBinary(m) catch {} else |_| {}
             sock.deinit();
         }
-        self.audio = audio_mod.Audio.create(self.gpa, self.opts.audio, self, onAudioFrame) catch |err| blk: {
+        self.audio = audio_mod.Audio.create(self.gpa, self.opts.audio, &self.ctl, self.devices(), self, onAudioFrame) catch |err| blk: {
             var b: [96]u8 = undefined;
             self.status(.connecting, std.fmt.bufPrint(&b, "sem dispositivo de áudio ({s})", .{@errorName(err)}) catch "sem áudio");
             break :blk null;
         };
-        if (self.audio) |a| {
-            a.muted.store(self.muted.load(.acquire), .release);
-            a.gain = @as(f32, @floatFromInt(self.opts.mic_gain)) / 100.0;
-            a.volume = @as(f32, @floatFromInt(self.opts.out_volume)) / 100.0;
-        }
+        if (self.audio) |a| a.muted.store(self.muted.load(.acquire), .release);
         const fd = sock.fd();
         self.sock_fd.store(fd, .release);
         defer self.sock_fd.store(-1, .release);
@@ -650,6 +699,7 @@ pub const Session = struct {
         for (self.participants.items) |p| if (std.mem.eql(u8, p.sid, sid)) return;
         if (self.participants.items.len >= 256) return;
         try self.participants.append(self.gpa, .{ .sid = try self.gpa.dupe(u8, sid), .identity = try self.gpa.dupe(u8, identity) });
+        self.ctl.setIdentity(sid, identity);
     }
 
     fn identityOf(self: *Session, sid: []const u8) ?[]const u8 {

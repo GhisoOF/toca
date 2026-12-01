@@ -24,8 +24,18 @@ pub const Config = struct {
     /// driver de vídeo: "auto" (Wayland numa sessão Wayland, senão X11),
     /// "wayland" ou "x11". A variável SDL_VIDEODRIVER, se definida, vence.
     video: []const u8 = "auto",
-    mic_gain: u8 = 100,
-    out_volume: u8 = 100,
+    /// ganho do microfone e volume geral em % (0–200)
+    mic_gain: u16 = 100,
+    out_volume: u16 = 100,
+    /// dispositivos por nome, como o SDL lista (null = padrão do sistema)
+    mic_device: ?[]const u8 = null,
+    out_device: ?[]const u8 = null,
+    /// "open" (sempre aberto; M muta) ou "ptt" (aperte para falar)
+    mic_mode: []const u8 = "open",
+    /// tecla do push-to-talk, pelo nome do SDL ("Right Ctrl", "F12"…)
+    ptt_key: []const u8 = "Right Ctrl",
+    /// volume local por usuário (id → %), só os diferentes de 100
+    user_volumes: ?std.json.ArrayHashMap(u16) = null,
     /// imagens: "on" (mostra), "click" (placeholder até Enter/clique), "off"
     media: []const u8 = "on",
     /// teto do cache de previews em ~/.cache/toca/media (MB, LRU)
