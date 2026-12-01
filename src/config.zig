@@ -21,6 +21,9 @@ pub const Config = struct {
     email: ?[]const u8 = null,
     /// "software" (padrão, ~15 MB de RAM, sem OpenGL) ou "gpu" (SDL acelerado)
     renderer: []const u8 = "software",
+    /// driver de vídeo: "auto" (Wayland numa sessão Wayland, senão X11),
+    /// "wayland" ou "x11". A variável SDL_VIDEODRIVER, se definida, vence.
+    video: []const u8 = "auto",
     mic_gain: u8 = 100,
     out_volume: u8 = 100,
     /// imagens: "on" (mostra), "click" (placeholder até Enter/clique), "off"

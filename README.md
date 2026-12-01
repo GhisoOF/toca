@@ -193,6 +193,7 @@ Arquivos:
   "instance": "https://stoat.chat/api",
   "ca_file": null,
   "renderer": "software",
+  "video": "auto",
   "join_muted": true,
   "flash_on_mention": true,
   "send_typing": true,
@@ -209,6 +210,13 @@ anexos ocultos até você selecionar a mensagem e apertar `v`, `"off"` não baix
 
 `renderer: "software"` (padrão) não carrega OpenGL — para uma grade de texto é rápido
 e economiza ~100 MB. Use `"gpu"` se preferir aceleração.
+
+`video: "auto"` (padrão) escolhe o driver pela sessão: Wayland nativo quando há
+`WAYLAND_DISPLAY` (Hyprland, Sway…), X11 nos outros casos. Use `"x11"` para forçar o
+XWayland ou `"wayland"` para forçar o Wayland; a variável `SDL_VIDEODRIVER` vence os dois.
+No Wayland o SDL2 só mostra o quadro feito em software através de uma textura GL, então
+ali o `"software"` também carrega a pilha OpenGL. Pelo XWayland, arrastar arquivos do
+Thunar no Hyprland chega sem o caminho; no Wayland nativo funciona.
 
 ## Testes
 

@@ -19,6 +19,7 @@ const Bonfire = @import("net/bonfire.zig").Bonfire;
 const Sink = @import("net/bonfire.zig").Sink;
 const grid_mod = @import("ui/grid.zig");
 const Font = @import("ui/font.zig").Font;
+const video = @import("ui/video.zig");
 const Renderer = @import("ui/render.zig").Renderer;
 const Input = @import("ui/input.zig").Input;
 const markdown = @import("ui/markdown.zig");
@@ -246,12 +247,25 @@ pub const App = struct {
     pub fn create(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, p: paths_mod.Paths) !*App {
         // a config precisa ser lida antes do SDL_Init (escolha do renderizador)
         var loaded = config.load(gpa, io, &p);
+        // o arena da config passa para o App em `self.* = …`; antes disso, um
+        // erro (ex.: sem renderer) precisa liberá-lo
+        var cfg_owned = true;
+        errdefer if (cfg_owned) loaded.arena.deinit();
         const use_gpu = std.mem.eql(u8, loaded.cfg.renderer, "gpu");
-        if (!use_gpu) _ = c.SDL_SetHint(c.SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+        if (video.pick(loaded.cfg.video, env.get("SDL_VIDEODRIVER"), env.get("WAYLAND_DISPLAY"))) |hint|
+            _ = c.SDL_SetHint(c.SDL_HINT_VIDEODRIVER, hint.ptr);
         if (c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_EVENTS) != 0) {
             std.log.err("SDL_Init: {s}", .{c.SDL_GetError()});
             return error.SdlInit;
         }
+        // Software sem a pilha GL só existe onde o driver tem framebuffer
+        // próprio (X11). No Wayland do SDL2 o quadro feito em software só chega
+        // à tela por uma textura acelerada; com a dica em "0" não há renderer.
+        // O SDL lê a dica uma vez, no primeiro renderer: decidir aqui.
+        const driver: []const u8 = if (c.SDL_GetCurrentVideoDriver()) |d| std.mem.span(d) else "?";
+        const on_wayland = std.mem.eql(u8, driver, "wayland");
+        std.log.info("vídeo: {s}, renderer {s}", .{ driver, loaded.cfg.renderer });
+        if (!use_gpu and !on_wayland) _ = c.SDL_SetHint(c.SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
         _ = c.SDL_SetHint(c.SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
         _ = c.SDL_SetHint(c.SDL_HINT_IME_SHOW_UI, "1");
         _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "0");
@@ -260,12 +274,19 @@ pub const App = struct {
         errdefer gpa.destroy(self);
         const th = config.loadTheme(gpa, io, &p);
 
-        const window = c.SDL_CreateWindow("toca", c.SDL_WINDOWPOS_UNDEFINED, c.SDL_WINDOWPOS_UNDEFINED, 1280, 800, c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_ALLOW_HIGHDPI) orelse return error.SdlWindow;
+        const window = c.SDL_CreateWindow("toca", c.SDL_WINDOWPOS_UNDEFINED, c.SDL_WINDOWPOS_UNDEFINED, 1280, 800, c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_ALLOW_HIGHDPI) orelse {
+            std.log.err("SDL_CreateWindow: {s}", .{c.SDL_GetError()});
+            return error.SdlWindow;
+        };
+        errdefer c.SDL_DestroyWindow(window);
         c.SDL_SetWindowMinimumSize(window, 480, 320);
         // Renderização por software é o padrão: para uma grade de texto é rápida
         // o bastante e evita carregar a pilha OpenGL inteira (~100 MB de RAM).
         const ren = (if (use_gpu) c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_ACCELERATED | c.SDL_RENDERER_PRESENTVSYNC) else null) orelse
-            c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_SOFTWARE) orelse return error.SdlRenderer;
+            c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_SOFTWARE) orelse {
+            std.log.err("SDL_CreateRenderer: {s}", .{c.SDL_GetError()});
+            return error.SdlRenderer;
+        };
 
         const user_event = c.SDL_RegisterEvents(1);
         self.* = .{
@@ -293,6 +314,7 @@ pub const App = struct {
             .overlay_input = .init(gpa),
         };
         _ = &loaded;
+        cfg_owned = false;
         self.login_fields[2].mask = true;
         self.login_fields[0].set(self.cfg.instance);
         if (self.cfg.email) |e| self.login_fields[1].set(e);
@@ -1224,10 +1246,11 @@ pub const App = struct {
 
     /// Prompt / `/anexar` / arrastar: lê o arquivo (até 20 MB) e pede confirmação.
     pub fn attachFile(self: *App, raw_path: []const u8) void {
-        const path = paths_mod.expandUser(self.fa(), self.paths.home, raw_path) catch {
-            self.setNotice("caminho inválido", .{}, true);
-            return;
-        };
+        std.log.debug("anexar: {d} bytes recebidos", .{raw_path.len});
+        const local = (paths_mod.fromFileUri(self.fa(), raw_path) catch null) orelse
+            return self.badPathNotice(raw_path);
+        const path = paths_mod.expandUser(self.fa(), self.paths.home, local) catch
+            return self.badPathNotice(raw_path);
         const data = paths_mod.readLimited(self.io, self.gpa, path, max_upload) catch |err| {
             self.setNotice("não li {s}: {s}", .{ std.fs.path.basename(path), switch (err) {
                 error.StreamTooLong => "maior que 20 MB",
@@ -1239,6 +1262,23 @@ pub const App = struct {
             return;
         };
         self.stageBytes(std.fs.path.basename(path), data);
+    }
+
+    /// "caminho inválido" mostrando o que chegou (higienizado e cortado), para
+    /// dar para saber o que o arrastar/colar entregou.
+    fn badPathNotice(self: *App, raw: []const u8) void {
+        var buf: [80]u8 = undefined;
+        var n: usize = 0;
+        var it: width.Iter = .{ .s = raw };
+        while (it.next()) |cp| {
+            const c2: u21 = if (width.isDangerous(cp) or cp < 0x20) '?' else cp;
+            var tmp: [4]u8 = undefined;
+            const l = std.unicode.utf8Encode(c2, &tmp) catch continue;
+            if (n + l > buf.len) break;
+            @memcpy(buf[n..][0..l], tmp[0..l]);
+            n += l;
+        }
+        self.setNotice("caminho inválido ({d} bytes): \"{s}\"", .{ raw.len, buf[0..n] }, true);
     }
 
     /// Guarda os bytes (fica dono de `data`), pede a prévia se for imagem e

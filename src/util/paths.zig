@@ -88,6 +88,62 @@ pub fn expandUser(gpa: std.mem.Allocator, home: []const u8, p: []const u8) ![]u8
     return gpa.dupe(u8, t);
 }
 
+/// "file:///a%20b.png" (ou "file://localhost/…") → "/a b.png", decodificado em
+/// `gpa`. Outro esquema → null; texto sem "file:" volta como veio. Serve para
+/// o que vem de arrastar/colar, que às vezes chega como URI em vez de caminho.
+pub fn fromFileUri(gpa: std.mem.Allocator, s: []const u8) !?[]u8 {
+    const t = std.mem.trim(u8, s, " \t\r\n");
+    var rest = t;
+    if (std.mem.startsWith(u8, t, "file://")) {
+        rest = t["file://".len..];
+        if (std.mem.startsWith(u8, rest, "localhost/")) rest = rest["localhost".len..];
+        if (rest.len == 0 or rest[0] != '/') return null; // outro host
+    } else if (std.mem.startsWith(u8, t, "file:/")) {
+        rest = t["file:".len..];
+    } else if (std.mem.find(u8, t, "://") != null) {
+        return null;
+    } else return try gpa.dupe(u8, t);
+    const out = try gpa.alloc(u8, rest.len);
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < rest.len) : (i += 1) {
+        if (rest[i] == '%' and i + 2 < rest.len) {
+            if (std.fmt.parseInt(u8, rest[i + 1 .. i + 3], 16)) |b| {
+                out[n] = b;
+                n += 1;
+                i += 2;
+                continue;
+            } else |_| {}
+        }
+        out[n] = rest[i];
+        n += 1;
+    }
+    if (std.mem.findScalar(u8, out[0..n], 0) != null) {
+        gpa.free(out);
+        return null;
+    }
+    return try gpa.realloc(out, n);
+}
+
+test "fromFileUri" {
+    const a = std.testing.allocator;
+    const cases = .{
+        .{ "file:///home/eu/a%20b.png", "/home/eu/a b.png" },
+        .{ "file://localhost/tmp/x.png\r\n", "/tmp/x.png" },
+        .{ "file:/tmp/y", "/tmp/y" },
+        .{ "/tmp/z %41", "/tmp/z %41" },
+        .{ "~/foto.png", "~/foto.png" },
+    };
+    inline for (cases) |cs| {
+        const r = (try fromFileUri(a, cs[0])).?;
+        defer a.free(r);
+        try std.testing.expectEqualStrings(cs[1], r);
+    }
+    try std.testing.expect((try fromFileUri(a, "https://x.org/a.png")) == null);
+    try std.testing.expect((try fromFileUri(a, "file://outro/a.png")) == null);
+    try std.testing.expect((try fromFileUri(a, "file:///a%00b")) == null);
+}
+
 /// Nome de arquivo seguro a partir de um nome livre: [a-z0-9-_], sem "..".
 pub fn slugify(buf: []u8, name: []const u8) []const u8 {
     var n: usize = 0;
