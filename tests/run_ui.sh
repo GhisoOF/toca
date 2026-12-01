@@ -7,4 +7,4 @@ mkdir -p "$H/.config/toca"
 pgrep -f "Xvfb :99" >/dev/null || (Xvfb :99 -screen 0 1400x860x24 >/dev/null 2>&1 &)
 pgrep -f mock_server.py >/dev/null || (python3 "$(dirname "$0")/mock_server.py" $MOCK_ARGS >/tmp/mock.log 2>&1 &)
 sleep 1
-DISPLAY=:99 HOME="$H" XDG_CONFIG_HOME= XDG_DATA_HOME= exec "$(dirname "$0")/../zig-out/bin/toca"
+DISPLAY=:99 HOME="$H" XDG_CONFIG_HOME= XDG_DATA_HOME= exec env -u WAYLAND_DISPLAY "$(dirname "$0")/../zig-out/bin/toca"
