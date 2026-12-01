@@ -65,6 +65,12 @@ pub const Channel = struct {
         if (std.mem.eql(u8, t, "TextChannel")) return if (c.voice != null) .voice else .text;
         return .unknown;
     }
+
+    /// Canal de voz antigo do Revolt ("VoiceChannel"): não tem mensagens.
+    /// No Stoat novo o canal de voz é um TextChannel com `voice` (tem chat).
+    pub fn hasChat(c: *const Channel) bool {
+        return !std.mem.eql(u8, c.channel_type, "VoiceChannel");
+    }
 };
 
 pub const Category = struct {

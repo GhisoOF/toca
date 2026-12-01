@@ -8,6 +8,8 @@ const Color = @import("../theme/color.zig").Color;
 const color_mod = @import("../theme/color.zig");
 const grid_mod = @import("grid.zig");
 const width = @import("width.zig");
+const chips = @import("chips.zig");
+const voice = @import("../voice/session.zig");
 const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
 const model = @import("../net/model.zig");
@@ -730,7 +732,7 @@ fn drawChat(app: *App, r: Rect) void {
     var title_buf: [128]u8 = undefined;
     const title = if (ch) |cc| std.fmt.bufPrint(&title_buf, "{s} {s}", .{ channelGlyph(app, cc), app.store.channelName(cc) }) catch "" else "toca";
     const topic = if (ch) |cc| cc.description else null;
-    const chat_focus = app.focus == .messages or app.focus == .input;
+    const chat_focus = app.focus == .messages or app.focus == .input or app.focus == .voice_panel;
     const bg = t.get(.primary_background);
     var inner: Rect = undefined;
     if (t.border == .none) {
@@ -754,6 +756,20 @@ fn drawChat(app: *App, r: Rect) void {
     if (ch == null) {
         const msg = "escolha um canal (Ctrl+K)";
         _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(msg.len)), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = t.get(.tertiary_foreground) });
+        return;
+    }
+
+    // ---- painel de voz (canais de voz): topo do chat + separador
+    const vrows = voicePanelRows(app, ch.?);
+    if (vrows > 0 and inner.h > vrows + 4) {
+        const vp = inner.takeTop(vrows);
+        drawVoicePanel(app, vp, ch.?);
+        const sep = inner.takeTop(1);
+        if (t.border != .none) g.separator(r, sep.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
+    }
+    if (!ch.?.hasChat()) {
+        const msg = "canal de voz antigo — sem chat de texto";
+        _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(width.strWidth(msg))), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         return;
     }
 
@@ -794,6 +810,106 @@ fn drawChat(app: *App, r: Rect) void {
 
     // ---- mensagens
     drawMessages(app, inner);
+}
+
+/// Barrinha (1 célula) com o nível do microfone em dB.
+fn micBar(v: *voice.Session) []const u8 {
+    const lvl = v.inLevel();
+    const db = if (lvl > 0.0001) 20.0 * std.math.log10(lvl) else -80.0;
+    const n: usize = @intFromFloat(std.math.clamp((db + 60.0) / 60.0 * 8.0, 0, 8));
+    const bars = [_][]const u8{ " ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" };
+    return bars[n];
+}
+
+/// Altura do painel de voz no topo do chat (0 = canal não é de voz).
+fn voicePanelRows(app: *App, ch: *const model.Channel) i32 {
+    _ = app;
+    return if (ch.kind() == .voice) 2 else 0;
+}
+
+/// Painel de chamada: estado + botão entrar/sair, e os participantes.
+fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const here = app.inVoiceHere();
+    const failed = if (app.voice_error_channel) |ec| std.mem.eql(u8, ec, ch._id) else false;
+    const focused = app.focus == .voice_panel;
+    const parts: []const model.VoiceParticipant = if (app.store.voice.get(ch._id)) |ps| ps.* else &.{};
+
+    // ---- linha 1: estado à esquerda, botão à direita
+    var x = r.x;
+    const y = r.y;
+    const State = struct { glyph: []const u8, text: []const u8, col: Color, button: []const u8 };
+    const st: State = if (here and app.voice_connected)
+        .{ .glyph = "●", .text = "na chamada", .col = t.get(.success), .button = "Sair · Alt+L" }
+    else if (here)
+        .{ .glyph = "…", .text = "conectando à chamada", .col = t.get(.warning), .button = "Cancelar · Alt+L" }
+    else if (failed)
+        .{ .glyph = "✗", .text = app.voice_error orelse "falhou", .col = t.get(.@"error"), .button = "Tentar de novo · Alt+J" }
+    else if (app.voice_channel != null)
+        .{ .glyph = t.glyph(.channel_voice), .text = "chamada de voz", .col = t.get(.tertiary_foreground), .button = "Trocar para cá · Alt+J" }
+    else
+        .{ .glyph = t.glyph(.channel_voice), .text = "chamada de voz", .col = t.get(.tertiary_foreground), .button = "Entrar · Alt+J" };
+
+    const btn = std.fmt.allocPrint(a, " {s} ", .{st.button}) catch "";
+    const btn_w: i32 = @intCast(width.strWidth(btn));
+    const btn_x = r.x + r.w - btn_w;
+    x += g.text(x, y, st.glyph, .{ .fg = st.col, .style = .{ .bold = true } }) + 1;
+    x += g.text(x, y, st.text, .{ .fg = st.col, .style = .{ .bold = here or failed }, .max = btn_x - x - 1 });
+    if (here and app.voice_connected) {
+        if (app.voice_deafened) {
+            x += g.text(x, y, " · ensurdecido", .{ .fg = t.get(.@"error"), .max = btn_x - x - 1 });
+        } else if (app.voice_muted) {
+            x += g.text(x, y, " · mudo", .{ .fg = t.get(.@"error"), .max = btn_x - x - 1 });
+        }
+        if (app.voice) |v| if (btn_x - x > 8) {
+            x += g.text(x, y, "  mic ", .{ .fg = t.get(.tertiary_foreground) });
+            x += g.text(x, y, micBar(v), .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
+        };
+    } else if (!here and !failed and parts.len > 0) {
+        const n = std.fmt.allocPrint(a, " · {d} na chamada", .{parts.len}) catch "";
+        x += g.text(x, y, n, .{ .fg = t.get(.tertiary_foreground), .max = btn_x - x - 1 });
+    }
+    // botão: destacado quando o painel tem foco (Enter aciona)
+    const btn_bg = if (focused) t.get(.accent) else t.get(.block);
+    const btn_fg = if (focused) btn_bg.contrasting() else if (here) t.get(.@"error") else t.get(.accent);
+    _ = g.text(btn_x, y, btn, .{ .fg = btn_fg, .bg = btn_bg, .style = .{ .bold = true } });
+    app.addHit(.{ .x = btn_x, .y = y, .w = btn_w, .h = 1 }, .{ .voice_toggle = {} });
+    if (focused) g.put(r.x - 1, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), null, .{});
+
+    // ---- linha 2: participantes como chips (quem fala em destaque)
+    if (r.h < 2) return;
+    const y2 = y + 1;
+    if (parts.len == 0) {
+        _ = g.text(r.x + 2, y2, "ninguém na chamada", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
+        return;
+    }
+    const server_id = if (app.currentServer()) |s| s._id else null;
+    const names = a.alloc([]const u8, parts.len) catch return;
+    const widths = a.alloc(usize, parts.len) catch return;
+    for (parts, names, widths) |p, *nm, *w| {
+        nm.* = app.store.displayName(p.id, server_id);
+        w.* = 2 + @min(width.strWidth(nm.*), 24); // glifo + espaço + nome (cortado em 24)
+    }
+    const avail: usize = @intCast(@max(0, r.w - 2));
+    const shown = chips.fit(widths, avail);
+    var cx = r.x + 2;
+    for (parts[0..shown], names[0..shown], 0..) |p, nm, i| {
+        if (i > 0) cx += @intCast(chips.gap);
+        const speaking = app.voice_speaking.contains(p.id);
+        const gl = if (speaking) t.glyph(.voice_speaking) else "·";
+        cx += g.text(cx, y2, gl, .{ .fg = if (speaking) t.get(.success) else t.get(.tertiary_foreground) }) + 1;
+        cx += g.text(cx, y2, nm, .{
+            .fg = if (speaking) t.get(.success) else t.get(.secondary_foreground),
+            .style = .{ .bold = speaking },
+            .max = 24,
+        });
+    }
+    if (shown < parts.len) {
+        if (shown > 0) cx += @intCast(chips.gap);
+        _ = g.text(cx, y2, std.fmt.allocPrint(a, "+{d}", .{parts.len - shown}) catch "", .{ .fg = t.get(.tertiary_foreground) });
+    }
 }
 
 fn drawTyping(app: *App, r: Rect) void {
@@ -982,12 +1098,8 @@ fn drawStatus(app: *App, r: Rect) void {
         x += g.text(x, r.y, s, .{ .fg = vcol.contrasting(), .bg = vcol, .style = .{ .bold = true } }) + 1;
         // medidor do microfone + "o servidor te ouve" (vem do LiveKit)
         if (app.voice) |v| {
-            const lvl = v.inLevel();
-            const db = if (lvl > 0.0001) 20.0 * std.math.log10(lvl) else -80.0;
-            const n: usize = @intFromFloat(std.math.clamp((db + 60.0) / 60.0 * 8.0, 0, 8));
-            const bars = [_][]const u8{ " ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" };
             x += g.text(x, r.y, "mic ", .{ .fg = t.get(.tertiary_foreground), .bg = bg });
-            x += g.text(x, r.y, bars[n], .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
+            x += g.text(x, r.y, micBar(v), .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
             x += 1;
             if (app.voice_speaking.contains(app.store.self_id)) {
                 x += g.text(x, r.y, "◉ te ouvindo", .{ .fg = t.get(.success), .bg = bg }) + 1;
@@ -1174,7 +1286,7 @@ fn drawHelp(app: *App) void {
         .{ "Alt+↑/↓", "canal anterior/próximo" },
         .{ "Alt+Shift+↑/↓", "servidor anterior/próximo" },
         .{ "Alt+0..9", "DMs / servidor N" },
-        .{ "Tab", "alterna entre input e mensagens" },
+        .{ "Tab", "input → mensagens → painel de voz" },
         .{ "Esc", "modo NORMAL / cancela resposta/edição" },
         .{ "Enter / Shift+Enter", "enviar / nova linha" },
         .{ "↑ (input vazio)", "editar sua última mensagem" },
@@ -1184,7 +1296,9 @@ fn drawHelp(app: *App) void {
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "Ctrl+O  /anexar", "enviar arquivo" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },
-        .{ "Alt+D  Alt+L", "ensurdecer  sair da voz" },
+        .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
+        .{ "Enter (painel de voz)", "entra/sai da chamada" },
+        .{ "Alt+D", "ensurdecer" },
         .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
         .{ "Ctrl+Q", "sair" },
     };

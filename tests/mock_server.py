@@ -97,6 +97,9 @@ seed(C_GERAL, JUDY, "<@%s> seu build terminou ✅" % ME, 5, mentions=[ME])
 seed(C_GERAL, ANA, "segue o print", 2,
      attachments=[{"_id": "att1", "tag": "attachments", "filename": "rice.png", "content_type": "image/png", "size": 482133}])
 seed(C_REGRAS, JUDY, "1. respeito\n2. sem spam\n3. ||nada de spoiler sem aviso||", 3000)
+# canal de voz também tem chat (TextChannel + "voice")
+seed(C_VOZ, ANA, "alguém na call hoje à noite?", 40)
+seed(C_VOZ, JUDY, "eu e a ana já estamos aqui 🎧", 8)
 seed(C_ZIG, ANA, "```zig\nconst std = @import(\"std\");\npub fn main(init: std.process.Init) !void {}\n```", 200)
 seed(DM_JUDY, JUDY, "oi! sou a Judy 🤖 posso te ajudar com cargos", 500)
 for c in CHANNELS.values():
@@ -110,7 +113,7 @@ UNREADS = [
 ]
 
 SOCKETS = set()
-VOICE = {C_VOZ: []}
+VOICE = {C_VOZ: [ANA, JUDY]}  # já tem gente na chamada (o painel mostra sem LiveKit)
 ARGS = None
 
 

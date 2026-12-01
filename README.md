@@ -35,6 +35,9 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 
 **Voz** (LiveKit, o mesmo backend do Stoat)
 - entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
+- canal de voz abre o **chat dele** (como no Stoat), com um painel de chamada no topo:
+  estado, botão entrar/sair (`Alt+J` / `Alt+L`, clique, ou `Tab` até o painel + `Enter`)
+  e os participantes, com quem está falando em destaque
 - mutar / ensurdecer / sair, indicador de quem está falando
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros clientes do Stoat te veem falando
@@ -137,7 +140,8 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | NORMAL: `j k g G` | mover seleção |
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
 | `Ctrl+O` ou `/anexar caminho` | enviar arquivo |
-| `Ctrl+M`/`Alt+M`, `Alt+D`, `Alt+L` | mutar, ensurdecer, sair da voz |
+| `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
+| `Ctrl+M`/`Alt+M`, `Alt+D` | mutar, ensurdecer |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
 | mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |
 

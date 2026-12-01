@@ -30,7 +30,8 @@ pub const Theme = theme_mod.Theme;
 pub const Rect = grid_mod.Rect;
 
 pub const Screen = enum { boot, login, main };
-pub const Focus = enum { servers, channels, messages, input, members };
+/// `voice_panel`: painel de chamada no topo do chat de um canal de voz.
+pub const Focus = enum { servers, channels, messages, input, members, voice_panel };
 pub const Mode = enum { normal, insert };
 
 pub const HitAction = union(enum) {
@@ -38,6 +39,8 @@ pub const HitAction = union(enum) {
     channel: []const u8,
     message: usize,
     input: void,
+    /// botão do painel de voz: entra/sai da chamada do canal aberto
+    voice_toggle: void,
     member: []const u8,
     list_item: usize,
     editor_tab: u8,
@@ -696,10 +699,7 @@ pub const App = struct {
 
     pub fn openChannel(self: *App, id: []const u8) void {
         const ch = self.store.channels.get(id) orelse return;
-        if (ch.kind() == .voice) {
-            self.joinVoice(id);
-            return;
-        }
+        // canal de voz também abre o chat; entrar na chamada é pelo painel (Alt+J)
         if (self.sel_channel) |old| {
             if (std.mem.eql(u8, old, id)) return;
             self.stopTyping();
@@ -710,8 +710,11 @@ pub const App = struct {
         self.scroll = 0;
         self.msg_sel = null;
         self.cancelReplyEdit();
-        const cm = self.store.channelMessages(id) catch return;
-        if (!cm.loaded) self.requestHistory(id, null) else self.ack();
+        if (self.focus == .voice_panel and ch.kind() != .voice) self.focus = .input;
+        if (ch.hasChat()) {
+            const cm = self.store.channelMessages(id) catch return;
+            if (!cm.loaded) self.requestHistory(id, null) else self.ack();
+        }
         c.SDL_SetWindowTitle(self.window, self.titleZ());
         self.dirty = true;
     }
@@ -753,7 +756,7 @@ pub const App = struct {
         var tries: usize = 0;
         while (tries < list.len) : (tries += 1) {
             next = @mod(next + delta, @as(i32, @intCast(list.len)));
-            if (list[@intCast(next)].kind() != .voice) break;
+            if (list[@intCast(next)].kind() != .unknown) break;
         }
         self.openChannel(list[@intCast(next)]._id);
     }
@@ -1014,6 +1017,29 @@ pub const App = struct {
     }
 
     // ================================================================ voz
+
+    pub fn currentIsVoice(self: *App) bool {
+        const ch = self.currentChannel() orelse return false;
+        return ch.kind() == .voice;
+    }
+
+    /// Está na chamada (ou entrando) do canal aberto?
+    pub fn inVoiceHere(self: *App) bool {
+        const vc = self.voice_channel orelse return false;
+        const id = self.sel_channel orelse return false;
+        return std.mem.eql(u8, vc, id);
+    }
+
+    /// Alt+J: entra na chamada do canal de voz aberto.
+    pub fn joinVoiceHere(self: *App) void {
+        if (!self.currentIsVoice()) return self.setNotice("abra um canal de voz para entrar na chamada", .{}, false);
+        self.joinVoice(self.sel_channel.?);
+    }
+
+    /// Botão / Enter no painel: entra ou sai da chamada do canal aberto.
+    pub fn toggleVoiceHere(self: *App) void {
+        if (self.inVoiceHere()) self.leaveVoice() else self.joinVoiceHere();
+    }
 
     fn joinVoice(self: *App, channel: []const u8) void {
         if (self.voice_channel) |vc| if (std.mem.eql(u8, vc, channel)) return;
@@ -1329,6 +1355,7 @@ pub const App = struct {
                 if (button == c.SDL_BUTTON_RIGHT or clicks >= 2) self.startReply();
             },
             .input => self.focusInput(),
+            .voice_toggle => self.toggleVoiceHere(),
             .member => |uid| {
                 if (clicks >= 2 and !std.mem.eql(u8, uid, self.store.self_id)) {
                     const j = self.worker.newJob() catch return;
@@ -1419,6 +1446,7 @@ pub const App = struct {
             c.SDLK_m => return self.toggleMute(),
             c.SDLK_d => return self.toggleDeafen(),
             c.SDLK_l => return self.leaveVoice(),
+            c.SDLK_j => return self.joinVoiceHere(),
             c.SDLK_s => {
                 self.theme.layout.show_servers = !self.theme.layout.show_servers;
                 return;
@@ -1433,10 +1461,14 @@ pub const App = struct {
             c.SDLK_PAGEUP => return self.scrollMessages(10),
             c.SDLK_PAGEDOWN => return self.scrollMessages(-10),
             c.SDLK_TAB => {
+                // input → mensagens → painel de voz (só em canal de voz) → input
                 if (self.focus == .input and self.mode == .insert) {
                     self.focus = .messages;
                     self.mode = .normal;
                     if (self.msg_sel == null and self.currentMessages().len > 0) self.msg_sel = 0;
+                } else if (self.focus == .messages and self.currentIsVoice()) {
+                    self.focus = .voice_panel;
+                    self.mode = .normal;
                 } else self.focusInput();
                 return;
             },
@@ -1451,7 +1483,7 @@ pub const App = struct {
                     self.cancelReplyEdit();
                 } else self.msg_sel = null;
             },
-            c.SDLK_RETURN, c.SDLK_KP_ENTER => self.focusInput(),
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => if (self.focus == .voice_panel) self.toggleVoiceHere() else self.focusInput(),
             c.SDLK_UP => self.moveSel(1),
             c.SDLK_DOWN => self.moveSel(-1),
             c.SDLK_HOME => self.moveSel(1_000_000),
@@ -1499,7 +1531,8 @@ pub const App = struct {
             return;
         }
         if (self.mode == .insert) {
-            if (self.sel_channel == null) return;
+            const ch = self.currentChannel() orelse return;
+            if (!ch.hasChat()) return;
             self.input.insert(txt);
             self.noteTyping();
             return;
@@ -1696,6 +1729,7 @@ pub const App = struct {
         status_invisible,
         status_text,
         attach,
+        join_voice,
         leave_voice,
         mute,
         deafen,
@@ -1718,6 +1752,7 @@ pub const App = struct {
                 .status_invisible => "Status: invisível",
                 .status_text => "Definir texto de status…",
                 .attach => "Anexar arquivo…",
+                .join_voice => "Entrar na chamada deste canal",
                 .leave_voice => "Sair do canal de voz",
                 .mute => "Mutar/desmutar microfone",
                 .deafen => "Ensurdecer/ouvir",
@@ -1744,6 +1779,7 @@ pub const App = struct {
             .status_invisible => self.setStatus("Invisible", null),
             .status_text => self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
             .attach => self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            .join_voice => self.joinVoiceHere(),
             .leave_voice => self.leaveVoice(),
             .mute => self.toggleMute(),
             .deafen => self.toggleDeafen(),
