@@ -817,7 +817,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
             rb.push(.{ .text = " ", .fg = dim });
             rb.pushPainted(authorName(app, rm, server_id), authorPaint(app, rm, server_id), .{ .bold = true, .dim = true });
             const preview = rm.content orelse "[anexo]";
-            const first = preview[0..@min(preview.len, std.mem.findScalar(u8, preview, '\n') orelse preview.len)];
+            const first = plainInline(app, a, preview[0..@min(preview.len, std.mem.findScalar(u8, preview, '\n') orelse preview.len)], server_id);
             const room = @max(4, rb.avail() - 2);
             rb.push(.{ .text = " ", .fg = dim });
             const cut = truncateCols(first, @intCast(room));
@@ -897,10 +897,21 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         if (e.title) |ti| rb.push(.{ .text = ti, .fg = fg, .style = .{ .bold = true } });
         rb.newline();
         if (e.description) |d| {
-            const first = d[0..@min(d.len, 300)];
-            rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
-            rb.push(.{ .text = std.mem.trim(u8, truncateCols(first, 280), "\n"), .fg = t.get(.secondary_foreground) });
-            rb.newline();
+            // embed de texto (bots) também tem markdown: menções de cargo,
+            // usuário e canal, emojis… — mesmo caminho do corpo da mensagem
+            const lines = markdown.parse(a, std.mem.trim(u8, d, "\n")) catch &.{};
+            const max_lines = 16;
+            for (lines[0..@min(lines.len, max_lines)]) |ln| {
+                rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
+                if (ln.quote) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
+                for (ln.spans) |sp| pushSpan(app, rb, sp, t.get(.secondary_foreground), ln.quote, ln.heading, server_id);
+                rb.newline();
+            }
+            if (lines.len > max_lines) {
+                rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
+                rb.push(.{ .text = "…", .fg = dim });
+                rb.newline();
+            }
         }
     }
     if (m.reactions.len > 0) {
@@ -929,6 +940,33 @@ fn truncateCols(s: []const u8, max: usize) []const u8 {
     }
 }
 
+/// Texto de uma linha sem marcação, para prévias (resposta): menções viram
+/// @nome/#canal/@cargo e emojis :nome:, como no corpo da mensagem — senão a
+/// prévia mostraria `<%01K…>` cru.
+fn plainInline(app: *App, a: std.mem.Allocator, src: []const u8, server_id: ?[]const u8) []const u8 {
+    const lines = markdown.parse(a, src) catch return src;
+    if (lines.len == 0) return src;
+    var out: std.ArrayList(u8) = .empty;
+    for (lines[0].spans) |sp| {
+        const piece: []const u8 = switch (sp.kind) {
+            .text, .code, .link => sp.text,
+            .spoiler => "▒▒▒",
+            .mention_user => std.fmt.allocPrint(a, "@{s}", .{app.store.displayName(sp.ref, server_id)}) catch sp.text,
+            .mention_channel => if (app.store.channels.get(sp.ref)) |ch| std.fmt.allocPrint(a, "#{s}", .{app.store.channelName(ch)}) catch sp.text else sp.text,
+            .mention_role => if (roleById(app, sp.ref)) |r| std.fmt.allocPrint(a, "@{s}", .{r.name}) catch sp.text else "@cargo",
+            .emoji => if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.*}) catch sp.text else sp.text,
+        };
+        out.appendSlice(a, piece) catch return src;
+    }
+    return out.items;
+}
+
+fn roleById(app: *App, id: []const u8) ?*const model.RoleEntry {
+    const s = app.currentServer() orelse return null;
+    for (s.roles) |*r| if (std.mem.eql(u8, r.id, id)) return r;
+    return null;
+}
+
 fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote: bool, heading: bool, server_id: ?[]const u8) void {
     const t = &app.theme;
     const a = rb.a;
@@ -953,10 +991,10 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
             // <%id>: nome e cor (ou gradiente) do cargo
             var name: []const u8 = "@cargo";
             var p: Paint = .{ .solid = t.get(.accent) };
-            if (app.currentServer()) |s| for (s.roles) |r| if (std.mem.eql(u8, r.id, sp.ref)) {
+            if (roleById(app, sp.ref)) |r| {
                 name = std.fmt.allocPrint(a, "@{s}", .{r.name}) catch name;
                 if (parsePaint(r.colour)) |rp| p = rp;
-            };
+            }
             rb.pushPainted(name, p, .{ .bold = true });
         },
         .emoji => {

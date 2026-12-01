@@ -125,6 +125,9 @@ seed(C_GERAL, ANA, "segue o print", 2,
 seed(C_OFF, ANA, "olha esse gif kkk", 50,
      attachments=[mfile("gif1", "attachments", "dança.gif", 320, 240, "image/gif", 902112, animated=True)])
 seed(C_OFF, JUDY, "bom dia :%s: (emoji do servidor)" % EMOJI_SOL, 45)
+# embed de texto de bot (como o da Judy): markdown e menções de cargo na descrição
+seed(C_OFF, JUDY, None, 44, embeds=[{"type": "Text", "title": "Cargos da casa",
+     "description": "**Equipe:** <%%%s> e <%%%s>\nfale com <@%s> no <#%s>\n> dúvidas? :%s:" % (R_ADM, R_MOD, ANA, C_REGRAS, EMOJI_SOL)}])
 seed(C_REGRAS, JUDY, "1. respeito\n2. sem spam\n3. ||nada de spoiler sem aviso||", 3000)
 # canal de voz também tem chat (TextChannel + "voice")
 seed(C_VOZ, ANA, "alguém na call hoje à noite?", 40)
