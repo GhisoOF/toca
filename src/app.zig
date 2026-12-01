@@ -50,7 +50,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -171,6 +171,13 @@ pub const App = struct {
     last_blink: i64 = 0,
     nonce_counter: u64 = 0,
     members_requested: std.StringHashMapUnmanaged(void) = .empty,
+    /// membros pedidos um a um ("server\x00user"); nunca repete o pedido
+    members_wanted: std.StringHashMapUnmanaged(void) = .empty,
+    members_inflight: u32 = 0,
+    /// perfil aberto (overlay .profile)
+    profile_user: ?[]u8 = null,
+    profile_bio: ?[]u8 = null,
+    profile_loading: bool = false,
 
     // overlays
     overlay: OverlayKind = .none,
@@ -322,6 +329,10 @@ pub const App = struct {
         }
         self.freeVoiceNodes();
         self.voice_nodes.deinit(g);
+        var wit = self.members_wanted.iterator();
+        while (wit.next()) |e| g.free(e.key_ptr.*);
+        self.members_wanted.deinit(g);
+        self.clearProfile();
         var it = self.members_requested.iterator();
         while (it.next()) |e| g.free(e.key_ptr.*);
         self.members_requested.deinit(g);
@@ -471,6 +482,56 @@ pub const App = struct {
         self.worker.submit(j);
     }
 
+    /// Membro que não veio no Ready nem na lista (offline): busca um a um,
+    /// no máximo 6 ao mesmo tempo, cada um uma vez só.
+    pub fn requestMember(self: *App, server: []const u8, user: []const u8) void {
+        if (self.store.member(server, user) != null) return;
+        if (self.members_inflight >= 6 or self.members_wanted.count() >= 5000) return;
+        var kb: [96]u8 = undefined;
+        const k = std.fmt.bufPrint(&kb, "{s}\x00{s}", .{ server, user }) catch return;
+        if (self.members_wanted.contains(k)) return;
+        const owned = self.gpa.dupe(u8, k) catch return;
+        self.members_wanted.put(self.gpa, owned, {}) catch return self.gpa.free(owned);
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .member = .{ .server = a.dupe(u8, server) catch return, .user = a.dupe(u8, user) catch return } };
+        self.worker.submit(j);
+        self.members_inflight += 1;
+    }
+
+    // ---------------------------------------------------------------- perfil
+
+    pub fn openProfile(self: *App, uid: []const u8) void {
+        self.closeOverlay();
+        self.clearProfile();
+        self.profile_user = self.gpa.dupe(u8, uid) catch return;
+        self.profile_loading = true;
+        if (self.currentServer()) |s| self.requestMember(s._id, uid);
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .profile = j.alloc().dupe(u8, uid) catch return };
+        self.worker.submit(j);
+        self.overlay = .profile;
+        self.dirty = true;
+    }
+
+    fn clearProfile(self: *App) void {
+        if (self.profile_user) |x| self.gpa.free(x);
+        if (self.profile_bio) |x| self.gpa.free(x);
+        self.profile_user = null;
+        self.profile_bio = null;
+        self.profile_loading = false;
+    }
+
+    /// Enter no perfil: abre (ou cria) a DM com a pessoa.
+    fn profileDm(self: *App) void {
+        const uid = self.profile_user orelse return;
+        if (std.mem.eql(u8, uid, self.store.self_id)) return;
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .open_dm = j.alloc().dupe(u8, uid) catch return };
+        self.worker.submit(j);
+        self.closeOverlay();
+    }
+
     fn requestMembers(self: *App, server: []const u8) void {
         if (self.members_requested.contains(server)) return;
         const key = self.gpa.dupe(u8, server) catch return;
@@ -614,6 +675,14 @@ pub const App = struct {
                 self.voiceFailed(vf.channel, vf.reason);
             },
             .media_ready => |m| self.media.onReady(m.key, m.w, m.h, m.rgba),
+            .member_fetched => |mf| {
+                self.members_inflight -|= 1;
+                if (mf.member) |m| self.store.putMember(m) catch {};
+            },
+            .profile => |p| if (self.profile_user) |uid| if (std.mem.eql(u8, uid, p.user)) {
+                self.profile_loading = false;
+                if (p.bio) |b| self.profile_bio = self.gpa.dupe(u8, b) catch null;
+            },
             .clipboard_image => |ci| {
                 const copy = self.gpa.dupe(u8, ci.data) catch return;
                 self.stageBytes(ci.name, copy);
@@ -1333,6 +1402,7 @@ pub const App = struct {
         self.overlay_input.wipe();
         self.freeConfirm();
         self.prompt = null;
+        self.clearProfile();
         self.dirty = true;
     }
 
@@ -1525,6 +1595,10 @@ pub const App = struct {
                     const j = self.worker.newJob() catch return;
                     j.kind = .{ .open_dm = j.alloc().dupe(u8, uid) catch return };
                     self.worker.submit(j);
+                } else {
+                    const dup = self.gpa.dupe(u8, uid) catch return;
+                    defer self.gpa.free(dup);
+                    self.openProfile(dup);
                 }
             },
             .list_item => |i| {
@@ -1725,6 +1799,11 @@ pub const App = struct {
             'y' => self.copySelected(),
             'o' => self.openLinks(),
             'v' => if (self.selectedMessage()) |m| self.media.reveal(m.attachments orelse &.{}),
+            'p' => if (self.selectedMessage()) |m| {
+                const uid = self.gpa.dupe(u8, m.author) catch return;
+                defer self.gpa.free(uid);
+                self.openProfile(uid);
+            },
             '?' => self.openOverlay(.help),
             'J' => self.moveChannel(1),
             'K' => self.moveChannel(-1),
@@ -1848,6 +1927,10 @@ pub const App = struct {
             return;
         }
         switch (self.overlay) {
+            .profile => switch (key) {
+                c.SDLK_RETURN, c.SDLK_KP_ENTER => self.profileDm(),
+                else => {},
+            },
             .confirm => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.runConfirm(),
                 else => {},

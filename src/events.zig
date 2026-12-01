@@ -88,6 +88,9 @@ pub const Kind = union(enum) {
     dm_opened: model.Channel,
     voice_token: struct { channel: []const u8, token: model.VoiceToken },
     upload_progress: struct { nonce: []const u8, sent: u64, total: u64 },
+    /// membro buscado sob demanda (null = não é membro / erro: não pedir de novo)
+    member_fetched: struct { server: []const u8, user: []const u8, member: ?model.Member },
+    profile: struct { user: []const u8, bio: ?[]const u8 },
     /// PNG lido da área de transferência (Ctrl+V sem texto / Ctrl+Shift+V)
     clipboard_image: struct { data: []const u8, name: []const u8 },
     notice: struct { text: []const u8, err: bool },

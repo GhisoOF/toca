@@ -10,6 +10,9 @@ const grid_mod = @import("grid.zig");
 const width = @import("width.zig");
 const chips = @import("chips.zig");
 const media = @import("media.zig");
+const paint_mod = @import("../theme/paint.zig");
+const members_mod = @import("members.zig");
+const Paint = paint_mod.Paint;
 const voice = @import("../voice/session.zig");
 const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
@@ -41,6 +44,7 @@ pub fn draw(app: *App) void {
         .confirm => drawConfirm(app),
         .prompt => drawPrompt(app),
         .help => drawHelp(app),
+        .profile => drawProfile(app),
     }
     // prompts abertos por cima do editor continuam mostrando o editor
     if (app.overlay == .prompt and app.ed.return_to_editor) {}
@@ -144,6 +148,41 @@ fn drawLogin(app: *App) void {
 fn parseColour(s: ?[]const u8) ?Color {
     const v = s orelse return null;
     return color_mod.parseLenient(v);
+}
+
+fn parsePaint(s: ?[]const u8) ?Paint {
+    return paint_mod.parse(s orelse return null);
+}
+
+/// Tinta do nome de um usuário no servidor (cargo com cor/gradiente).
+fn memberPaint(app: *App, uid: []const u8, server_id: ?[]const u8) ?Paint {
+    if (!app.theme.layout.role_colors) return null;
+    return parsePaint(app.store.roleColour(uid, server_id));
+}
+
+/// Texto com a tinta (gradiente: uma cor por caractere). Devolve a largura.
+fn drawPainted(g: *grid_mod.Grid, x: i32, y: i32, s: []const u8, p: Paint, o: grid_mod.Grid.TextOpts) i32 {
+    if (p == .solid) {
+        var oo = o;
+        oo.fg = p.solid;
+        return g.text(x, y, s, oo);
+    }
+    const n = width.strWidth(s);
+    var it: width.Iter = .{ .s = s };
+    var cx = x;
+    var i: usize = 0;
+    while (true) {
+        const before = it.i;
+        const cp = it.next() orelse break;
+        const w: i32 = width.width(cp);
+        if (o.max) |mx| if (cx + w > x + mx) break;
+        var oo = o;
+        oo.fg = p.forChar(i, n);
+        oo.max = null;
+        cx += g.text(cx, y, s[before..it.i], oo);
+        i += @intCast(w);
+    }
+    return cx - x;
 }
 
 fn statusColor(app: *App, u: ?*model.User) Color {
@@ -381,9 +420,9 @@ fn drawMembers(app: *App, r: Rect) void {
     const t = &app.theme;
     const a = app.fa();
     const inner = panelBox(app, r, "membros", app.focus == .members, .secondary_background);
-    const Entry = struct { id: []const u8, name: []const u8, online: bool, colour: ?Color };
-    var list: std.ArrayList(Entry) = .empty;
+    var list: std.ArrayList(members_mod.Entry) = .empty;
     const srv = app.currentServer();
+    const sid: ?[]const u8 = if (srv) |s| s._id else null;
     if (srv) |s| {
         var it = app.store.members.map.iterator();
         while (it.next()) |e| {
@@ -391,55 +430,90 @@ fn drawMembers(app: *App, r: Rect) void {
             if (!std.mem.eql(u8, m._id.server, s._id)) continue;
             const u = app.store.users.get(m._id.user);
             const online = if (u) |x| (x.online orelse false) and !std.mem.eql(u8, if (x.status) |st| st.presence orelse "" else "", "Invisible") else false;
-            list.append(a, .{ .id = m._id.user, .name = app.store.displayName(m._id.user, s._id), .online = online, .colour = if (t.layout.role_colors) parseColour(app.store.roleColour(m._id.user, s._id)) else null }) catch {};
+            const hr = app.store.hoistRole(m._id.user, s._id);
+            list.append(a, .{
+                .id = m._id.user,
+                .name = app.store.displayName(m._id.user, s._id),
+                .online = online,
+                .hoist_id = if (hr) |x| x.id else null,
+                .hoist_rank = if (hr) |x| x.rank else 0,
+            }) catch {};
         }
     } else if (app.currentChannel()) |ch| {
         for (ch.recipients orelse &.{}) |rid| {
             const u = app.store.users.get(rid);
-            list.append(a, .{ .id = rid, .name = app.store.displayName(rid, null), .online = if (u) |x| x.online orelse false else false, .colour = null }) catch {};
+            list.append(a, .{ .id = rid, .name = app.store.displayName(rid, null), .online = if (u) |x| x.online orelse false else false }) catch {};
         }
     }
-    std.mem.sort(Entry, list.items, {}, struct {
-        fn lt(_: void, x: Entry, y: Entry) bool {
-            if (x.online != y.online) return x.online;
-            return std.ascii.lessThanIgnoreCase(x.name, y.name);
-        }
-    }.lt);
-    var online_n: usize = 0;
-    for (list.items) |e| if (e.online) {
-        online_n += 1;
-    };
+    const rows = members_mod.build(a, list.items) catch return;
+    const vis: usize = @intCast(@max(0, inner.h));
+    app.member_scroll = std.math.clamp(app.member_scroll, 0, @as(i32, @intCast(rows.len -| vis)));
     var y = inner.y;
-    var hb: [48]u8 = undefined;
-    _ = g.text(inner.x, y, std.fmt.bufPrint(&hb, "online — {d}", .{online_n}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
-    y += 1;
-    const vis: usize = @intCast(@max(0, inner.h - 2));
-    app.member_scroll = std.math.clamp(app.member_scroll, 0, @as(i32, @intCast(list.items.len -| vis)));
-    var shown_offline_header = false;
-    for (list.items[@intCast(app.member_scroll)..]) |e| {
+    for (rows[@intCast(app.member_scroll)..]) |row| {
         if (y >= inner.y + inner.h) break;
-        if (!e.online and !shown_offline_header) {
-            shown_offline_header = true;
-            _ = g.text(inner.x, y, std.fmt.bufPrint(&hb, "offline — {d}", .{list.items.len - online_n}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
-            y += 1;
-            if (y >= inner.y + inner.h) break;
+        switch (row) {
+            .header => |h| {
+                // cabeçalho do grupo: nome do cargo na cor (ou gradiente) dele
+                var hb: [96]u8 = undefined;
+                switch (h.group) {
+                    .role => |rid| {
+                        var name: []const u8 = "?";
+                        var p: Paint = .{ .solid = t.get(.tertiary_foreground) };
+                        if (srv) |s| for (s.roles) |rl| if (std.mem.eql(u8, rl.id, rid)) {
+                            name = rl.name;
+                            if (parsePaint(rl.colour)) |rp| p = rp;
+                        };
+                        var ub: [64]u8 = undefined;
+                        const up = upperAscii(&ub, name);
+                        const label = std.fmt.bufPrint(&hb, "{s} — {d}", .{ up, h.count }) catch "";
+                        _ = drawPainted(g, inner.x, y, label, p, .{ .fg = p.first(), .style = .{ .bold = true }, .max = inner.w });
+                    },
+                    .online, .offline => {
+                        const label = std.fmt.bufPrint(&hb, "{s} — {d}", .{ if (h.group == .online) "online" else "offline", h.count }) catch "";
+                        _ = g.text(inner.x, y, label, .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+                    },
+                }
+            },
+            .member => |idx| {
+                const e = list.items[idx];
+                const u = app.store.users.get(e.id);
+                var x = inner.x;
+                if (t.layout.show_avatars and app.media.mode != .off) {
+                    drawThumb(app, x, y, .avatars, avatarFile(app, e.id, sid), e.id, e.name);
+                    x += 2;
+                }
+                x += g.text(x, y, statusGlyph(app, u), .{ .fg = statusColor(app, u) });
+                x += 1;
+                const base: Color = if (e.online) t.get(.foreground) else t.get(.tertiary_foreground);
+                const p: Paint = if (sid) |s| memberPaint(app, e.id, s) orelse .{ .solid = base } else .{ .solid = base };
+                x += drawPainted(g, x, y, e.name, p, .{ .fg = base, .max = inner.x + inner.w - x, .style = .{ .dim = !e.online } });
+                if (u) |usr| if (usr.bot != null) {
+                    _ = g.text(x + 1, y, "bot", .{ .fg = t.get(.accent), .max = inner.x + inner.w - x - 1 });
+                };
+                app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .member = e.id });
+            },
         }
-        const u = app.store.users.get(e.id);
-        var x = inner.x;
-        if (t.layout.show_avatars and app.media.mode != .off) {
-            drawThumb(app, x, y, .avatars, avatarFile(app, e.id, if (srv) |s| s._id else null), e.id, e.name);
-            x += 2;
-        }
-        x += g.text(x, y, statusGlyph(app, u), .{ .fg = statusColor(app, u) });
-        x += 1;
-        const name_fg = e.colour orelse (if (e.online) t.get(.foreground) else t.get(.tertiary_foreground));
-        x += g.text(x, y, e.name, .{ .fg = name_fg, .max = inner.x + inner.w - x, .style = .{ .dim = !e.online } });
-        if (u) |usr| if (usr.bot != null) {
-            _ = g.text(x + 1, y, "bot", .{ .fg = t.get(.accent), .max = inner.x + inner.w - x - 1 });
-        };
-        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .member = e.id });
         y += 1;
     }
+}
+
+/// Maiúsculas para cabeçalhos de grupo: ASCII e Latin-1 (á→Á, ç→Ç…);
+/// outros alfabetos passam como estão.
+fn upperAscii(buf: []u8, s: []const u8) []const u8 {
+    var n: usize = 0;
+    var it: width.Iter = .{ .s = s };
+    while (it.next()) |cp0| {
+        var cp = cp0;
+        if (cp < 128) {
+            cp = std.ascii.toUpper(@intCast(cp));
+        } else if (cp >= 0xE0 and cp <= 0xFE and cp != 0xF7) cp -= 0x20;
+        var tmp: [4]u8 = undefined;
+        const l = std.unicode.utf8Encode(cp, &tmp) catch continue;
+        if (n + l > buf.len) break;
+        @memcpy(buf[n..][0..l], tmp[0..l]);
+        n += l;
+    }
+    return buf[0..n];
 }
 
 // ---------------------------------------------------------------- chat
@@ -542,6 +616,20 @@ const RowBuilder = struct {
         }) catch {};
     }
 
+    /// Texto curto (nome) com tinta: gradiente vira um segmento por caractere.
+    fn pushPainted(self: *RowBuilder, text: []const u8, p: Paint, style: Style) void {
+        if (p == .solid) return self.push(.{ .text = text, .fg = p.solid, .style = style });
+        const n = width.strWidth(text);
+        var it: width.Iter = .{ .s = text };
+        var i: usize = 0;
+        while (true) {
+            const before = it.i;
+            const cp = it.next() orelse break;
+            self.push(.{ .text = text[before..it.i], .fg = p.forChar(i, n), .style = style });
+            i += width.width(cp);
+        }
+    }
+
     fn finish(self: *RowBuilder) []VRow {
         if (self.cur.items.len > 0 or self.rows.items.len == 0) self.newline();
         return self.rows.items;
@@ -573,6 +661,12 @@ fn authorName(app: *App, m: *const model.Message, server_id: ?[]const u8) []cons
     if (m.masquerade) |mq| if (mq.name) |n| return n;
     if (m.webhook) |wh| return wh.name;
     return app.store.displayName(m.author, server_id);
+}
+
+fn authorPaint(app: *App, m: *const model.Message, server_id: ?[]const u8) Paint {
+    if (m.masquerade) |mq| if (parsePaint(mq.colour)) |p| return p;
+    if (memberPaint(app, m.author, server_id)) |p| return p;
+    return .{ .solid = authorColor(app, m, server_id) };
 }
 
 fn authorColor(app: *App, m: *const model.Message, server_id: ?[]const u8) Color {
@@ -621,7 +715,12 @@ fn initials(buf: *[8]u8, name: []const u8) []const u8 {
             take_next = true;
             continue;
         }
-        if (take_next and width.width(cp) == 1) {
+        const letter = if (cp < 128) std.ascii.isAlphanumeric(@intCast(cp)) else width.width(cp) == 1;
+        if (!letter) {
+            take_next = true;
+            continue;
+        }
+        if (take_next) {
             const s = name[before..it.i];
             if (n + s.len > buf.len) break;
             @memcpy(buf[n..][0..s.len], s);
@@ -710,7 +809,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         rb.push(.{ .text = t.glyph(.reply), .fg = dim });
         if (ref) |rm| {
             rb.push(.{ .text = " ", .fg = dim });
-            rb.push(.{ .text = authorName(app, rm, server_id), .fg = authorColor(app, rm, server_id), .style = .{ .bold = true, .dim = true } });
+            rb.pushPainted(authorName(app, rm, server_id), authorPaint(app, rm, server_id), .{ .bold = true, .dim = true });
             const preview = rm.content orelse "[anexo]";
             const first = preview[0..@min(preview.len, std.mem.findScalar(u8, preview, '\n') orelse preview.len)];
             const room = @max(4, rb.avail() - 2);
@@ -731,13 +830,13 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
     }
 
     const name = authorName(app, m, server_id);
-    const ncol = authorColor(app, m, server_id);
+    const npaint = authorPaint(app, m, server_id);
     if (compact) {
         rb.indent = 0;
         const ts = fmtTime(app, &tb, m._id);
         rb.push(.{ .text = a.dupe(u8, ts) catch "", .fg = t.tuiColor(.timestamp) });
         if (ts.len > 0) rb.push(.{ .text = " ", .fg = dim });
-        rb.push(.{ .text = name, .fg = ncol, .style = .{ .bold = t.layout.bold_names } });
+        rb.pushPainted(name, npaint, .{ .bold = t.layout.bold_names });
         rb.push(.{ .text = " ", .fg = dim });
         rb.indent = ts_w + 1;
     } else if (header) {
@@ -746,7 +845,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
             pushAvatar(app, rb, m, server_id, name);
             rb.push(.{ .text = " ", .fg = dim });
         }
-        rb.push(.{ .text = name, .fg = ncol, .style = .{ .bold = t.layout.bold_names } });
+        rb.pushPainted(name, npaint, .{ .bold = t.layout.bold_names });
         if (app.store.users.get(m.author)) |u| if (u.bot != null) rb.push(.{ .text = " [bot]", .fg = t.get(.accent) });
         if (m.masquerade != null) rb.push(.{ .text = " [mascarado]", .fg = dim });
         rb.push(.{ .text = "  ", .fg = dim });
@@ -845,11 +944,14 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
             rb.push(.{ .text = name, .fg = t.tuiColor(.link), .style = .{ .bold = true } });
         },
         .mention_role => {
+            // <%id>: nome e cor (ou gradiente) do cargo
             var name: []const u8 = "@cargo";
+            var p: Paint = .{ .solid = t.get(.accent) };
             if (app.currentServer()) |s| for (s.roles) |r| if (std.mem.eql(u8, r.id, sp.ref)) {
                 name = std.fmt.allocPrint(a, "@{s}", .{r.name}) catch name;
+                if (parsePaint(r.colour)) |rp| p = rp;
             };
-            rb.push(.{ .text = name, .fg = t.get(.accent), .style = .{ .bold = true } });
+            rb.pushPainted(name, p, .{ .bold = true });
         },
         .emoji => {
             // emoji do servidor como imagem 2×1 (enquanto carrega: :nome:)
@@ -1116,6 +1218,8 @@ fn drawMessages(app: *App, r: Rect) void {
             const t2 = model.ulidTimestamp(m._id) orelse 0;
             if (same and t2 >= t1 and t2 - t1 < 7 * 60 * 1000) header = false;
         }
+        // autor sem membro no cache (offline/fora do Ready): busca sob demanda
+        if (server_id) |sid| if (m.system == null and m.masquerade == null) app.requestMember(sid, m.author);
         var rb: RowBuilder = .{ .a = a, .w = text_w, .indent = 0 };
         layoutMessage(app, &rb, m, server_id, header, ts_w);
         var rows = rb.finish();
@@ -1458,6 +1562,117 @@ fn drawPrompt(app: *App) void {
     _ = g.text(inner.x, inner.y + 2, "Enter confirma · Esc cancela · Ctrl+V cola", .{ .fg = t.get(.tertiary_foreground) });
 }
 
+fn drawProfile(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    g.cursor = null;
+    const uid = app.profile_user orelse return;
+    const srv = app.currentServer();
+    const sid: ?[]const u8 = if (srv) |s| s._id else null;
+    const u = app.store.users.get(uid);
+    const name = app.store.displayName(uid, sid);
+    const roles = if (sid) |s| app.store.memberRoles(a, uid, s) else &.{};
+    // bio com o markdown do Stoat (mesmo layout das mensagens; a grade já
+    // descarta controle/bidi do texto remoto)
+    var bio_rows: []const VRow = &.{};
+    if (app.profile_bio) |b| {
+        var rb: RowBuilder = .{ .a = a, .w = 58, .indent = 0 };
+        const lines = markdown.parse(a, b) catch &.{};
+        for (lines) |ln| {
+            if (ln.quote) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
+            for (ln.spans) |sp| pushSpan(app, &rb, sp, t.get(.foreground), ln.quote, ln.heading, sid);
+            rb.newline();
+        }
+        bio_rows = rb.finish();
+    }
+    const nbio: i32 = @intCast(@min(bio_rows.len, 10));
+    const role_rows: i32 = if (roles.len > 0) 3 else 0;
+    const h: i32 = 4 + 2 + role_rows + 2 + @max(nbio, 1) + 2;
+    const inner = overlayBox(app, 64, h + 2, "perfil");
+    var y = inner.y;
+
+    // avatar grande (8×4 células ≈ quadrado) ou iniciais
+    const ax = inner.x + 1;
+    var drew = false;
+    if (avatarFile(app, uid, sid)) |f| switch (app.media.lookup(.avatars, f._id)) {
+        .ready => |r| {
+            var b: u16 = 0;
+            while (b < 4) : (b += 1) g.image(.{ .key = r.key, .rect = .{ .x = ax, .y = y + b, .w = 8, .h = 1 }, .band = b, .bands = 4, .total_w = 8 });
+            drew = true;
+        },
+        else => {},
+    };
+    if (!drew) {
+        var ib: [8]u8 = undefined;
+        const col = idColour(uid);
+        g.fill(.{ .x = ax, .y = y, .w = 8, .h = 4 }, col);
+        const ini = initials(&ib, name);
+        _ = g.text(ax + 3, y + 1, ini, .{ .fg = col.contrasting(), .bg = col, .style = .{ .bold = true }, .max = 3 });
+    }
+    const tx = ax + 10;
+    const tw = inner.x + inner.w - tx;
+    const p: Paint = (if (sid) |s| memberPaint(app, uid, s) else null) orelse .{ .solid = t.get(.foreground) };
+    _ = drawPainted(g, tx, y, name, p, .{ .fg = p.first(), .style = .{ .bold = true }, .max = tw });
+    if (u) |usr| {
+        _ = g.text(tx, y + 1, std.fmt.allocPrint(a, "@{s}#{s}{s}", .{ usr.username, usr.discriminator, if (usr.bot != null) "  [bot]" else "" }) catch "", .{ .fg = t.get(.tertiary_foreground), .max = tw });
+        var x = tx;
+        x += g.text(x, y + 2, statusGlyph(app, u), .{ .fg = statusColor(app, u) }) + 1;
+        const pres = if (usr.online orelse false) (if (usr.status) |st| st.presence orelse "Online" else "Online") else "Offline";
+        x += g.text(x, y + 2, presenceLabel(pres), .{ .fg = t.get(.secondary_foreground) });
+        if (usr.status) |st| if (st.text) |stx| if (stx.len > 0) {
+            _ = g.text(tx, y + 3, std.fmt.allocPrint(a, "“{s}”", .{stx}) catch "", .{ .fg = t.get(.secondary_foreground), .style = .{ .italic = true }, .max = tw });
+        };
+    } else _ = g.text(tx, y + 1, "(usuário não carregado)", .{ .fg = t.get(.tertiary_foreground) });
+    y += 5;
+
+    // cargos como chips coloridos
+    if (roles.len > 0) {
+        _ = g.text(inner.x + 1, y, "CARGOS", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+        y += 1;
+        var x = inner.x + 1;
+        const chip_bg = t.get(.block).over(t.get(.secondary_background));
+        for (roles) |rl| {
+            const w: i32 = @intCast(width.strWidth(rl.name) + 4);
+            if (x + w > inner.x + inner.w) break;
+            const rp: Paint = parsePaint(rl.colour) orelse .{ .solid = t.get(.secondary_foreground) };
+            g.fill(.{ .x = x, .y = y, .w = w - 1, .h = 1 }, chip_bg);
+            _ = g.text(x + 1, y, "●", .{ .fg = rp.first(), .bg = chip_bg });
+            _ = drawPainted(g, x + 3, y, rl.name, rp, .{ .fg = rp.first(), .bg = chip_bg });
+            x += w;
+        }
+        y += 2;
+    }
+
+    _ = g.text(inner.x + 1, y, "SOBRE", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+    y += 1;
+    if (app.profile_loading) {
+        _ = g.text(inner.x + 1, y, "carregando…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+    } else if (nbio == 0) {
+        _ = g.text(inner.x + 1, y, "(sem bio)", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+    } else for (bio_rows[0..@intCast(nbio)], 0..) |row, i| {
+        var x = inner.x + 1 + row.indent;
+        const yy = y + @as(i32, @intCast(i));
+        for (row.segs) |sg| {
+            if (sg.img) |ik| {
+                const cols: i32 = @intCast(sg.text.len);
+                g.image(.{ .key = ik, .rect = .{ .x = x, .y = yy, .w = cols, .h = 1 } });
+                x += cols;
+                continue;
+            }
+            x += g.text(x, yy, sg.text, .{ .fg = sg.fg, .bg = sg.bg, .style = sg.style, .max = inner.x + inner.w - 1 - x, .ellipsis = false });
+        }
+    }
+    const own = std.mem.eql(u8, uid, app.store.self_id);
+    _ = g.text(inner.x + 1, inner.y + inner.h - 1, if (own) "[Esc] fechar" else "[Enter] enviar DM    [Esc] fechar", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+}
+
+fn presenceLabel(p: []const u8) []const u8 {
+    const m = [_][2][]const u8{ .{ "Online", "online" }, .{ "Idle", "ausente" }, .{ "Busy", "ocupado" }, .{ "Focus", "foco" }, .{ "Invisible", "invisível" }, .{ "Offline", "offline" } };
+    for (m) |x| if (std.mem.eql(u8, x[0], p)) return x[1];
+    return p;
+}
+
 fn drawHelp(app: *App) void {
     const g = &app.grid;
     const t = &app.theme;
@@ -1477,6 +1692,7 @@ fn drawHelp(app: *App) void {
         .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
         .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
+        .{ "p (NORMAL) / clique", "perfil do autor / do membro" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "Ctrl+O  /anexar", "enviar arquivo (Tab completa o caminho)" },
         .{ "Ctrl+V / Ctrl+Shift+V", "colar texto / imagem (ou arraste um arquivo)" },

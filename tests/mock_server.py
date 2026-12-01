@@ -26,6 +26,10 @@ ME = "01HZZZZZZZZZZZZZZZZZZZZME0"
 JUDY = "01HZZZZZZZZZZZZZZZZZZJUDY0"
 ANA = "01HZZZZZZZZZZZZZZZZZZZANA0"
 BOT = "01HZZZZZZZZZZZZZZZZZZZBOT0"
+LEO = "01HZZZZZZZZZZZZZZZZZZZLEO0"
+R_ADM = "01HR0LEADM0000000000000000"
+R_MOD = "01HR0LEM0D0000000000000000"
+R_VIP = "01HR0LEV1P0000000000000000"
 SRV = "01HSRVCAFEC0MC0D1G00000000"
 SRV2 = "01HSRVZIGBRASIL00000000000"
 C_GERAL = "01HCHGERAL0000000000000000"
@@ -61,6 +65,7 @@ USERS = {
           "status": {"presence": "Idle"}, "relationship": "Friend",
           "avatar": mfile("av_ana", "avatars", "ana.webp", 128, 128)},
     BOT: {"_id": BOT, "username": "arasaka", "discriminator": "2077", "online": False, "relationship": "None"},
+    LEO: {"_id": LEO, "username": "leo", "discriminator": "0042", "display_name": "Leo", "online": False, "relationship": "None"},
 }
 
 CHANNELS = {
@@ -78,16 +83,18 @@ SERVERS = [
      "icon": mfile("icon_srv", "icons", "icon.webp", 128, 128),
      "categories": [{"id": "cat1", "title": "Texto", "channels": [C_GERAL, C_REGRAS, C_OFF]},
                     {"id": "cat2", "title": "Voz", "channels": [C_VOZ]}],
-     "roles": {"R_ADM": {"name": "Administração", "colour": "#ff1f3d", "rank": 0, "hoist": True},
-               "R_MOD": {"name": "Moderação", "colour": "#3cffa0", "rank": 1, "hoist": True}},
+     "roles": {R_ADM: {"name": "Administração", "colour": "#ff1f3d", "rank": 0, "hoist": True},
+               R_MOD: {"name": "Moderação", "colour": "linear-gradient(90deg, #ff6ec7 0%, #7873f5 100%)", "rank": 1, "hoist": True},
+               R_VIP: {"name": "Apoiador", "colour": "#f5c542", "rank": 2}},
      "default_permissions": 0},
     {"_id": SRV2, "owner": ANA, "name": "Zig Brasil", "channels": [C_ZIG], "default_permissions": 0},
 ]
 
 MEMBERS = [
-    {"_id": {"server": SRV, "user": ME}, "roles": ["R_ADM"]},
-    {"_id": {"server": SRV, "user": JUDY}, "roles": ["R_MOD"], "nickname": "Judy (bot)"},
-    {"_id": {"server": SRV, "user": ANA}},
+    {"_id": {"server": SRV, "user": ME}, "roles": [R_ADM]},
+    {"_id": {"server": SRV, "user": JUDY}, "roles": [R_MOD], "nickname": "Judy (bot)"},
+    {"_id": {"server": SRV, "user": ANA}, "roles": [R_VIP]},
+    {"_id": {"server": SRV, "user": LEO}, "roles": [R_ADM], "nickname": "Leo (offline)"},
     {"_id": {"server": SRV, "user": BOT}},
     {"_id": {"server": SRV2, "user": ME}},
     {"_id": {"server": SRV2, "user": ANA}},
@@ -192,7 +199,9 @@ async def messages(req):
         lst = [m for m in lst if m["_id"] < before]
     limit = int(req.query.get("limit", "50"))
     out = list(reversed(lst))[:limit]
-    return web.json_response({"messages": out, "users": list(USERS.values()), "members": [m for m in MEMBERS]})
+    authors = {m["author"] for m in out}
+    return web.json_response({"messages": out, "users": list(USERS.values()),
+                              "members": [m for m in MEMBERS if m["_id"]["user"] in authors]})
 
 
 async def send(req):
@@ -213,6 +222,16 @@ async def send(req):
     if "ping" in m["content"].lower():
         asyncio.create_task(judy_reply(cid))
     return web.json_response(m)
+
+
+async def leo_message():
+    """Mensagem ao vivo de alguém offline que não veio no Ready (sem membro no
+    cache do cliente): o toca deve buscar GET /servers/{id}/members/{user}."""
+    await asyncio.sleep(4)
+    m = {"_id": ulid(), "channel": C_GERAL, "author": LEO,
+         "content": "passando rápido: <%%%s> e <%%%s>, reunião amanhã às 20h" % (R_MOD, R_ADM)}
+    MESSAGES[C_GERAL].append(m)
+    await broadcast({"type": "Message", **m})
 
 
 async def judy_reply(cid):
@@ -257,9 +276,53 @@ async def ack(req):
     return web.Response(status=204)
 
 
+def online_member(m):
+    return USERS.get(m["_id"]["user"], {}).get("online", False)
+
+
 async def members(req):
+    """Como o real com ?exclude_offline=true: quem está offline não vem."""
     sid = req.match_info["sid"]
-    return web.json_response({"members": [m for m in MEMBERS if m["_id"]["server"] == sid], "users": list(USERS.values())})
+    excl = req.query.get("exclude_offline") == "true"
+    ms = [m for m in MEMBERS if m["_id"]["server"] == sid and (not excl or online_member(m))]
+    return web.json_response({"members": ms, "users": [USERS[m["_id"]["user"]] for m in ms if m["_id"]["user"] in USERS]})
+
+
+MEMBER_HITS = {}
+
+
+async def member_one(req):
+    sid, uid = req.match_info["sid"], req.match_info["uid"]
+    MEMBER_HITS[uid] = MEMBER_HITS.get(uid, 0) + 1
+    print(f"member: {uid} (#{MEMBER_HITS[uid]})", flush=True)
+    for m in MEMBERS:
+        if m["_id"] == {"server": sid, "user": uid}:
+            return web.json_response(m)
+    return web.json_response({"type": "NotFound"}, status=404)
+
+
+PROFILES = {
+    ANA: "oi! eu faço ricing de **gentoo** nas horas vagas 🐧\nnão me peçam pra compilar chromium",
+    JUDY: "bot da casa. digite **ping** pra ver se eu tô viva.",
+    ME: "escrevendo o toca, um cliente TUI do Stoat em Zig.",
+}
+
+
+async def open_dm(req):
+    """GET /users/{id}/dm: devolve (ou cria) a DM com a pessoa."""
+    uid = req.match_info["uid"]
+    for c in CHANNELS.values():
+        if c["channel_type"] == "DirectMessage" and set(c.get("recipients", [])) == {ME, uid}:
+            return web.json_response(c)
+    cid = ulid()
+    CHANNELS[cid] = {"_id": cid, "channel_type": "DirectMessage", "active": True, "recipients": [ME, uid]}
+    MESSAGES[cid] = []
+    return web.json_response(CHANNELS[cid])
+
+
+async def profile(req):
+    uid = req.match_info["uid"]
+    return web.json_response({"content": PROFILES.get(uid)} if uid in PROFILES else {})
 
 
 async def patch_me(req):
@@ -356,11 +419,12 @@ async def events(req):
                 break
             await ws.send_str(json.dumps({"type": "Authenticated"}))
             ready = {"type": "Ready", "users": list(USERS.values()), "servers": SERVERS, "channels": list(CHANNELS.values()),
-                     "members": MEMBERS, "emojis": [{"_id": EMOJI_SOL, "name": "sol", "parent": {"type": "Server", "id": SRV}, "creator_id": ME}], "channel_unreads": UNREADS,
+                     "members": [m for m in MEMBERS if online_member(m)], "emojis": [{"_id": EMOJI_SOL, "name": "sol", "parent": {"type": "Server", "id": SRV}, "creator_id": ME}], "channel_unreads": UNREADS,
                      "voice_states": [{"id": k, "participants": [{"id": u} for u in v]} for k, v in VOICE.items()],
                      "user_settings": {}, "policy_changes": []}
             await ws.send_str(json.dumps(ready))
             SOCKETS.add(ws)
+            asyncio.create_task(leo_message())
         elif t == "Ping":
             await ws.send_str(json.dumps({"type": "Pong", "data": ev.get("data", 0)}))
         elif t in ("BeginTyping", "EndTyping"):
@@ -412,6 +476,9 @@ def main():
     app.router.add_delete("/channels/{cid}/messages/{mid}/reactions/{emoji}", react)
     app.router.add_put("/channels/{cid}/ack/{mid}", ack)
     app.router.add_get("/servers/{sid}/members", members)
+    app.router.add_get("/servers/{sid}/members/{uid}", member_one)
+    app.router.add_get("/users/{uid}/profile", profile)
+    app.router.add_get("/users/{uid}/dm", open_dm)
     app.router.add_post("/autumn/attachments", upload)
     app.router.add_get("/autumn/{tag}/{fid}", autumn_preview)
     app.router.add_post("/channels/{cid}/join_call", join_call)

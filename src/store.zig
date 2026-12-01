@@ -222,6 +222,38 @@ pub const Store = struct {
         return if (best) |b| b.colour else null;
     }
 
+    /// Cargo com `hoist` mais alto do membro (define o grupo na lista de membros).
+    pub fn hoistRole(self: *Store, user_id: []const u8, server_id: []const u8) ?model.RoleEntry {
+        const m = self.member(server_id, user_id) orelse return null;
+        const srv = self.server(server_id) orelse return null;
+        const roles = m.roles orelse return null;
+        var best: ?model.RoleEntry = null;
+        for (srv.roles) |r| {
+            if (!r.hoist) continue;
+            for (roles) |rid| if (std.mem.eql(u8, rid, r.id)) {
+                if (best == null or r.rank < best.?.rank) best = r;
+            };
+        }
+        return best;
+    }
+
+    /// Cargos do membro, do mais alto para o mais baixo (perfil).
+    pub fn memberRoles(self: *Store, a: std.mem.Allocator, user_id: []const u8, server_id: []const u8) []model.RoleEntry {
+        const m = self.member(server_id, user_id) orelse return &.{};
+        const srv = self.server(server_id) orelse return &.{};
+        const roles = m.roles orelse return &.{};
+        var out: std.ArrayList(model.RoleEntry) = .empty;
+        for (srv.roles) |r| for (roles) |rid| if (std.mem.eql(u8, rid, r.id)) {
+            out.append(a, r) catch {};
+        };
+        std.mem.sort(model.RoleEntry, out.items, {}, struct {
+            fn lt(_: void, x: model.RoleEntry, y: model.RoleEntry) bool {
+                return x.rank < y.rank;
+            }
+        }.lt);
+        return out.items;
+    }
+
     pub fn isUnread(self: *Store, ch: *const model.Channel) bool {
         const last = ch.last_message_id orelse return false;
         if (self.unreads.get(ch._id)) |read| return model.ulidLess(read.*, last);
@@ -638,6 +670,14 @@ test "store aplica eventos sem vazar memória" {
     try s.putMember(.{ ._id = .{ .server = "S1", .user = "U2" }, .roles = &.{"R1"}, .nickname = "Ju" });
     try std.testing.expectEqualStrings("#f00", s.roleColour("U2", "S1").?);
     try std.testing.expectEqualStrings("Ju", s.displayName("U2", "S1"));
+    try std.testing.expect(s.hoistRole("U2", "S1") == null); // R1 sem hoist
+    try s.apply(&.{ .role_update = .{ .server = "S1", .role_id = "R2", .data = .{ .name = "mod", .colour = "#0f0", .hoist = true, .rank = 5 } } }, 0);
+    try s.apply(&.{ .role_update = .{ .server = "S1", .role_id = "R3", .data = .{ .name = "dono", .hoist = true, .rank = 1 } } }, 0);
+    try s.putMember(.{ ._id = .{ .server = "S1", .user = "U2" }, .roles = &.{ "R1", "R2", "R3" } });
+    try std.testing.expectEqualStrings("dono", s.hoistRole("U2", "S1").?.name);
+    try std.testing.expectEqualStrings("#f00", s.roleColour("U2", "S1").?); // R1 tem rank 0 (o mais alto)
+    try std.testing.expectEqual(@as(usize, 3), s.memberRoles(a, "U2", "S1").len);
+    try std.testing.expectEqualStrings("adm", s.memberRoles(a, "U2", "S1")[0].name); // rank 0 primeiro
     try s.apply(&ready, 0); // novo Ready limpa tudo
     try std.testing.expect(s.messages.get("C1") == null);
 }

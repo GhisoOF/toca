@@ -1,6 +1,7 @@
 //! Raiz dos testes unitários (`zig build test`).
 test {
     _ = @import("theme/color.zig");
+    _ = @import("theme/paint.zig");
     _ = @import("theme/theme.zig");
     _ = @import("theme/presets.zig");
     _ = @import("theme/library.zig");
@@ -18,6 +19,7 @@ test {
     _ = @import("ui/input.zig");
     _ = @import("ui/markdown.zig");
     _ = @import("ui/chips.zig");
+    _ = @import("ui/members.zig");
     _ = @import("media/image.zig");
     _ = @import("media/sandbox.zig");
     _ = @import("media/helper.zig");

@@ -23,6 +23,8 @@ pub const Job = struct {
         send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, data: ?[]const u8 = null, filename: ?[]const u8 = null },
         /// lê uma imagem da área de transferência (wl-paste no Wayland, xclip no X11)
         clipboard_image: struct { wayland: bool },
+        member: struct { server: []const u8, user: []const u8 },
+        profile: []const u8,
         edit: struct { channel: []const u8, id: []const u8, content: []const u8 },
         delete: struct { channel: []const u8, id: []const u8 },
         react: struct { channel: []const u8, id: []const u8, emoji: []const u8, add: bool },
@@ -232,6 +234,18 @@ pub const Worker = struct {
                 return;
             },
             .open_dm => |u| e.kind = .{ .dm_opened = try api.openDm(a, u) },
+            .member => |x| {
+                const m: ?model.Member = api.fetchMember(a, x.server, x.user) catch null;
+                e.kind = .{ .member_fetched = .{ .server = try a.dupe(u8, x.server), .user = try a.dupe(u8, x.user), .member = if (m) |mm| try @import("util/deep.zig").clone(a, model.Member, mm) else null } };
+            },
+            .profile => |uid| {
+                const p = api.fetchProfile(a, uid) catch |err| {
+                    self.notice("perfil", @errorName(err), true);
+                    return;
+                };
+                const bio = if (p.content) |c2| try a.dupe(u8, c2[0..@min(c2.len, 4000)]) else null;
+                e.kind = .{ .profile = .{ .user = try a.dupe(u8, uid), .bio = bio } };
+            },
             .clipboard_image => |x| {
                 const data = clipboardImage(self.gpa, x.wayland) catch |err| {
                     self.notice(switch (err) {

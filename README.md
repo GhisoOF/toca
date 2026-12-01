@@ -29,8 +29,15 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   reações (unicode e emoji do servidor), anexos (envio e abertura), embeds
 - markdown do Stoat: **negrito**, *itálico*, `código`, blocos ```, citações, ~~riscado~~,
   ||spoiler||, menções de usuário/canal/cargo, links
-- cores de cargo, apelidos, máscaras (masquerade), bots, indicador "digitando…",
-  não lidos e contador de menções, status (online/ausente/ocupado/foco/invisível)
+- cores de cargo — inclusive **gradientes** (`linear-gradient(...)`, desenhados com uma
+  cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
+  máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
+  status (online/ausente/ocupado/foco/invisível)
+- lista de membros agrupada como no Stoat: um grupo por cargo com *hoist* (ordem do
+  rank, com a cor do cargo no cabeçalho), depois online e offline; quem não veio no
+  Ready (ex.: offline) é buscado sob demanda quando aparece no chat, para ter cor
+- perfil (clique no membro ou `p` numa mensagem): avatar, status, cargos, bio e
+  `Enter` para abrir a DM
 - emoji colorido, CJK e símbolos via fallback automático de fontes (fontconfig)
 - **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
   (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção

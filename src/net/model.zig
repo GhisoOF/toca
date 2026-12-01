@@ -358,6 +358,12 @@ pub const MessagesWithUsers = struct {
     members: []const Member = &.{},
 };
 
+/// GET /users/{id}/profile
+pub const UserProfile = struct {
+    content: ?[]const u8 = null,
+    background: ?File = null,
+};
+
 pub const AllMembers = struct {
     members: []const Member = &.{},
     users: []const User = &.{},
