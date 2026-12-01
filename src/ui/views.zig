@@ -336,15 +336,21 @@ fn drawChannels(app: *App, r: Rect) void {
                     };
                     x += g.text(x, y, statusGlyph(app, other), .{ .fg = statusColor(app, other) });
                 } else {
-                    x += g.text(x, y, channelGlyph(app, ch), .{ .fg = if (in_voice) t.get(.success) else t.get(.tertiary_foreground) });
+                    const gcol = if (!in_voice) t.get(.tertiary_foreground) else if (app.voice_connected) t.get(.success) else t.get(.warning);
+                    x += g.text(x, y, channelGlyph(app, ch), .{ .fg = gcol });
                 }
                 x += 1;
+                // estado da voz à direita do nome: "conectando…" / "falhou"
+                const failed = if (app.voice_error_channel) |ec| std.mem.eql(u8, ec, ch._id) else false;
+                const tag: ?[]const u8 = if (in_voice and !app.voice_connected) "conectando…" else if (failed) "falhou" else null;
+                const tag_w: i32 = if (tag) |tg| @intCast(width.strWidth(tg) + 2) else 0;
                 const name = app.store.channelName(ch);
                 _ = g.text(x, y, name, .{
                     .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground),
                     .style = .{ .bold = unread or sel },
-                    .max = inner.x + inner.w - x - @as(i32, if (mentions > 0) 3 else 0),
+                    .max = inner.x + inner.w - x - tag_w - @as(i32, if (mentions > 0) 3 else 0),
                 });
+                if (tag) |tg| _ = g.textRight(inner.x + inner.w - 1, y, tg, .{ .fg = if (failed) t.get(.@"error") else t.get(.warning) });
                 if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions);
                 app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .channel = a.dupe(u8, ch._id) catch "" });
             },
@@ -988,6 +994,11 @@ fn drawStatus(app: *App, r: Rect) void {
             }
         }
     }
+    if (app.voice_channel == null) if (app.voice_error) |ve| {
+        // motivo da última falha de voz: fica até a próxima tentativa
+        const s = std.fmt.allocPrint(a, " ✗ voz: {s} ", .{ve}) catch "";
+        x += g.text(x, r.y, s, .{ .fg = t.get(.@"error").contrasting(), .bg = t.get(.@"error"), .style = .{ .bold = true }, .max = @divTrunc(r.x + r.w - x, 2) }) + 1;
+    };
     if (app.noticeText()) |n| {
         x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = r.x + r.w - x - 40 });
     }

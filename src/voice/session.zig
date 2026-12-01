@@ -6,11 +6,14 @@ const std = @import("std");
 const Io = std.Io;
 const c = @import("c");
 const proto = @import("proto.zig");
+const rtp = @import("rtp.zig");
 const audio_mod = @import("audio.zig");
 const ws_mod = @import("../net/ws.zig");
 const Queue = @import("../util/queue.zig").Queue;
 const ev = @import("../events.zig");
 const Sink = @import("../net/bonfire.zig").Sink;
+
+const log = std.log.scoped(.voz);
 
 pub const Options = struct {
     muted: bool = true,
@@ -109,9 +112,26 @@ pub const Session = struct {
     published: std.atomic.Value(bool) = .init(false),
     muted: std.atomic.Value(bool) = .init(true),
     rtp_ts: u32 = 0,
+    // estado do RTP enviado (só a thread de áudio mexe, depois de `published`)
+    rtp_ssrc: u32 = 0,
+    rtp_seq: u16 = 0,
+    rtp_packets: u32 = 0,
+    rtp_octets: u32 = 0,
+    rtp_talking: bool = false,
+    last_sr_ms: i64 = 0,
+    /// id do extmap de nível de áudio aceito pelo servidor (0 = recusado)
+    level_ext_id: std.atomic.Value(u8) = .init(0),
+    /// qualidade que o servidor atribui à nossa conexão (ConnectionQuality+1; 0 = desconhecida)
+    quality: std.atomic.Value(u8) = .init(0),
     connected: std.atomic.Value(bool) = .init(false),
     /// a thread de sinalização terminou (erro ou servidor encerrou)
     dead: std.atomic.Value(bool) = .init(false),
+    /// socket da sinalização (-1 = nenhum); usado só para destravar a thread
+    sock_fd: std.atomic.Value(i32) = .init(-1),
+    /// contadores para diagnóstico (--voice-check)
+    tx_frames: std.atomic.Value(u32) = .init(0),
+    rx_frames: std.atomic.Value(u32) = .init(0),
+    rx_tracks: std.atomic.Value(u32) = .init(0),
 
     // só a thread de sinalização mexe nestes
     participants: std.ArrayList(Participant) = .empty,
@@ -119,7 +139,6 @@ pub const Session = struct {
     self_sid: [64]u8 = undefined,
     self_sid_len: usize = 0,
     ping_interval_ms: i64 = 5000,
-    last_offer_id: u32 = 0,
 
     pub fn create(gpa: std.mem.Allocator, io: Io, sink: ?Sink, url: []const u8, token: []const u8, opts: Options) !*Session {
         const self = try gpa.create(Session);
@@ -147,10 +166,25 @@ pub const Session = struct {
     pub fn destroy(self: *Session) void {
         self.stop.store(true, .release);
         self.waker.wake();
+        // A thread pode estar bloqueada no meio de um registro TLS (sock.read
+        // espera o resto). Dá um tempo para sair educadamente (enviando leave)
+        // e, se não sair, derruba o socket: a leitura volta com erro na hora.
+        var waited: u32 = 0;
+        while (!self.dead.load(.acquire) and waited < 1500) : (waited += 50) {
+            var ts: std.c.timespec = .{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
+            _ = std.c.nanosleep(&ts, null);
+        }
+        if (!self.dead.load(.acquire)) {
+            const fd = self.sock_fd.load(.acquire);
+            log.debug("sinalização não saiu em {d} ms; derrubando o socket", .{waited});
+            if (fd >= 0) _ = std.c.shutdown(fd, std.c.SHUT.RDWR);
+        }
         if (self.thread) |t| t.join();
-        if (self.audio) |a| a.destroy();
+        // PeerConnections primeiro: ao fechar, a libdatachannel ainda chama
+        // callbacks (trilha fechada, quadros) que usam `self.audio`.
         if (self.pub_pc >= 0) _ = c.rtcDeletePeerConnection(self.pub_pc);
         if (self.sub_pc >= 0) _ = c.rtcDeletePeerConnection(self.sub_pc);
+        if (self.audio) |a| a.destroy();
         while (self.outbox.tryPop()) |m| self.gpa.free(m);
         self.outbox.deinit();
         self.waker.deinit();
@@ -194,11 +228,12 @@ pub const Session = struct {
 
     // ------------------------------------------------------------ eventos p/ UI
 
-    fn status(self: *Session, connected: bool, info: []const u8) void {
+    fn status(self: *Session, state: ev.VoiceState, info: []const u8) void {
+        log.debug("estado da voz: {s} {s}", .{ @tagName(state), info });
         if (self.opts.quiet) return;
         const s = self.sink orelse return;
         const e = ev.Event.create(self.gpa) catch return;
-        e.kind = .{ .voice_status = .{ .connected = connected, .info = e.alloc().dupe(u8, info) catch "" } };
+        e.kind = .{ .voice_status = .{ .state = state, .info = e.alloc().dupe(u8, info) catch "" } };
         s.post(e);
     }
 
@@ -237,15 +272,14 @@ pub const Session = struct {
         const self = fromPtr(ptr);
         const t = std.mem.span(typ);
         const s = std.mem.span(sdp);
-        if (pc == self.pub_pc and std.mem.eql(u8, t, "offer")) {
-            self.sendSdp(1, "offer", s, 0);
-        } else if (pc == self.sub_pc and std.mem.eql(u8, t, "answer")) {
-            self.sendSdp(2, "answer", s, self.last_offer_id);
-        }
+        log.debug("descrição local {s} no pc {s} ({d} bytes)", .{ t, if (pc == self.pub_pc) "pub" else "sub", s.len });
+        // o answer do subscriber é enviado em onOffer (síncrono, com o id certo)
+        if (pc == self.pub_pc and std.mem.eql(u8, t, "offer")) self.sendSdp(1, "offer", s, 0);
     }
 
     fn onLocalCandidate(pc: c_int, cand: [*c]const u8, mid: [*c]const u8, ptr: ?*anyopaque) callconv(.c) void {
         const self = fromPtr(ptr);
+        log.debug("candidato local ({s}): {s}", .{ if (pc == self.sub_pc) "sub" else "pub", std.mem.span(cand) });
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         self.enqueue(msg.trickle(arena.allocator(), std.mem.span(cand), std.mem.span(mid), if (pc == self.sub_pc) 1 else 0) catch return);
@@ -253,12 +287,13 @@ pub const Session = struct {
 
     fn onState(pc: c_int, state: c.rtcState, ptr: ?*anyopaque) callconv(.c) void {
         const self = fromPtr(ptr);
+        log.debug("estado do pc {s}: {d}", .{ if (pc == self.sub_pc) "sub" else "pub", state });
         if (pc != self.sub_pc) return;
         switch (state) {
             c.RTC_CONNECTED => {
-                if (!self.connected.swap(true, .acq_rel)) self.status(true, "conectado");
+                if (!self.connected.swap(true, .acq_rel)) self.status(.connected, "conectado");
             },
-            c.RTC_FAILED => self.status(false, "falha na conexão de mídia (ICE/DTLS)"),
+            c.RTC_FAILED => self.status(.failed, "falha na conexão de mídia (ICE/DTLS) — rede bloqueando UDP?"),
             else => {},
         }
     }
@@ -268,17 +303,43 @@ pub const Session = struct {
         _ = pc;
         var desc: [4096]u8 = undefined;
         const n = c.rtcGetTrackDescription(tr, &desc, desc.len);
-        if (n > 0 and !std.mem.startsWith(u8, desc[0..@intCast(n)], "audio")) return;
+        log.debug("trilha remota {d}: {s}", .{ tr, if (n > 0) desc[0..@min(@as(usize, @intCast(n)), 80)] else "?" });
+        // a descrição vem como "m=audio 9 …" (com o prefixo)
+        if (n > 0 and !isAudioDesc(desc[0..@intCast(n)])) return;
         c.rtcSetUserPointer(tr, self);
+        _ = c.rtcSetClosedCallback(tr, onTrackClosed);
         _ = c.rtcSetOpusDepacketizer(tr);
         _ = c.rtcChainRtcpReceivingSession(tr);
         _ = c.rtcSetFrameCallback(tr, onFrame);
+        _ = self.rx_tracks.fetchAdd(1, .monotonic);
+    }
+
+    /// Data channel aberto pelo servidor no subscriber: prova que o
+    /// transporte (ICE + DTLS + SCTP) do subscriber funciona (diagnóstico).
+    fn onDataChannel(pc: c_int, dc: c_int, ptr: ?*anyopaque) callconv(.c) void {
+        _ = ptr;
+        _ = pc;
+        var name: [64]u8 = undefined;
+        const n = c.rtcGetDataChannelLabel(dc, &name, name.len);
+        log.debug("data channel do servidor no subscriber: {s}", .{if (n > 0) std.mem.sliceTo(name[0..@min(@as(usize, @intCast(n)), name.len)], 0) else "?"});
+    }
+
+    pub fn isAudioDesc(d: []const u8) bool {
+        return std.mem.startsWith(u8, d, "m=audio") or std.mem.startsWith(u8, d, "audio");
+    }
+
+    /// trilha removida (participante saiu / despublicou): libera o decoder
+    fn onTrackClosed(tr: c_int, ptr: ?*anyopaque) callconv(.c) void {
+        const self = fromPtr(ptr);
+        log.debug("trilha remota {d} fechada", .{tr});
+        if (self.audio) |a| a.removeTrack(tr);
     }
 
     fn onFrame(tr: c_int, data: [*c]const u8, size: c_int, info: [*c]const c.rtcFrameInfo, ptr: ?*anyopaque) callconv(.c) void {
         _ = info;
         const self = fromPtr(ptr);
         if (size <= 0 or size > 1500) return;
+        _ = self.rx_frames.fetchAdd(1, .monotonic);
         if (self.audio) |a| a.pushOpus(tr, data[0..@intCast(size)]);
     }
 
@@ -286,11 +347,46 @@ pub const Session = struct {
     fn onAudioFrame(ctx: *anyopaque, opus: ?[]const u8) void {
         const self: *Session = @ptrCast(@alignCast(ctx));
         self.rtp_ts +%= audio_mod.frame;
-        const data = opus orelse return;
+        const data = opus orelse {
+            self.rtp_talking = false;
+            return;
+        };
         if (!self.published.load(.acquire) or self.mic_track < 0) return;
         if (!c.rtcIsOpen(self.mic_track)) return;
-        _ = c.rtcSetTrackRtpTimestamp(self.mic_track, self.rtp_ts);
-        _ = c.rtcSendMessage(self.mic_track, data.ptr, @intCast(data.len));
+        const rms: f32 = if (self.audio) |a| @bitCast(a.in_level.load(.acquire)) else 0;
+        const level = rtp.audioLevel(rms);
+        var buf: [rtp.max_header_len + 1500]u8 = undefined;
+        const pkt = rtp.writeRtp(&buf, .{
+            .seq = self.rtp_seq,
+            .ts = self.rtp_ts,
+            .ssrc = self.rtp_ssrc,
+            // marker no início de cada trecho de fala (RFC 3551)
+            .marker = !self.rtp_talking,
+            .level = level,
+            .voice = level < voice_level_threshold,
+            .ext_id = self.level_ext_id.load(.acquire),
+        }, data) catch return;
+        self.rtp_talking = true;
+        if (c.rtcSendMessage(self.mic_track, pkt.ptr, @intCast(pkt.len)) < 0) return;
+        self.rtp_seq +%= 1;
+        self.rtp_packets +%= 1;
+        self.rtp_octets +%= @intCast(data.len);
+        _ = self.tx_frames.fetchAdd(1, .monotonic);
+        self.maybeSendSr();
+    }
+
+    /// abaixo disto (em -dBov) marcamos o pacote como voz ativa
+    const voice_level_threshold: u7 = 50;
+
+    /// RTCP Sender Report a cada 5 s (o servidor usa para sincronia e RTT).
+    fn maybeSendSr(self: *Session) void {
+        const now = Io.Clock.awake.now(self.io).toMilliseconds();
+        if (now - self.last_sr_ms < 5000) return;
+        self.last_sr_ms = now;
+        const real = Io.Clock.real.now(self.io).toNanoseconds();
+        var sb: [rtp.sr_len]u8 = undefined;
+        const sr = rtp.writeSr(&sb, self.rtp_ssrc, rtp.ntpFromUnixNs(real), self.rtp_ts, self.rtp_packets, self.rtp_octets);
+        _ = c.rtcSendMessage(self.mic_track, sr.ptr, @intCast(sr.len));
     }
 
     // ------------------------------------------------------------ thread
@@ -300,7 +396,7 @@ pub const Session = struct {
         self.session() catch |err| {
             if (!self.stop.load(.acquire)) {
                 var b: [96]u8 = undefined;
-                self.status(false, std.fmt.bufPrint(&b, "desconectado ({s})", .{@errorName(err)}) catch "desconectado");
+                self.status(.failed, std.fmt.bufPrint(&b, "desconectado ({s})", .{@errorName(err)}) catch "desconectado");
             }
         };
     }
@@ -320,7 +416,7 @@ pub const Session = struct {
         }
         self.audio = audio_mod.Audio.create(self.gpa, self.opts.audio, self, onAudioFrame) catch |err| blk: {
             var b: [96]u8 = undefined;
-            self.status(false, std.fmt.bufPrint(&b, "sem dispositivo de áudio ({s})", .{@errorName(err)}) catch "sem áudio");
+            self.status(.connecting, std.fmt.bufPrint(&b, "sem dispositivo de áudio ({s})", .{@errorName(err)}) catch "sem áudio");
             break :blk null;
         };
         if (self.audio) |a| {
@@ -329,6 +425,8 @@ pub const Session = struct {
             a.volume = @as(f32, @floatFromInt(self.opts.out_volume)) / 100.0;
         }
         const fd = sock.fd();
+        self.sock_fd.store(fd, .release);
+        defer self.sock_fd.store(-1, .release);
         var last_ping: i64 = 0;
         while (!self.stop.load(.acquire)) {
             while (self.outbox.tryPop()) |m| {
@@ -361,17 +459,19 @@ pub const Session = struct {
         var r: proto.Reader = .{ .data = data };
         while (try r.next()) |f| switch (f.num) {
             1 => try self.onJoin(f.data),
+            9, 11, 13, 15, 16, 18, 20, 23 => {}, // mute, sala, stream, permissões, refresh, pong… (frequentes)
+            12 => try self.onQuality(f.data),
             2 => try self.onAnswer(f.data),
             3 => try self.onOffer(f.data),
             4 => try self.onTrickle(f.data),
             5 => try self.onParticipants(f.data, 1),
             6 => try self.onTrackPublished(f.data),
             8 => {
-                self.status(false, "o servidor encerrou a chamada");
+                self.status(.failed, "o servidor encerrou a chamada");
                 return error.Leave;
             },
             10 => try self.onSpeakers(f.data),
-            else => {},
+            else => log.debug("sinalização: campo {d} ignorado ({d} bytes)", .{ f.num, f.data.len }),
         };
     }
 
@@ -401,9 +501,15 @@ pub const Session = struct {
         var cfg: c.rtcConfiguration = std.mem.zeroes(c.rtcConfiguration);
         cfg.iceServers = if (ptrs.len > 0) @ptrCast(ptrs.ptr) else null;
         cfg.iceServersCount = @intCast(ptrs.len);
+        // negociação manual nos dois: o answer do subscriber é gerado e enviado
+        // em onOffer, junto com o id do offer (ver comentário lá)
         cfg.disableAutoNegotiation = true;
+        // O 1º offer do subscriber só tem data channel; o áudio chega em
+        // renegociações. Sem isto a libdatachannel cria o transporte sem SRTP
+        // e as trilhas nunca abrem ("The connection has no media transport"):
+        // nenhum áudio dos outros chegava. Reproduzido em `rtc-loopback renegociar`.
+        cfg.forceMediaTransport = true;
         self.pub_pc = c.rtcCreatePeerConnection(&cfg);
-        cfg.disableAutoNegotiation = false;
         self.sub_pc = c.rtcCreatePeerConnection(&cfg);
         if (self.pub_pc < 0 or self.sub_pc < 0) return error.PeerConnection;
         for ([_]c_int{ self.pub_pc, self.sub_pc }) |pc| {
@@ -413,38 +519,24 @@ pub const Session = struct {
             _ = c.rtcSetStateChangeCallback(pc, onState);
         }
         _ = c.rtcSetTrackCallback(self.sub_pc, onTrack);
+        _ = c.rtcSetDataChannelCallback(self.sub_pc, onDataChannel);
 
         // trilha do microfone (sempre publicada; "mudo" só para de enviar pacotes)
         var ssrc: u32 = undefined;
         self.io.random(std.mem.asBytes(&ssrc));
         const cid = std.mem.sliceTo(&self.mic_cid, 0);
         const cidz = try a.dupeSentinel(u8, cid[0..@min(cid.len, 19)], 0);
-        var ti: c.rtcTrackInit = std.mem.zeroes(c.rtcTrackInit);
-        ti.direction = c.RTC_DIRECTION_SENDONLY;
-        ti.codec = c.RTC_CODEC_OPUS;
-        ti.payloadType = 111;
-        ti.ssrc = ssrc;
-        ti.mid = "0";
-        ti.name = "microphone";
-        ti.msid = "toca-stream";
-        ti.trackId = cidz.ptr;
-        self.mic_track = c.rtcAddTrackEx(self.pub_pc, &ti);
+        // descrição SDP própria (com o extmap de nível de áudio) e RTP montado
+        // à mão em onAudioFrame — ver rtp.zig
+        var sdp_buf: [1024]u8 = undefined;
+        const sdp = try rtp.micSdp(&sdp_buf, ssrc, cidz, "0");
+        self.rtp_ssrc = ssrc;
+        self.io.random(std.mem.asBytes(&self.rtp_seq));
+        self.mic_track = c.rtcAddTrack(self.pub_pc, sdp.ptr);
         if (self.mic_track < 0) return error.Track;
-        var pk: c.rtcPacketizerInit = std.mem.zeroes(c.rtcPacketizerInit);
-        pk.ssrc = ssrc;
-        pk.cname = "toca";
-        pk.payloadType = 111;
-        pk.clockRate = audio_mod.rate;
-        pk.timestamp = self.rtp_ts;
-        var seq: u16 = undefined;
-        self.io.random(std.mem.asBytes(&seq));
-        pk.sequenceNumber = seq;
-        _ = c.rtcSetOpusPacketizer(self.mic_track, &pk);
-        _ = c.rtcChainRtcpSrReporter(self.mic_track);
-        _ = c.rtcChainRtcpNackResponder(self.mic_track, 256);
 
         self.enqueue(try msg.addTrack(a, cidz, self.muted.load(.acquire)));
-        self.status(false, "negociando mídia…");
+        self.status(.connecting, "negociando mídia…");
     }
 
     fn onTrackPublished(self: *Session, data: []const u8) !void {
@@ -485,17 +577,39 @@ pub const Session = struct {
 
     fn onAnswer(self: *Session, data: []const u8) !void {
         const d = try sdpOf(data);
+        log.debug("answer do publisher ({d} bytes)", .{d.sdp.len});
         const z = try self.gpa.dupeSentinel(u8, d.sdp, 0);
         defer self.gpa.free(z);
-        _ = c.rtcSetRemoteDescription(self.pub_pc, z.ptr, "answer");
+        const rc = c.rtcSetRemoteDescription(self.pub_pc, z.ptr, "answer");
+        if (rc < 0) log.debug("rtcSetRemoteDescription(pub) falhou: {d}", .{rc});
+        const ext = rtp.findExtId(d.sdp, rtp.audio_level_uri) orelse 0;
+        log.debug("extensão de nível de áudio negociada: id {d}", .{ext});
+        self.level_ext_id.store(if (ext <= 14) ext else 0, .release);
     }
 
+    /// Offer do subscriber → answer. O LiveKit manda vários offers seguidos
+    /// (um por trilha assinada) e só aceita o answer cujo id bate com o offer
+    /// mais recente. O callback de descrição local da libdatachannel é
+    /// assíncrono: usar ele fazia o answer do offer N sair com o id de N+1 e o
+    /// servidor nunca ligava as trilhas novas (nenhum RTP chegava). Por isso o
+    /// answer é gerado e lido aqui mesmo, ainda com o id deste offer.
     fn onOffer(self: *Session, data: []const u8) !void {
         const d = try sdpOf(data);
-        self.last_offer_id = d.id;
-        const z = try self.gpa.dupeSentinel(u8, d.sdp, 0);
-        defer self.gpa.free(z);
-        _ = c.rtcSetRemoteDescription(self.sub_pc, z.ptr, "offer");
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const z = try rtp.onlyOpus(a, d.sdp);
+        log.debug("offer do subscriber id={d} ({d} bytes, {d} só com Opus)", .{ d.id, d.sdp.len, z.len });
+        var rc = c.rtcSetRemoteDescription(self.sub_pc, z.ptr, "offer");
+        if (rc < 0) return log.debug("rtcSetRemoteDescription(sub) falhou: {d}", .{rc});
+        rc = c.rtcSetLocalDescription(self.sub_pc, "answer");
+        if (rc < 0) return log.debug("rtcSetLocalDescription(sub) falhou: {d}", .{rc});
+        const buf = try a.alloc(u8, 64 * 1024);
+        const n = c.rtcGetLocalDescription(self.sub_pc, buf.ptr, @intCast(buf.len));
+        if (n <= 1) return log.debug("rtcGetLocalDescription(sub) falhou: {d}", .{n});
+        const answer = std.mem.sliceTo(buf[0..@intCast(n)], 0);
+        log.debug("answer do subscriber id={d}:\n{s}", .{ d.id, answer });
+        self.sendSdp(2, "answer", answer, d.id);
     }
 
     fn onTrickle(self: *Session, data: []const u8) !void {
@@ -564,12 +678,41 @@ pub const Session = struct {
             try self.subscribed.put(self.gpa, try self.gpa.dupe(u8, sid), {});
             try new_sids.append(arena.allocator(), sid);
         };
+        if (new_sids.items.len > 0) log.debug("assinando {d} trilha(s) de {s}", .{ new_sids.items.len, p.identity });
         if (new_sids.items.len > 0) self.enqueue(try msg.subscribe(arena.allocator(), new_sids.items));
     }
 
     fn onParticipants(self: *Session, data: []const u8, field: u32) !void {
         var r: proto.Reader = .{ .data = data };
         while (try r.next()) |f| if (f.num == field) try self.onParticipantInfo(f.data);
+    }
+
+    /// ConnectionQualityUpdate: guarda a qualidade que o servidor vê para nós.
+    fn onQuality(self: *Session, data: []const u8) !void {
+        const me = self.self_sid[0..self.self_sid_len];
+        var r: proto.Reader = .{ .data = data };
+        while (try r.next()) |f| if (f.num == 1) {
+            var qr: proto.Reader = .{ .data = f.data };
+            var sid: []const u8 = "";
+            var q: u64 = 0;
+            while (try qr.next()) |qf| switch (qf.num) {
+                1 => sid = qf.asString(),
+                2 => q = qf.int,
+                else => {},
+            };
+            if (std.mem.eql(u8, sid, me) and q <= 3) self.quality.store(@intCast(q + 1), .release);
+        };
+    }
+
+    /// Texto da qualidade da conexão segundo o servidor (null = ainda não veio).
+    pub fn qualityText(self: *Session) ?[]const u8 {
+        return switch (self.quality.load(.acquire)) {
+            1 => "ruim",
+            2 => "boa",
+            3 => "excelente",
+            4 => "perdida",
+            else => null,
+        };
     }
 
     fn onSpeakers(self: *Session, data: []const u8) !void {
@@ -618,4 +761,10 @@ pub fn parseIce(a: std.mem.Allocator, data: []const u8, out: *std.ArrayList([:0]
             try out.append(a, try a.dupeSentinel(u8, u, 0));
         }
     }
+}
+
+test "descrição de trilha de áudio" {
+    try std.testing.expect(Session.isAudioDesc("m=audio 9 UDP/TLS/RTP/SAVPF 111"));
+    try std.testing.expect(Session.isAudioDesc("audio 9 UDP/TLS/RTP/SAVPF 111"));
+    try std.testing.expect(!Session.isAudioDesc("m=video 9 UDP/TLS/RTP/SAVPF 96"));
 }

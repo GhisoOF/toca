@@ -18,4 +18,6 @@ test {
     _ = @import("ui/input.zig");
     _ = @import("ui/markdown.zig");
     _ = @import("voice/proto.zig");
+    _ = @import("voice/rtp.zig");
+    _ = @import("voice/nodes.zig");
 }

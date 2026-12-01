@@ -1,17 +1,25 @@
 //! Loopback WebRTC sem servidor: duas PeerConnections no mesmo processo.
-//! A envia Opus (tom de 440 Hz do modo sintético) pela mesma configuração
-//! de trilha/packetizer usada em voice/session.zig; B recebe com o
+//! A envia Opus (tom de 440 Hz do modo sintético) pela mesma trilha usada em
+//! voice/session.zig (SDP próprio + RTP montado em voice/rtp.zig, com a
+//! extensão de nível de áudio); B recebe com o
 //! depacketizer + mixer e mede o nível. Valida DTLS-SRTP, RTP e o pipeline
 //! de áudio sem precisar de LiveKit.
+//!
+//! `rtc-loopback renegociar` imita o subscriber do LiveKit: o primeiro offer
+//! só tem data channel e o áudio chega numa renegociação. Sem
+//! `forceMediaTransport` a libdatachannel cria o transporte sem SRTP e a
+//! trilha nunca abre ("The connection has no media transport").
 const std = @import("std");
 const toca = @import("toca");
 const c = toca.c;
 const Audio = toca.audio.Audio;
+const rtp = toca.rtp;
 
 var g_pc_b: c_int = -1;
 var g_pc_a: c_int = -1;
 var g_track: c_int = -1;
 var g_ts: u32 = 1234;
+var g_seq: u16 = 777;
 var g_audio_b: ?*Audio = null;
 var g_frames_rx = std.atomic.Value(u32).init(0);
 var g_connected = std.atomic.Value(bool).init(false);
@@ -40,15 +48,20 @@ fn onAudioA(_: *anyopaque, opus: ?[]const u8) void {
     g_ts +%= toca.audio.frame;
     const d = opus orelse return;
     if (g_track < 0 or !c.rtcIsOpen(g_track)) return;
-    _ = c.rtcSetTrackRtpTimestamp(g_track, g_ts);
-    _ = c.rtcSendMessage(g_track, d.ptr, @intCast(d.len));
+    var buf: [rtp.max_header_len + 1500]u8 = undefined;
+    const pkt = rtp.writeRtp(&buf, .{ .seq = g_seq, .ts = g_ts, .ssrc = 42, .level = 20, .voice = true }, d) catch return;
+    g_seq +%= 1;
+    _ = c.rtcSendMessage(g_track, pkt.ptr, @intCast(pkt.len));
 }
 fn onAudioB(_: *anyopaque, _: ?[]const u8) void {}
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const reneg = args.len > 1 and std.mem.eql(u8, args[1], "renegociar");
     var cfg: c.rtcConfiguration = std.mem.zeroes(c.rtcConfiguration);
     cfg.bindAddress = "127.0.0.1";
+    cfg.forceMediaTransport = true; // igual a voice/session.zig
     cfg.disableAutoNegotiation = true;
     g_pc_a = c.rtcCreatePeerConnection(&cfg);
     cfg.disableAutoNegotiation = false;
@@ -60,24 +73,24 @@ pub fn main(init: std.process.Init) !void {
     }
     _ = c.rtcSetTrackCallback(g_pc_b, onTrack);
 
-    var ti: c.rtcTrackInit = std.mem.zeroes(c.rtcTrackInit);
-    ti.direction = c.RTC_DIRECTION_SENDONLY;
-    ti.codec = c.RTC_CODEC_OPUS;
-    ti.payloadType = 111;
-    ti.ssrc = 42;
-    ti.mid = "0";
-    ti.name = "microphone";
-    ti.msid = "toca-stream";
-    ti.trackId = "toca-mic-test";
-    g_track = c.rtcAddTrackEx(g_pc_a, &ti);
-    var pk: c.rtcPacketizerInit = std.mem.zeroes(c.rtcPacketizerInit);
-    pk.ssrc = 42;
-    pk.cname = "toca";
-    pk.payloadType = 111;
-    pk.clockRate = toca.audio.rate;
-    pk.timestamp = g_ts;
-    _ = c.rtcSetOpusPacketizer(g_track, &pk);
-    _ = c.rtcChainRtcpSrReporter(g_track);
+    var sdp_buf: [1024]u8 = undefined;
+    const sdp = try rtp.micSdp(&sdp_buf, 42, "toca-mic-test", if (reneg) "1" else "0");
+    if (reneg) {
+        // 1ª negociação só com data channel, espera conectar
+        if (c.rtcCreateDataChannel(g_pc_a, "_reliable") < 0) std.process.exit(1);
+        _ = c.rtcSetLocalDescription(g_pc_a, "offer");
+        var w: usize = 0;
+        while (!g_connected.load(.acquire) and w < 50) : (w += 1) {
+            var ts: std.c.timespec = .{ .sec = 0, .nsec = 100_000_000 };
+            _ = std.c.nanosleep(&ts, null);
+        }
+        std.debug.print("1ª negociação (só data channel): conectado={}\n", .{g_connected.load(.acquire)});
+    }
+    g_track = c.rtcAddTrack(g_pc_a, sdp.ptr);
+    if (g_track < 0) {
+        std.debug.print("FALHOU: rtcAddTrack recusou o SDP do microfone\n", .{});
+        std.process.exit(1);
+    }
     _ = c.rtcSetLocalDescription(g_pc_a, "offer");
 
     var dummy: u8 = 0;

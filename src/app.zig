@@ -100,7 +100,8 @@ pub const App = struct {
     // conexão / sessão
     root_ws: ?[]u8 = null,
     autumn_url: ?[]u8 = null,
-    voice_nodes: std.ArrayList([]u8) = .empty,
+    /// nós de voz (nome + public_url, strings próprias); o worker escolhe o mais rápido
+    voice_nodes: std.ArrayList(model.VoiceNode) = .empty,
     session: ?config.StoredSession = null,
     conn_state: ev.ConnState = .offline,
     conn_info: [96]u8 = undefined,
@@ -164,6 +165,9 @@ pub const App = struct {
     voice_muted: bool = true,
     voice_deafened: bool = false,
     voice_connected: bool = false,
+    /// último motivo de falha da voz (fica visível até a próxima tentativa)
+    voice_error: ?[]u8 = null,
+    voice_error_channel: ?[]u8 = null,
     voice_speaking: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn sink(self: *App) Sink {
@@ -278,10 +282,10 @@ pub const App = struct {
         self.clearLinks();
         self.links.deinit(g);
         if (self.session) |*s| s.deinit();
-        inline for (.{ "sel_channel", "reply_to", "editing", "typing_channel", "last_ack", "login_ticket", "root_ws", "autumn_url", "voice_channel" }) |f| {
+        inline for (.{ "sel_channel", "reply_to", "editing", "typing_channel", "last_ack", "login_ticket", "root_ws", "autumn_url", "voice_channel", "voice_error", "voice_error_channel" }) |f| {
             if (@field(self, f)) |x| g.free(x);
         }
-        for (self.voice_nodes.items) |n| g.free(n);
+        self.freeVoiceNodes();
         self.voice_nodes.deinit(g);
         var it = self.members_requested.iterator();
         while (it.next()) |e| g.free(e.key_ptr.*);
@@ -470,10 +474,17 @@ pub const App = struct {
                 self.root_ws = self.gpa.dupe(u8, rc.ws) catch null;
                 if (self.autumn_url) |x| self.gpa.free(x);
                 self.autumn_url = if (rc.features.autumn.enabled) self.gpa.dupe(u8, rc.features.autumn.url) catch null else null;
-                for (self.voice_nodes.items) |n| self.gpa.free(n);
-                self.voice_nodes.clearRetainingCapacity();
-                if (rc.features.livekit.enabled) for (rc.features.livekit.nodes) |n| {
-                    self.voice_nodes.append(self.gpa, self.gpa.dupe(u8, n.name) catch continue) catch {};
+                self.freeVoiceNodes();
+                if (rc.features.livekit.enabled) for (rc.features.livekit.nodes[0..@min(rc.features.livekit.nodes.len, 16)]) |n| {
+                    const name = self.gpa.dupe(u8, n.name) catch continue;
+                    const url = self.gpa.dupe(u8, n.public_url) catch {
+                        self.gpa.free(name);
+                        continue;
+                    };
+                    self.voice_nodes.append(self.gpa, .{ .name = name, .public_url = url }) catch {
+                        self.gpa.free(name);
+                        self.gpa.free(url);
+                    };
                 };
                 if (self.autumn_url) |u| {
                     const j = self.worker.newJob() catch return;
@@ -552,10 +563,19 @@ pub const App = struct {
                 self.openChannel(ch._id);
             },
             .voice_token => |vt| self.startVoice(vt.channel, vt.token.url, vt.token.token),
-            .voice_status => |vs| {
-                self.voice_connected = vs.connected;
-                if (vs.info.len > 0) self.setNotice("voz: {s}", .{vs.info}, !vs.connected);
-                if (!vs.connected) self.leaveVoice();
+            .voice_status => |vs| switch (vs.state) {
+                .connecting => if (vs.info.len > 0) self.setNotice("voz: {s}", .{vs.info}, false),
+                .connected => {
+                    self.voice_connected = true;
+                    self.setNotice("voz: conectado", .{}, false);
+                },
+                // só uma falha de verdade encerra a chamada
+                .failed => self.voiceFailed(self.voice_channel, vs.info),
+            },
+            .voice_failed => |vf| {
+                const cur = self.voice_channel orelse return;
+                if (!std.mem.eql(u8, cur, vf.channel)) return;
+                self.voiceFailed(vf.channel, vf.reason);
             },
             .voice_speaking => |sp| {
                 if (sp.speaking) {
@@ -998,15 +1018,50 @@ pub const App = struct {
     fn joinVoice(self: *App, channel: []const u8) void {
         if (self.voice_channel) |vc| if (std.mem.eql(u8, vc, channel)) return;
         self.leaveVoice();
+        self.clearVoiceError();
         self.voice_channel = self.gpa.dupe(u8, channel) catch return;
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
         j.kind = .{ .join_call = .{
             .channel = a.dupe(u8, channel) catch return,
-            .node = if (self.voice_nodes.items.len > 0) a.dupe(u8, self.voice_nodes.items[0]) catch null else null,
+            .nodes = blk: {
+                const ns = a.alloc(model.VoiceNode, self.voice_nodes.items.len) catch return;
+                for (self.voice_nodes.items, ns) |n, *d| d.* = .{
+                    .name = a.dupe(u8, n.name) catch return,
+                    .public_url = a.dupe(u8, n.public_url) catch return,
+                };
+                break :blk ns;
+            },
         } };
         self.worker.submit(j);
-        self.setNotice("entrando na voz…", .{}, false);
+        self.setNotice("voz: pedindo acesso ao canal…", .{}, false);
+    }
+
+    /// Encerra a tentativa/chamada e guarda o motivo (mostrado na barra de
+    /// status e no canal até a próxima tentativa — o notice some em 8 s).
+    fn voiceFailed(self: *App, channel: ?[]const u8, reason: []const u8) void {
+        self.clearVoiceError();
+        const why = if (reason.len > 0) reason else "falha desconhecida";
+        self.voice_error = self.gpa.dupe(u8, why) catch null;
+        if (channel) |ch| self.voice_error_channel = self.gpa.dupe(u8, ch) catch null;
+        // sem notice: o selo "✗ voz: …" da barra de status já mostra o motivo
+        if (self.voice_error == null) self.setNotice("voz: {s}", .{why}, true);
+        self.leaveVoice();
+    }
+
+    fn freeVoiceNodes(self: *App) void {
+        for (self.voice_nodes.items) |n| {
+            self.gpa.free(n.name);
+            self.gpa.free(n.public_url);
+        }
+        self.voice_nodes.clearRetainingCapacity();
+    }
+
+    pub fn clearVoiceError(self: *App) void {
+        if (self.voice_error) |x| self.gpa.free(x);
+        if (self.voice_error_channel) |x| self.gpa.free(x);
+        self.voice_error = null;
+        self.voice_error_channel = null;
     }
 
     fn startVoice(self: *App, channel: []const u8, url: []const u8, token: []const u8) void {
@@ -1019,10 +1074,10 @@ pub const App = struct {
             .mic_gain = self.cfg.mic_gain,
             .out_volume = self.cfg.out_volume,
         }) catch |err| {
-            self.setNotice("voz indisponível: {s}", .{@errorName(err)}, true);
-            self.leaveVoice();
+            self.voiceFailed(channel, @errorName(err));
             return;
         };
+        self.setNotice("voz: conectando ao servidor de voz…", .{}, false);
     }
 
     pub fn leaveVoice(self: *App) void {

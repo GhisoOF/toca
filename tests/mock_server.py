@@ -258,6 +258,9 @@ async def upload(req):
 
 async def join_call(req):
     cid = req.match_info["cid"]
+    if ARGS.join_delay:
+        # simula um servidor lento: a UI deve mostrar "conectando…" no canal
+        await asyncio.sleep(ARGS.join_delay)
     if not ARGS.livekit:
         return web.json_response({"type": "LiveKitUnavailable"}, status=400)
     import jwt
@@ -323,6 +326,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=14702)
     ap.add_argument("--livekit", default="")
+    ap.add_argument("--join-delay", type=float, default=0, help="atraso (s) do join_call")
     ap.add_argument("--ambient", type=float, default=0)
     ARGS = ap.parse_args()
     app = web.Application(client_max_size=32 * 1024 * 1024)

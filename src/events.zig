@@ -89,9 +89,13 @@ pub const Kind = union(enum) {
     notice: struct { text: []const u8, err: bool },
 
     // ---- voz
-    voice_status: struct { connected: bool, info: []const u8 },
+    voice_status: struct { state: VoiceState, info: []const u8 },
+    /// o join_call falhou (antes de existir sessão)
+    voice_failed: struct { channel: []const u8, reason: []const u8 },
     voice_speaking: struct { identity: []const u8, speaking: bool },
 };
+
+pub const VoiceState = enum { connecting, connected, failed };
 
 pub const Event = struct {
     arena: std.heap.ArenaAllocator,

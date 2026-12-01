@@ -26,7 +26,7 @@ pub const Job = struct {
         ack: struct { channel: []const u8, id: []const u8 },
         status: struct { presence: []const u8, text: ?[]const u8 },
         open_dm: []const u8,
-        join_call: struct { channel: []const u8, node: ?[]const u8 },
+        join_call: struct { channel: []const u8, nodes: []const model.VoiceNode },
         set_token: ?[]u8,
         set_autumn: []const u8,
     };
@@ -217,7 +217,18 @@ pub const Worker = struct {
                 return;
             },
             .open_dm => |u| e.kind = .{ .dm_opened = try api.openDm(a, u) },
-            .join_call => |x| e.kind = .{ .voice_token = .{ .channel = try a.dupe(u8, x.channel), .token = try api.joinCall(a, x.channel, x.node) } },
+            .join_call => |x| {
+                const node = @import("voice/nodes.zig").pickFastest(self.io, x.nodes);
+                const tok = api.joinCall(a, x.channel, node) catch |err| {
+                    // evento próprio: a UI precisa limpar o canal "conectando…"
+                    const reason = if (api_mod.voiceErrorText(api_mod.Client.lastError())) |t| try a.dupe(u8, t) else try failText(a, err);
+                    e.kind = .{ .voice_failed = .{ .channel = try a.dupe(u8, x.channel), .reason = reason } };
+                    posted = true;
+                    self.sink.post(e);
+                    return;
+                };
+                e.kind = .{ .voice_token = .{ .channel = try a.dupe(u8, x.channel), .token = tok } };
+            },
         }
         posted = true;
         self.sink.post(e);

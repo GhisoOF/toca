@@ -127,15 +127,23 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
     } else {
         std.debug.print("  (sem --mic: o toca envia um tom de 440 Hz por até 25 s — quem estiver no canal vai ouvir)\n", .{});
     }
-    const vt = api.joinCall(a, ch.id, rc.features.livekit.nodes[0].name) catch |e|
+    const node = @import("voice/nodes.zig").pickFastest(io, rc.features.livekit.nodes).?;
+    std.debug.print("· nó escolhido: {s}\n", .{node});
+    const vt = api.joinCall(a, ch.id, node) catch |e|
         die("join_call falhou: {s} ({s})", .{ @errorName(e), api_mod.Client.lastError() });
     std.debug.print("  ✓ token de voz recebido do Stoat ({s})\n", .{vt.url});
 
+    // TOCA_RTC_LOG=1: log da própria libdatachannel (ICE, DTLS, SRTP) no stderr
+    if (env.get("TOCA_RTC_LOG") != null) @import("c").rtcInitLogger(@import("c").RTC_LOG_DEBUG, null);
     const sess = try voice.Session.create(gpa, io, sink, vt.url, vt.token, .{
         .muted = false,
         .audio = if (use_mic) .sdl else .synthetic,
     });
-    defer sess.destroy();
+    // destruído à mão antes do exit: std.process.exit pula defers, e PeerConnections
+    // vivas no atexit da libdatachannel chamam callbacks com a sessão já liberada.
+    var sess_alive = true;
+    defer if (sess_alive) sess.destroy();
+    var mic_peak: f32 = 0;
 
     const self_id = stored.session.user_id;
     var ok_conn = false;
@@ -150,11 +158,13 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
             defer e.destroy(gpa);
             switch (e.kind) {
                 .voice_status => |st| {
-                    if (st.connected and !ok_conn) {
-                        ok_conn = true;
-                        std.debug.print("  ✓ mídia conectada (ICE + DTLS-SRTP) em {d} ms\n", .{sys.monoMs() - start});
-                    } else if (!st.connected and st.info.len > 0) {
-                        std.debug.print("  · {s}\n", .{st.info});
+                    switch (st.state) {
+                        .connected => if (!ok_conn) {
+                            ok_conn = true;
+                            std.debug.print("  ✓ mídia conectada (ICE + DTLS-SRTP) em {d} ms\n", .{sys.monoMs() - start});
+                        },
+                        .connecting => if (st.info.len > 0) std.debug.print("  · {s}\n", .{st.info}),
+                        .failed => std.debug.print("  ✗ {s}\n", .{st.info}),
                     }
                 },
                 .voice_speaking => |sp| {
@@ -183,9 +193,22 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
         // a sessão morreu: dá mais uma volta para imprimir os eventos pendentes
         if (dying) break;
         if (sess.dead.load(.acquire)) dying = true;
+        mic_peak = @max(mic_peak, sess.inLevel());
         sleepMs(50);
     }
 
+    std.debug.print("\nestatísticas: {d} quadros Opus enviados, {d} quadros recebidos em {d} trilha(s); pico do microfone {d:.3}\n", .{
+        sess.tx_frames.load(.monotonic), sess.rx_frames.load(.monotonic), sess.rx_tracks.load(.monotonic), mic_peak,
+    });
+    const ext = sess.level_ext_id.load(.acquire);
+    if (ext == 0) {
+        std.debug.print("  ! o servidor não aceitou a extensão de nível de áudio — ninguém vai te ver falando\n", .{});
+    } else {
+        std.debug.print("  · nível de áudio no RTP (extmap {d}) aceito pelo servidor\n", .{ext});
+    }
+    if (sess.qualityText()) |qt| std.debug.print("  · qualidade da sua conexão segundo o servidor: {s}\n", .{qt});
+    if (!ok_heard and mic_peak < 0.03 and use_mic)
+        std.debug.print("  ! o microfone captou pouco som (pico {d:.3}) — fale mais perto, aumente o ganho (mic_gain) ou confira o dispositivo padrão\n", .{mic_peak});
     std.debug.print("\nresultado:\n", .{});
     const mark = struct {
         fn m(b: bool) []const u8 {
@@ -198,5 +221,9 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
     } else {
         std.debug.print("  – recepção não verificada (ninguém falou no canal; peça para alguém falar, ou entre pelo celular)\n", .{});
     }
-    if (!(ok_conn and ok_pub and ok_heard)) std.process.exit(1);
+    if (!(ok_conn and ok_pub and ok_heard)) {
+        sess_alive = false;
+        sess.destroy();
+        std.process.exit(1);
+    }
 }

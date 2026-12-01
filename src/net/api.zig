@@ -321,3 +321,22 @@ test "percent encode" {
     try std.testing.expectEqualStrings("%F0%9F%91%8D", percentEncode(&b, "👍").?);
     try std.testing.expectEqualStrings("01ABC", percentEncode(&b, "01ABC").?);
 }
+
+/// Erros conhecidos do `join_call` do Stoat em texto legível.
+pub fn voiceErrorText(api_type: []const u8) ?[]const u8 {
+    const map = [_]struct { []const u8, []const u8 }{
+        .{ "LiveKitUnavailable", "servidor de voz indisponível nesta instância" },
+        .{ "NotAVoiceChannel", "este canal não é de voz" },
+        .{ "AlreadyConnected", "você já está nesta chamada em outro dispositivo" },
+        .{ "UnknownNode", "nó de voz desconhecido" },
+        .{ "MissingPermission", "sem permissão para entrar neste canal de voz" },
+        .{ "NotFound", "canal de voz não encontrado" },
+    };
+    for (map) |m| if (std.mem.startsWith(u8, api_type, m[0])) return m[1];
+    return null;
+}
+
+test "texto de erro de voz" {
+    try std.testing.expectEqualStrings("este canal não é de voz", voiceErrorText("NotAVoiceChannel").?);
+    try std.testing.expect(voiceErrorText("Outro") == null);
+}

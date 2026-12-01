@@ -36,6 +36,11 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 **Voz** (LiveKit, o mesmo backend do Stoat)
 - entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
 - mutar / ensurdecer / sair, indicador de quem está falando
+- envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
+  outros clientes do Stoat te veem falando
+- escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários
+- o canal mostra `conectando…` enquanto entra; se falhar, o motivo fica na barra de
+  status (`✗ voz: …`) e o canal marca `falhou` até a próxima tentativa
 - WebRTC via [libdatachannel](https://github.com/paullouisageneau/libdatachannel)
   (DTLS-SRTP), áudio via SDL2 (funciona com PipeWire, PulseAudio e ALSA)
 - entra **mutado por padrão** (`"join_muted": false` na config muda isso)
@@ -170,6 +175,7 @@ zig build test                          # unitários (temas, JSON, store, markdo
 python3 tests/mock_server.py &          # Stoat falso (REST + Bonfire) em :14702
 tests/run_ui.sh                         # abre o toca contra o servidor falso (num HOME temporário)
 zig build voice-probe && ./zig-out/bin/rtc-loopback   # WebRTC local: Opus via DTLS-SRTP
+./zig-out/bin/rtc-loopback renegociar                 # idem, com o áudio chegando numa renegociação (como no LiveKit)
 LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh        # voz ponta a ponta contra um LiveKit local (Docker)
 PYTHONPATH=<protoc out> python3 tests/proto_check.py ./zig-out/bin/proto-check
 ```
@@ -191,6 +197,12 @@ Não precisa de Stoat self-hosted — dá para testar no stoat.chat normal:
    (prova de que o seu áudio chegou e foi decodificado lá) → áudio chegando dos outros.
    Sem `--mic` ele manda um tom de 440 Hz por até 25 s, então use um canal vazio ou
    avise quem estiver nele.
+
+   No fim ele imprime estatísticas (quadros Opus enviados, pacotes RTP recebidos,
+   quadros decodificáveis, pico do microfone), se o servidor aceitou a extensão de
+   nível de áudio e a qualidade da conexão que o servidor vê. Com o build debug
+   (`zig build`) aparecem também os logs `debug(voz)` de cada etapa da sinalização
+   — nunca com o token.
 
 2. **Recepção:** entre no mesmo canal pelo app do Stoat no celular (ou pelo navegador)
    e fale — o diagnóstico mostra "chegando áudio dos outros participantes", e no toca
