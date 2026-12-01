@@ -65,6 +65,26 @@ pub const Client = struct {
     }
 
     pub fn request(self: *Client, method: http.Method, full_url: []const u8, body: ?[]const u8, content_type: []const u8) !Response {
+        return self.requestOnce(method, full_url, body, content_type) catch |err| {
+            // Conexão do pool que o servidor já fechou (keep-alive ocioso).
+            // Repete uma vez numa conexão nova (a velha foi marcada para fechar
+            // em requestOnce). POST/PATCH só se a falha foi ao escrever: aí o
+            // pedido não chegou inteiro; uma falha ao ler pode ser depois de o
+            // servidor ter processado, e repetir duplicaria a mensagem.
+            const idempotent = method == .GET or method == .HEAD or method == .PUT or method == .DELETE;
+            const write_err = err == error.WriteFailed or err == error.BrokenPipe;
+            if (!isStaleConnection(err) or !(idempotent or write_err)) return err;
+            std.log.debug("conexão reaproveitada caiu ({s}); repetindo", .{@errorName(err)});
+            return self.requestOnce(method, full_url, body, content_type);
+        };
+    }
+
+    fn isStaleConnection(err: anyerror) bool {
+        return err == error.WriteFailed or err == error.ReadFailed or err == error.HttpConnectionClosing or
+            err == error.ConnectionResetByPeer or err == error.BrokenPipe or err == error.EndOfStream;
+    }
+
+    fn requestOnce(self: *Client, method: http.Method, full_url: []const u8, body: ?[]const u8, content_type: []const u8) !Response {
         var ubuf: [4096]u8 = undefined;
         const hurl = try ws.httpUrlFor(&ubuf, full_url, true);
         const uri = std.Uri.parse(hurl) catch return error.BadUrl;
@@ -86,6 +106,11 @@ pub const Client = struct {
             .extra_headers = hdrs[0..nh],
         });
         defer req.deinit();
+        // Erro no meio do envio deixa o leitor em `.ready`, e o std devolveria a
+        // conexão quebrada ao pool como boa — todo upload seguinte falharia nela.
+        errdefer if (req.connection) |conn| {
+            conn.closing = true;
+        };
         if (body) |b| {
             req.transfer_encoding = .{ .content_length = b.len };
             var bw = try req.sendBodyUnflushed(&.{});

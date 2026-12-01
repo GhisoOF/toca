@@ -890,6 +890,11 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         rb.newline();
         layoutImage(app, rb, &f);
     }
+    // só anexo (sem texto): a marca de falha não sairia junto do corpo
+    if (m.failed and (m.content == null or m.content.?.len == 0)) {
+        rb.push(.{ .text = "✗ não enviada", .fg = t.get(.@"error") });
+        rb.newline();
+    }
     for (m.embeds orelse &.{}) |e| {
         if (e.title == null and e.description == null) continue;
         rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });

@@ -213,7 +213,12 @@ pub const Worker = struct {
                         self.sink.post(e);
                         return;
                     };
-                    attach[0] = try api.upload(a, self.autumn, std.fs.path.basename(path), data);
+                    attach[0] = api.upload(a, self.autumn, std.fs.path.basename(path), data) catch |err| {
+                        e.kind = .{ .send_failed = .{ .channel = try a.dupe(u8, s.channel), .nonce = try a.dupe(u8, s.nonce), .reason = try failText(a, err) } };
+                        posted = true;
+                        self.sink.post(e);
+                        return;
+                    };
                     na = 1;
                 }
                 const replies: []const api_mod.Client.Reply = if (s.reply) |r| &.{r} else &.{};
