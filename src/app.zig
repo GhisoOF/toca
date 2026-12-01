@@ -162,6 +162,9 @@ pub const App = struct {
     reply_mention: bool = true,
     editing: ?[]u8 = null,
     msg_sel: ?usize = null,
+    /// A seleção mudou pelo teclado: o próximo frame rola até ela. Só nesse
+    /// caso — se fosse em todo frame, a roda do mouse nunca saía da mensagem.
+    reveal_sel: bool = false,
     scroll: i32 = 0,
     max_scroll: i32 = 0,
     list_sel: usize = 0,
@@ -1393,6 +1396,7 @@ pub const App = struct {
             const m = list[i];
             if (std.mem.eql(u8, m.author, self.store.self_id) and !m.pending and m.system == null) {
                 self.msg_sel = list.len - 1 - i;
+                self.reveal_sel = true;
                 self.startEdit();
                 return;
             }
@@ -1937,6 +1941,7 @@ pub const App = struct {
                     self.focus = .messages;
                     self.mode = .normal;
                     if (self.msg_sel == null and self.currentMessages().len > 0) self.msg_sel = 0;
+                    self.reveal_sel = true;
                 } else if (self.focus == .messages and self.currentIsVoice()) {
                     self.focus = .voice_panel;
                     self.mode = .normal;
@@ -1972,6 +1977,7 @@ pub const App = struct {
         const cur: i64 = if (self.msg_sel) |s| @intCast(s) else -1;
         const next = std.math.clamp(cur + d, 0, @as(i64, @intCast(n - 1)));
         self.msg_sel = @intCast(next);
+        self.reveal_sel = true;
         if (next == n - 1 and d > 0) self.scrollMessages(10);
     }
 
@@ -2061,6 +2067,7 @@ pub const App = struct {
                     self.mode = .normal;
                     self.focus = .messages;
                     if (self.currentMessages().len > 0) self.msg_sel = 0;
+                    self.reveal_sel = true;
                 }
             },
             c.SDLK_RETURN, c.SDLK_KP_ENTER => {

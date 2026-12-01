@@ -1252,8 +1252,8 @@ fn drawMessages(app: *App, r: Rect) void {
     app.max_scroll = @max(0, total - r.h);
     app.scroll = @min(app.scroll, app.max_scroll);
 
-    // garante que a mensagem selecionada esteja visível
-    if (app.msg_sel) |sel| {
+    // seleção mudou pelo teclado: garante que a mensagem esteja visível
+    if (app.reveal_sel) if (app.msg_sel) |sel| {
         var acc: i32 = 0;
         for (blocks.items) |b| {
             const h: i32 = @intCast(b.rows.len);
@@ -1264,7 +1264,8 @@ fn drawMessages(app: *App, r: Rect) void {
             }
             acc += h;
         }
-    }
+    };
+    app.reveal_sel = false;
 
     var y = r.y + r.h - 1 + app.scroll;
     const selbg = t.tuiColor(.selection_bg);
