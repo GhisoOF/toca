@@ -308,6 +308,85 @@ PROFILES = {
 }
 
 
+# ---- stt.gg falso (Discover): página com buildId + JSON do Next.js
+STT_BUILD = "mockBuild123"
+SRV_DISC = "01HSRVDISCOVERTESTE0000000"
+DISC_SERVERS = [
+    {"_id": SRV_DISC, "name": "Gentoo Brasil", "description": "compilando desde 2004 — **USE flags** e café",
+     "icon": mfile("icon_srv", "icons", "g.webp", 128, 128), "tags": ["linux", "brasil"], "members": 812, "activity": "high"},
+    {"_id": "01HSRVDISCZIG0000000000000", "name": "Zig Lovers", "description": "comptime todo dia",
+     "tags": ["programming"], "members": 230, "activity": "medium"},
+    {"_id": "01HSRVDISCANIME00000000000", "name": "Anime Corner", "description": "temporada nova toda semana",
+     "tags": ["anime", "community"], "members": 1540, "activity": "high"},
+] + [{"_id": "01HSRVDISCFILL%012d" % i, "name": "Servidor %d" % i, "description": "servidor de teste %d" % i,
+      "tags": ["fun"], "members": 10 + i, "activity": "low"} for i in range(25)]
+DISC_BOTS = [{"_id": "01HB0TD1SC0VER00000000000", "username": "Judy", "avatar": mfile("av_judy", "avatars", "j.webp", 128, 128),
+              "profile": {"content": "bot de moderação e **diversão**"}, "tags": ["moderation"], "servers": 3666, "usage": "high"}]
+DISC_THEMES = [{"slug": "amethyst", "name": "Amethyst", "creator": "Meow", "version": "1.0.1",
+                "description": "Roxo, baseado no amethyst do betterdiscord.", "tags": ["dark", "purple"],
+                "variables": {"accent": "#ff9100", "background": "#230431", "foreground": "#ffffff", "block": "#1c0028",
+                              "primary-background": "#230431", "secondary-background": "#1b0026", "tertiary-background": "#12001a",
+                              "mention": "#310c44", "success": "#4dd75e", "warning": "#FAA352", "error": "#ed3f43"}}]
+STT_HITS = {"page": 0}
+
+
+async def stt_page(req):
+    STT_HITS["page"] += 1
+    html = '<html><body>discover<script id="__NEXT_DATA__" type="application/json">{"props":{},"page":"/discover/servers","buildId":"%s","isFallback":false}</script></body></html>' % STT_BUILD
+    return web.Response(text=html, content_type="text/html")
+
+
+async def stt_data(req):
+    if req.match_info["build"] != STT_BUILD:
+        return web.Response(status=404, text="not found")
+    kind = req.match_info["kind"]
+    data = {"servers": {"servers": DISC_SERVERS}, "bots": {"bots": DISC_BOTS}, "themes": {"themes": DISC_THEMES}}.get(kind)
+    if data is None:
+        return web.Response(status=404)
+    data["popularTags"] = ["linux", "brasil", "anime", "community", "fun"]
+    return web.json_response({"pageProps": data, "__N_SSG": True})
+
+
+async def invite_get(req):
+    code = req.match_info["code"]
+    for s in DISC_SERVERS:
+        if s["_id"] == code:
+            return web.json_response({"type": "Server", "code": code, "server_id": code, "server_name": s["name"],
+                                      "channel_id": "01HCHDISCGERAL000000000000", "channel_name": "boas-vindas",
+                                      "user_name": "admin", "member_count": s["members"]})
+    return web.json_response({"type": "NotFound"}, status=404)
+
+
+async def invite_post(req):
+    code = req.match_info["code"]
+    srv = next((s for s in DISC_SERVERS if s["_id"] == code), None)
+    if not srv:
+        return web.json_response({"type": "NotFound"}, status=404)
+    ch = {"_id": "01HCHDISCGERAL000000000000", "channel_type": "TextChannel", "server": code, "name": "boas-vindas"}
+    server = {"_id": code, "owner": ANA, "name": srv["name"], "channels": [ch["_id"]], "default_permissions": 0}
+    if all(x["_id"] != code for x in SERVERS):
+        SERVERS.append(server)
+        CHANNELS[ch["_id"]] = ch
+        MESSAGES.setdefault(ch["_id"], [])
+        MEMBERS.append({"_id": {"server": code, "user": ME}})
+        await broadcast({"type": "ServerCreate", "id": code, "server": server, "channels": [ch], "emojis": []})
+    return web.json_response({"type": "Server", "server": server, "channels": [ch]})
+
+
+async def bot_invite_get(req):
+    bid = req.match_info["bid"]
+    b = next((x for x in DISC_BOTS if x["_id"] == bid), None)
+    if not b:
+        return web.json_response({"type": "NotFound"}, status=404)
+    return web.json_response({"_id": bid, "username": b["username"], "description": b["profile"]["content"]})
+
+
+async def bot_invite_post(req):
+    body = await req.json()
+    print("bot add:", req.match_info["bid"], body, flush=True)
+    return web.Response(status=204)
+
+
 async def open_dm(req):
     """GET /users/{id}/dm: devolve (ou cria) a DM com a pessoa."""
     uid = req.match_info["uid"]
@@ -479,6 +558,12 @@ def main():
     app.router.add_get("/servers/{sid}/members/{uid}", member_one)
     app.router.add_get("/users/{uid}/profile", profile)
     app.router.add_get("/users/{uid}/dm", open_dm)
+    app.router.add_get("/stt/discover/servers", stt_page)
+    app.router.add_get("/stt/_next/data/{build}/discover/{kind}.json", stt_data)
+    app.router.add_get("/invites/{code}", invite_get)
+    app.router.add_post("/invites/{code}", invite_post)
+    app.router.add_get("/bots/{bid}/invite", bot_invite_get)
+    app.router.add_post("/bots/{bid}/invite", bot_invite_post)
     app.router.add_post("/autumn/attachments", upload)
     app.router.add_get("/autumn/{tag}/{fid}", autumn_preview)
     app.router.add_post("/channels/{cid}/join_call", join_call)

@@ -38,6 +38,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   Ready (ex.: offline) é buscado sob demanda quando aparece no chat, para ter cor
 - perfil (clique no membro ou `p` numa mensagem): avatar, status, cargos, bio e
   `Enter` para abrir a DM
+- **Discover** nativo (`/discover` ou `Ctrl+P` → Discover): servidores, bots e temas do
+  stt.gg com busca por nome/tag/descrição; `Enter` mostra o convite e entra no servidor,
+  adiciona o bot ao servidor selecionado ou instala o tema (formato Revite, higienizado)
+  nos seus presets. Entrar por convite: `/convite stt.gg/CODIGO` (aceita link ou código)
 - emoji colorido, CJK e símbolos via fallback automático de fontes (fontconfig)
 - **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
   (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção
@@ -90,6 +94,8 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   protocolo do LiveKit: o token de voz, de curta duração, vai na URL da sinalização de
   voz — é assim em todos os SDKs do LiveKit.)
 - redirecionamentos HTTP desligados — o token não vaza para outro host
+- o Discover (stt.gg) usa um cliente HTTP separado, **sem** o token; entrar num servidor
+  ou adicionar um bot sempre pede confirmação mostrando nome e membros
 - conteúdo remoto é higienizado antes de desenhar: caracteres de controle e de
   direção bidi (ataques tipo *Trojan Source*/RTLO) são descartados
 - links mascarados (`[texto](url)`) sempre mostram o domínio real ao lado, e abrir
@@ -193,7 +199,8 @@ Arquivos:
   "mic_gain": 100,
   "out_volume": 100,
   "media": "on",
-  "media_cache_mb": 200
+  "media_cache_mb": 200,
+  "discover_url": "https://stt.gg"
 }
 ```
 
@@ -215,6 +222,7 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh        # voz ponta a ponta contra
 PYTHONPATH=<protoc out> python3 tests/proto_check.py ./zig-out/bin/proto-check
 toca --decode-file foto.jpg             # decodifica no processo isolado (confere o sandbox)
 toca --media-check avatars <id>         # baixa um preview do Autumn + cache + decodificação
+toca --discover-check                   # lê as três abas do Discover do stt.gg (sem token)
 ```
 
 ## Testar a voz (sem servidor próprio)

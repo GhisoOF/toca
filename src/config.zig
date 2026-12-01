@@ -27,6 +27,8 @@ pub const Config = struct {
     media: []const u8 = "on",
     /// teto do cache de previews em ~/.cache/toca/media (MB, LRU)
     media_cache_mb: u32 = 200,
+    /// site do Discover (só https, ou http em localhost para testes)
+    discover_url: []const u8 = "https://stt.gg",
 };
 
 pub const Loaded = struct {

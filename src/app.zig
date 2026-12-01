@@ -27,6 +27,7 @@ const editor = @import("ui/editor.zig");
 const voice = @import("voice/session.zig");
 const media_mod = @import("ui/media.zig");
 const width = @import("ui/width.zig");
+const discover = @import("net/discover.zig");
 
 pub const Theme = theme_mod.Theme;
 pub const Rect = grid_mod.Rect;
@@ -50,7 +51,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -59,6 +60,10 @@ pub const ConfirmAction = union(enum) {
     delete_preset: usize,
     /// enviar o arquivo em `App.staged` (prévia mostrada na confirmação)
     send_staged: void,
+    join_invite: []u8,
+    add_bot: struct { bot: []u8, server: []u8 },
+    /// tema do Discover (índice na lista da aba Temas)
+    install_theme: usize,
 };
 
 /// Arquivo pronto para enviar, esperando confirmação (bytes já lidos).
@@ -80,6 +85,7 @@ pub const max_upload = 20 * 1024 * 1024;
 
 pub const PromptAction = union(enum) {
     attach_file: void,
+    invite_code: void,
     react: void,
     status_text: void,
     preset_save: void,
@@ -178,6 +184,14 @@ pub const App = struct {
     profile_user: ?[]u8 = null,
     profile_bio: ?[]u8 = null,
     profile_loading: bool = false,
+    // ---- Discover: dados de cada aba ficam no próprio evento (arena dele)
+    disc_tab: discover.Kind = .servers,
+    disc_data: [3]?*ev.Event = .{ null, null, null },
+    disc_loading: [3]bool = .{ false, false, false },
+    disc_error: [3]?[]u8 = .{ null, null, null },
+    disc_sel: usize = 0,
+    /// servidor recém-entrado por convite: seleciona quando chegar
+    pending_server: ?[]u8 = null,
 
     // overlays
     overlay: OverlayKind = .none,
@@ -288,6 +302,7 @@ pub const App = struct {
         self.applyOpacity();
 
         self.worker.init(gpa, io, self.cfg.instance, self.sink());
+        self.worker.discover_url = self.cfg.discover_url;
         self.worker.api.useEnvProxies(self.cfg_arena.allocator(), env);
         if (self.cfg.ca_file) |ca| self.worker.api.addCaFile(ca) catch |err| {
             std.log.warn("não consegui carregar ca_file {s}: {s}", .{ ca, @errorName(err) });
@@ -333,6 +348,15 @@ pub const App = struct {
         while (wit.next()) |e| g.free(e.key_ptr.*);
         self.members_wanted.deinit(g);
         self.clearProfile();
+        for (&self.disc_data) |*d| if (d.*) |e| {
+            e.destroy(g);
+            d.* = null;
+        };
+        for (&self.disc_error) |*d| if (d.*) |x| {
+            g.free(x);
+            d.* = null;
+        };
+        if (self.pending_server) |x| g.free(x);
         var it = self.members_requested.iterator();
         while (it.next()) |e| g.free(e.key_ptr.*);
         self.members_requested.deinit(g);
@@ -391,8 +415,8 @@ pub const App = struct {
                 while (c.SDL_PollEvent(&e) != 0) self.handleSdl(&e);
             }
             while (self.events.tryPop()) |ne| {
-                self.applyEvent(ne);
-                ne.destroy(self.gpa);
+                // alguns eventos (dados do Discover) ficam com o app
+                if (!self.applyEvent(ne)) ne.destroy(self.gpa);
                 self.dirty = true;
             }
             const t = sys.monoMs();
@@ -499,6 +523,138 @@ pub const App = struct {
         self.members_inflight += 1;
     }
 
+    // ---------------------------------------------------------------- Discover
+
+    pub fn openDiscover(self: *App) void {
+        self.closeOverlay();
+        self.overlay = .discover;
+        self.disc_sel = 0;
+        self.loadDiscoverTab();
+        self.dirty = true;
+    }
+
+    fn loadDiscoverTab(self: *App) void {
+        const i = @backingInt(self.disc_tab);
+        if (self.disc_data[i] != null or self.disc_loading[i]) return;
+        if (self.disc_error[i]) |x| self.gpa.free(x);
+        self.disc_error[i] = null;
+        self.disc_loading[i] = true;
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .discover = self.disc_tab };
+        self.worker.submit(j);
+    }
+
+    fn discoverSwitch(self: *App, delta: i32) void {
+        const n: i32 = 3;
+        self.disc_tab = @fromBackingInt(@intCast(@as(u2, @intCast(@mod(@as(i32, @backingInt(self.disc_tab)) + delta, n)))));
+        self.disc_sel = 0;
+        self.overlay_input.wipe();
+        self.loadDiscoverTab();
+    }
+
+    /// Índices dos itens da aba atual que casam com a busca, melhores primeiro.
+    pub fn discoverItems(self: *App, a: std.mem.Allocator) []usize {
+        const e = self.disc_data[@backingInt(self.disc_tab)] orelse return &.{};
+        const d = e.kind.discover_data;
+        const q = self.overlay_input.slice();
+        const Scored = struct { i: usize, s: u32, pop: u64 };
+        var list: std.ArrayList(Scored) = .empty;
+        switch (self.disc_tab) {
+            .servers => for (d.servers, 0..) |x, i| if (discover.score(q, x.name, x.description, x.tags)) |s| list.append(a, .{ .i = i, .s = s, .pop = x.members }) catch {},
+            .bots => for (d.bots, 0..) |x, i| if (discover.score(q, x.username, if (x.profile) |p| p.content else null, x.tags)) |s| list.append(a, .{ .i = i, .s = s, .pop = x.servers }) catch {},
+            .themes => for (d.themes, 0..) |x, i| if (discover.score(q, x.name, x.description, x.tags)) |s| list.append(a, .{ .i = i, .s = s, .pop = 0 }) catch {},
+        }
+        // melhor casamento; empate: mais membros/servidores (os temas ficam na ordem do site)
+        std.mem.sort(Scored, list.items, {}, struct {
+            fn lt(_: void, x: Scored, y: Scored) bool {
+                if (x.s != y.s) return x.s > y.s;
+                if (x.pop != y.pop) return x.pop > y.pop;
+                return x.i < y.i;
+            }
+        }.lt);
+        const out = a.alloc(usize, list.items.len) catch return &.{};
+        for (list.items, out) |x, *o| o.* = x.i;
+        return out;
+    }
+
+    /// Enter no Discover: entrar no servidor / adicionar bot / instalar tema.
+    fn discoverActivate(self: *App) void {
+        const e = self.disc_data[@backingInt(self.disc_tab)] orelse return;
+        const items = self.discoverItems(self.fa());
+        if (items.len == 0) return;
+        const idx = items[@min(self.disc_sel, items.len - 1)];
+        const d = e.kind.discover_data;
+        switch (self.disc_tab) {
+            // servidores do Discover aceitam o próprio id como código de convite
+            .servers => self.previewInvite(d.servers[idx]._id),
+            .bots => {
+                const j = self.worker.newJob() catch return;
+                j.kind = .{ .bot_preview = j.alloc().dupe(u8, d.bots[idx]._id) catch return };
+                self.worker.submit(j);
+            },
+            .themes => {
+                const th = d.themes[idx];
+                self.openConfirm(.{ .install_theme = idx }, "Instalar o tema \"{s}\"{s}{s} nos seus presets e aplicar?", .{ th.name, if (th.creator != null) " de " else "", th.creator orelse "" });
+            },
+        }
+    }
+
+    /// Convite colado (stt.gg/X, link, código) → prévia → confirmação.
+    pub fn previewInvite(self: *App, text: []const u8) void {
+        const code = discover.parseInviteCode(text) orelse return self.setNotice("convite inválido: use stt.gg/CODIGO ou só o código", .{}, true);
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .invite_preview = j.alloc().dupe(u8, code) catch return };
+        self.worker.submit(j);
+        self.setNotice("buscando convite…", .{}, false);
+    }
+
+    /// Tema do stt.gg (variáveis do Revite) → importa (higienizado) e aplica.
+    fn installDiscoverTheme(self: *App, idx: usize) void {
+        const e = self.disc_data[@backingInt(discover.Kind.themes)] orelse return;
+        const list = e.kind.discover_data.themes;
+        if (idx >= list.len) return;
+        const th = list[idx];
+        const vars = th.variables orelse return self.setNotice("tema sem variáveis", .{}, true);
+        const json = std.json.Stringify.valueAlloc(self.fa(), vars, .{}) catch return;
+        const r = self.library.importText(json, th.name) catch |err| return self.setNotice("não instalou: {s}", .{@errorName(err)}, true);
+        self.library.reload() catch {};
+        self.applyTheme(r.theme, true);
+        config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch {};
+        self.setNotice("tema \"{s}\" instalado ({d} chaves ignoradas)", .{ th.name, r.skipped }, false);
+    }
+
+    fn discoverKey(self: *App, key: c.SDL_Keycode, ctrl: bool, shift: bool) void {
+        const n = self.discoverItems(self.fa()).len;
+        switch (key) {
+            c.SDLK_TAB => self.discoverSwitch(if (shift) -1 else 1),
+            c.SDLK_UP => self.disc_sel -|= 1,
+            c.SDLK_DOWN => self.disc_sel = @min(self.disc_sel + 1, n -| 1),
+            c.SDLK_PAGEUP => self.disc_sel -|= 10,
+            c.SDLK_PAGEDOWN => self.disc_sel = @min(self.disc_sel + 10, n -| 1),
+            c.SDLK_HOME => self.disc_sel = 0,
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => self.discoverActivate(),
+            c.SDLK_BACKSPACE => {
+                if (ctrl) self.overlay_input.killWord() else self.overlay_input.backspace();
+                self.disc_sel = 0;
+            },
+            c.SDLK_F5 => {
+                // recarrega a aba
+                const i = @backingInt(self.disc_tab);
+                if (self.disc_data[i]) |old| old.destroy(self.gpa);
+                self.disc_data[i] = null;
+                self.loadDiscoverTab();
+            },
+            else => if (ctrl and key == c.SDLK_o) {
+                var ub: [128]u8 = undefined;
+                const url = std.fmt.bufPrint(&ub, "https://stt.gg/discover/{s}", .{@tagName(self.disc_tab)}) catch return;
+                sys.openUrl(url) catch |err| self.setNotice("não abriu: {s}", .{@errorName(err)}, true);
+            } else if (ctrl and key == c.SDLK_u) {
+                self.overlay_input.killToStart();
+                self.disc_sel = 0;
+            },
+        }
+    }
+
     // ---------------------------------------------------------------- perfil
 
     pub fn openProfile(self: *App, uid: []const u8) void {
@@ -562,7 +718,29 @@ pub const App = struct {
 
     // ================================================================ eventos
 
-    fn applyEvent(self: *App, e: *ev.Event) void {
+    /// Devolve true se o app ficou com o evento (não destruir).
+    fn applyEvent(self: *App, e: *ev.Event) bool {
+        switch (e.kind) {
+            .discover_data => |d| {
+                const i = @backingInt(d.kind);
+                if (self.disc_data[i]) |old| old.destroy(self.gpa);
+                self.disc_data[i] = e;
+                self.disc_loading[i] = false;
+                return true;
+            },
+            else => {},
+        }
+        self.applyEventInner(e);
+        // servidor recém-entrado por convite: abre assim que existir
+        if (self.pending_server) |p| if (self.store.serverIndex(p)) |idx| {
+            self.gpa.free(p);
+            self.pending_server = null;
+            self.selectServer(idx);
+        };
+        return false;
+    }
+
+    fn applyEventInner(self: *App, e: *ev.Event) void {
         const now = sys.nowMs();
         switch (e.kind) {
             .root_config => |rc| {
@@ -675,6 +853,32 @@ pub const App = struct {
                 self.voiceFailed(vf.channel, vf.reason);
             },
             .media_ready => |m| self.media.onReady(m.key, m.w, m.h, m.rgba),
+            .discover_failed => |df| {
+                const i = @backingInt(df.kind);
+                self.disc_loading[i] = false;
+                if (self.disc_error[i]) |x| self.gpa.free(x);
+                self.disc_error[i] = self.gpa.dupe(u8, df.reason) catch null;
+            },
+            .invite_preview => |p| {
+                const code = self.gpa.dupe(u8, p.code) catch return;
+                const kind = if (std.mem.eql(u8, p.type, "Server")) "servidor" else "grupo";
+                if (p.member_count) |n| {
+                    self.openConfirm(.{ .join_invite = code }, "Entrar no {s} \"{s}\"? Convite para #{s} · {d} membros.", .{ kind, p.server_name orelse "?", p.channel_name orelse "?", n });
+                } else self.openConfirm(.{ .join_invite = code }, "Entrar no {s} \"{s}\" (#{s})?", .{ kind, p.server_name orelse p.channel_name orelse "?", p.channel_name orelse "?" });
+            },
+            .invite_joined => |j| {
+                self.setNotice("você entrou em {s}", .{j.name}, false);
+                if (j.server_id) |sid| {
+                    if (self.pending_server) |x| self.gpa.free(x);
+                    self.pending_server = self.gpa.dupe(u8, sid) catch null;
+                }
+            },
+            .bot_preview => |b| {
+                const s = self.currentServer() orelse return self.setNotice("selecione antes o servidor onde quer o bot", .{}, true);
+                const bot = self.gpa.dupe(u8, b._id) catch return;
+                const sid = self.gpa.dupe(u8, s._id) catch return self.gpa.free(bot);
+                self.openConfirm(.{ .add_bot = .{ .bot = bot, .server = sid } }, "Adicionar o bot \"{s}\" ao servidor \"{s}\"? (precisa de permissão para gerenciar o servidor)", .{ b.username, s.name });
+            },
             .member_fetched => |mf| {
                 self.members_inflight -|= 1;
                 if (mf.member) |m| self.store.putMember(m) catch {};
@@ -988,6 +1192,16 @@ pub const App = struct {
             if (rest.len == 0) {
                 self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/");
             } else self.attachFile(rest);
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "convite") or std.mem.eql(u8, cmd, "invite")) {
+            if (rest.len == 0) {
+                self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", "");
+            } else self.previewInvite(rest);
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "discover")) {
+            self.openDiscover();
             return true;
         }
         if (std.mem.eql(u8, cmd, "status")) {
@@ -1423,6 +1637,11 @@ pub const App = struct {
                 self.gpa.free(d.id);
             },
             .send_staged => self.dropStaged(),
+            .join_invite => |c2| self.gpa.free(c2),
+            .add_bot => |x| {
+                self.gpa.free(x.bot);
+                self.gpa.free(x.server);
+            },
             else => {},
         };
         self.confirm = null;
@@ -1451,6 +1670,7 @@ pub const App = struct {
         self.overlay_input.wipe();
         switch (action) {
             .attach_file => if (txt.len > 0) self.attachFile(txt),
+            .invite_code => self.previewInvite(txt),
             .react => self.react(txt),
             .status_text => {
                 const pres = if (self.store.me()) |u| (if (u.status) |s| s.presence orelse "Online" else "Online") else "Online";
@@ -1483,6 +1703,19 @@ pub const App = struct {
                 return;
             },
             .send_staged => self.sendStaged(),
+            .join_invite => |code| {
+                const j = self.worker.newJob() catch return;
+                j.kind = .{ .invite_join = j.alloc().dupe(u8, code) catch return };
+                self.worker.submit(j);
+                self.setNotice("entrando…", .{}, false);
+            },
+            .add_bot => |x| {
+                const j = self.worker.newJob() catch return;
+                const al = j.alloc();
+                j.kind = .{ .bot_add = .{ .bot = al.dupe(u8, x.bot) catch return, .server = al.dupe(u8, x.server) catch return } };
+                self.worker.submit(j);
+            },
+            .install_theme => |i| self.installDiscoverTheme(i),
         }
         self.closeOverlay();
     }
@@ -1758,6 +1991,10 @@ pub const App = struct {
                     self.overlay_input.insert(txt);
                     self.overlay_sel = 0;
                 },
+                .discover => {
+                    self.overlay_input.insert(txt);
+                    self.disc_sel = 0;
+                },
                 .editor => editor.onText(self, txt),
                 .confirm => {
                     if (std.mem.eql(u8, txt, "s") or std.mem.eql(u8, txt, "y")) self.runConfirm();
@@ -1927,6 +2164,7 @@ pub const App = struct {
             return;
         }
         switch (self.overlay) {
+            .discover => self.discoverKey(key, ctrl, shift),
             .profile => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.profileDm(),
                 else => {},
@@ -1978,6 +2216,9 @@ pub const App = struct {
         status_invisible,
         status_text,
         attach,
+        discover,
+        invite,
+        discover_web,
         join_voice,
         leave_voice,
         mute,
@@ -2001,6 +2242,9 @@ pub const App = struct {
                 .status_invisible => "Status: invisível",
                 .status_text => "Definir texto de status…",
                 .attach => "Anexar arquivo…",
+                .discover => "Discover: servidores, bots e temas",
+                .invite => "Entrar por convite… (stt.gg/CODIGO)",
+                .discover_web => "Abrir o Discover no navegador",
                 .join_voice => "Entrar na chamada deste canal",
                 .leave_voice => "Sair do canal de voz",
                 .mute => "Mutar/desmutar microfone",
@@ -2028,6 +2272,9 @@ pub const App = struct {
             .status_invisible => self.setStatus("Invisible", null),
             .status_text => self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
             .attach => self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            .discover => self.openDiscover(),
+            .invite => self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", ""),
+            .discover_web => sys.openUrl("https://stt.gg/discover") catch |err| self.setNotice("não abriu: {s}", .{@errorName(err)}, true),
             .join_voice => self.joinVoiceHere(),
             .leave_voice => self.leaveVoice(),
             .mute => self.toggleMute(),

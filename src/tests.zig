@@ -12,6 +12,7 @@ test {
     _ = @import("net/model.zig");
     _ = @import("net/ws.zig");
     _ = @import("net/api.zig");
+    _ = @import("net/discover.zig");
     _ = @import("net/bonfire.zig");
     _ = @import("store.zig");
     _ = @import("ui/width.zig");

@@ -277,6 +277,28 @@ pub const Client = struct {
         return self.json(model.UserProfile, arena, .GET, try self.url(&b, "/users/{s}/profile", .{user}), null);
     }
 
+    pub fn fetchInvite(self: *Client, arena: std.mem.Allocator, code: []const u8) !@import("discover.zig").InvitePreview {
+        var b: [1024]u8 = undefined;
+        return self.json(@import("discover.zig").InvitePreview, arena, .GET, try self.url(&b, "/invites/{s}", .{code}), null);
+    }
+
+    pub fn joinInvite(self: *Client, arena: std.mem.Allocator, code: []const u8) !@import("discover.zig").InviteJoin {
+        var b: [1024]u8 = undefined;
+        return self.json(@import("discover.zig").InviteJoin, arena, .POST, try self.url(&b, "/invites/{s}", .{code}), null);
+    }
+
+    pub fn fetchBotInvite(self: *Client, arena: std.mem.Allocator, bot: []const u8) !@import("discover.zig").PublicBot {
+        var b: [1024]u8 = undefined;
+        return self.json(@import("discover.zig").PublicBot, arena, .GET, try self.url(&b, "/bots/{s}/invite", .{bot}), null);
+    }
+
+    /// Adiciona um bot a um servidor (precisa de permissão no servidor).
+    pub fn inviteBot(self: *Client, arena: std.mem.Allocator, bot: []const u8, server: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .server = server }, .{});
+        _ = try self.json(void, arena, .POST, try self.url(&b, "/bots/{s}/invite", .{bot}), body);
+    }
+
     pub fn joinCall(self: *Client, arena: std.mem.Allocator, channel: []const u8, node: ?[]const u8) !model.VoiceToken {
         var b: [1024]u8 = undefined;
         const body = try std.json.Stringify.valueAlloc(arena, .{ .node = node, .force_disconnect = true }, .{});

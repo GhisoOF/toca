@@ -4,6 +4,7 @@ const std = @import("std");
 const Io = std.Io;
 const api_mod = @import("net/api.zig");
 const model = @import("net/model.zig");
+const discover = @import("net/discover.zig");
 const ev = @import("events.zig");
 const Queue = @import("util/queue.zig").Queue;
 const Sink = @import("net/bonfire.zig").Sink;
@@ -25,6 +26,11 @@ pub const Job = struct {
         clipboard_image: struct { wayland: bool },
         member: struct { server: []const u8, user: []const u8 },
         profile: []const u8,
+        discover: discover.Kind,
+        invite_preview: []const u8,
+        invite_join: []const u8,
+        bot_preview: []const u8,
+        bot_add: struct { bot: []const u8, server: []const u8 },
         edit: struct { channel: []const u8, id: []const u8, content: []const u8 },
         delete: struct { channel: []const u8, id: []const u8 },
         react: struct { channel: []const u8, id: []const u8, emoji: []const u8, add: bool },
@@ -51,6 +57,11 @@ pub const Worker = struct {
     autumn: []u8 = &.{},
     token_store: []u8 = &.{},
     friendly_name: []const u8 = "toca (Linux)",
+    /// stt.gg (Discover): cliente próprio, SEM token — é outro host
+    discover_url: []const u8 = "https://stt.gg",
+    stt: ?api_mod.Client = null,
+    build_id: [64]u8 = undefined,
+    build_len: usize = 0,
 
     pub fn init(self: *Worker, gpa: std.mem.Allocator, io: Io, base: []const u8, sink: Sink) void {
         self.* = .{
@@ -72,6 +83,7 @@ pub const Worker = struct {
         while (self.jobs.tryPop()) |j| self.freeJob(j);
         self.jobs.deinit();
         self.api.deinit();
+        if (self.stt) |*c| c.deinit();
         self.wipeToken();
         self.gpa.free(self.autumn);
     }
@@ -234,6 +246,49 @@ pub const Worker = struct {
                 return;
             },
             .open_dm => |u| e.kind = .{ .dm_opened = try api.openDm(a, u) },
+            .discover => |k| {
+                const data = fetchDiscover(self, a, k) catch |err| {
+                    e.kind = .{ .discover_failed = .{ .kind = k, .reason = try a.dupe(u8, switch (err) {
+                        error.NoBuildId => "o stt.gg mudou de formato",
+                        error.TooLarge => "resposta grande demais",
+                        else => @errorName(err),
+                    }) } };
+                    posted = true;
+                    self.sink.post(e);
+                    return;
+                };
+                e.kind = data;
+            },
+            .invite_preview => |code| {
+                const p = api.fetchInvite(a, code) catch |err| {
+                    self.notice("convite", if (err == error.HttpError) "convite inválido ou expirado" else @errorName(err), true);
+                    return;
+                };
+                e.kind = .{ .invite_preview = p };
+            },
+            .invite_join => |code| {
+                const r = api.joinInvite(a, code) catch |err| {
+                    self.notice("não entrou", if (api_mod.Client.lastError().len > 0) api_mod.Client.lastError() else @errorName(err), true);
+                    return;
+                };
+                const name = if (r.server) |s| s.name else if (r.channel) |ch| ch.name orelse "grupo" else "?";
+                e.kind = .{ .invite_joined = .{ .server_id = if (r.server) |s| s._id else null, .name = name } };
+            },
+            .bot_preview => |id| {
+                const b = api.fetchBotInvite(a, id) catch |err| {
+                    self.notice("bot", @errorName(err), true);
+                    return;
+                };
+                e.kind = .{ .bot_preview = b };
+            },
+            .bot_add => |x| {
+                api.inviteBot(a, x.bot, x.server) catch |err| {
+                    self.notice("não adicionou o bot", if (api_mod.Client.lastError().len > 0) api_mod.Client.lastError() else @errorName(err), true);
+                    return;
+                };
+                self.notice("bot adicionado ao servidor", "", false);
+                return;
+            },
             .member => |x| {
                 const m: ?model.Member = api.fetchMember(a, x.server, x.user) catch null;
                 e.kind = .{ .member_fetched = .{ .server = try a.dupe(u8, x.server), .user = try a.dupe(u8, x.user), .member = if (m) |mm| try @import("util/deep.zig").clone(a, model.Member, mm) else null } };
@@ -276,6 +331,62 @@ pub const Worker = struct {
         self.sink.post(e);
     }
 };
+
+// ------------------------------------------------------------------ Discover
+
+fn sttClient(self: *Worker) *api_mod.Client {
+    if (self.stt == null) self.stt = api_mod.Client.init(self.gpa, self.io, self.discover_url); // sem token
+    return &self.stt.?;
+}
+
+/// Lê o buildId do Next.js na página do Discover.
+fn refreshBuildId(self: *Worker) !void {
+    const c = sttClient(self);
+    var ub: [512]u8 = undefined;
+    const url = try std.fmt.bufPrint(&ub, "{s}/discover/servers", .{std.mem.trimEnd(u8, self.discover_url, "/")});
+    const res = try c.request(.GET, url, null, "");
+    defer self.gpa.free(res.body);
+    if (@backingInt(res.status) != 200) return error.HttpError;
+    const id = discover.extractBuildId(res.body) orelse return error.NoBuildId;
+    @memcpy(self.build_id[0..id.len], id);
+    self.build_len = id.len;
+}
+
+pub fn fetchDiscover(self: *Worker, a: std.mem.Allocator, k: discover.Kind) !ev.Kind {
+    if (self.build_len == 0) try refreshBuildId(self);
+    var tries: u8 = 0;
+    while (true) : (tries += 1) {
+        var ub: [512]u8 = undefined;
+        const url = try std.fmt.bufPrint(&ub, "{s}/_next/data/{s}/discover/{s}.json", .{ std.mem.trimEnd(u8, self.discover_url, "/"), self.build_id[0..self.build_len], @tagName(k) });
+        const res = try sttClient(self).request(.GET, url, null, "");
+        defer self.gpa.free(res.body);
+        const code = @backingInt(res.status);
+        // deploy novo: o buildId mudou
+        if (code == 404 and tries == 0) {
+            try refreshBuildId(self);
+            continue;
+        }
+        if (code != 200) return error.HttpError;
+        const opts: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .allocate = .alloc_always };
+        switch (k) {
+            .servers => {
+                const p = std.json.parseFromSliceLeaky(discover.ServersPage, a, res.body, opts) catch return error.BadJson;
+                const l = p.pageProps.servers;
+                return .{ .discover_data = .{ .kind = k, .servers = l[0..@min(l.len, discover.max_items)], .tags = p.pageProps.popularTags } };
+            },
+            .bots => {
+                const p = std.json.parseFromSliceLeaky(discover.BotsPage, a, res.body, opts) catch return error.BadJson;
+                const l = p.pageProps.bots;
+                return .{ .discover_data = .{ .kind = k, .bots = l[0..@min(l.len, discover.max_items)], .tags = p.pageProps.popularTags } };
+            },
+            .themes => {
+                const p = std.json.parseFromSliceLeaky(discover.ThemesPage, a, res.body, opts) catch return error.BadJson;
+                const l = p.pageProps.themes;
+                return .{ .discover_data = .{ .kind = k, .themes = l[0..@min(l.len, discover.max_items)], .tags = p.pageProps.popularTags } };
+            },
+        }
+    }
+}
 
 /// Progresso do upload → evento (no máximo a cada 5%).
 const UploadProgress = struct {

@@ -2,6 +2,7 @@
 //! trabalho HTTP ou da voz). Cada evento é dono de um arena com os dados.
 const std = @import("std");
 const model = @import("net/model.zig");
+const discover = @import("net/discover.zig");
 
 pub const PartialChannel = struct {
     name: ?[]const u8 = null,
@@ -91,6 +92,18 @@ pub const Kind = union(enum) {
     /// membro buscado sob demanda (null = não é membro / erro: não pedir de novo)
     member_fetched: struct { server: []const u8, user: []const u8, member: ?model.Member },
     profile: struct { user: []const u8, bio: ?[]const u8 },
+    // ---- Discover / convites (net/discover.zig)
+    discover_data: struct {
+        kind: discover.Kind,
+        servers: []const discover.Server = &.{},
+        bots: []const discover.Bot = &.{},
+        themes: []const discover.Theme = &.{},
+        tags: []const []const u8 = &.{},
+    },
+    discover_failed: struct { kind: discover.Kind, reason: []const u8 },
+    invite_preview: discover.InvitePreview,
+    invite_joined: struct { server_id: ?[]const u8, name: []const u8 },
+    bot_preview: discover.PublicBot,
     /// PNG lido da área de transferência (Ctrl+V sem texto / Ctrl+Shift+V)
     clipboard_image: struct { data: []const u8, name: []const u8 },
     notice: struct { text: []const u8, err: bool },

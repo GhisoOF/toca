@@ -21,6 +21,7 @@ const usage =
     \\  --export-presets DIR      exporta todos os presets para DIR
     \\  --decode-file ARQ        decodifica uma imagem no processo isolado (diagnóstico)
     \\  --media-check TAG ID     baixa um preview do Autumn e decodifica (diagnóstico)
+    \\  --discover-check         lê o Discover do stt.gg (servidores, bots, temas)
     \\  --voice-check [CANAL] [--mic]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
@@ -60,6 +61,7 @@ pub fn main(init: std.process.Init) !void {
     try paths.ensureDir(io, p.themes);
     if (args.len > 2 and std.mem.eql(u8, args[1], "--decode-file")) return decodeFile(gpa, io, args[2]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--media-check")) return @import("mediacheck.zig").run(gpa, io, &p, args[2..]);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--discover-check")) return discoverCheck(gpa, io, &p);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {
         try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);
         return;
@@ -84,6 +86,36 @@ fn decodeFile(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !void {
     var i: usize = 3;
     while (i < img.rgba.len) : (i += 4) alpha_min = @min(alpha_min, img.rgba[i]);
     std.debug.print("ok: {d}×{d} RGBA ({d} bytes, alfa mínimo {d}) — decodificado no processo isolado\n", .{ img.w, img.h, img.rgba.len, alpha_min });
+}
+
+/// `toca --discover-check`: busca as três abas do Discover (só leitura, sem token).
+fn discoverCheck(gpa: std.mem.Allocator, io: std.Io, p: *const paths.Paths) !void {
+    const Worker = @import("worker.zig").Worker;
+    var loaded = config.load(gpa, io, p);
+    defer loaded.arena.deinit();
+    const S = struct {
+        fn post(_: *anyopaque, e: *@import("events.zig").Event) void {
+            e.destroy(std.heap.page_allocator);
+        }
+    };
+    var dummy: u8 = 0;
+    var w: Worker = undefined;
+    w.init(gpa, io, loaded.cfg.instance, .{ .ctx = &dummy, .postFn = S.post });
+    w.discover_url = loaded.cfg.discover_url;
+    defer w.shutdown();
+    std.debug.print("· discover: {s}\n", .{w.discover_url});
+    for ([_]@import("net/discover.zig").Kind{ .servers, .bots, .themes }) |k| {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const r = @import("worker.zig").fetchDiscover(&w, arena.allocator(), k) catch |e| die("{s}: {s}", .{ @tagName(k), @errorName(e) });
+        const d = r.discover_data;
+        std.debug.print("✓ {s}: {d} itens, {d} tags populares", .{ @tagName(k), d.servers.len + d.bots.len + d.themes.len, d.tags.len });
+        if (d.servers.len > 0) std.debug.print(" (ex.: \"{s}\", {d} membros)", .{ d.servers[0].name, d.servers[0].members });
+        if (d.bots.len > 0) std.debug.print(" (ex.: \"{s}\")", .{d.bots[0].username});
+        if (d.themes.len > 0) std.debug.print(" (ex.: \"{s}\")", .{d.themes[0].name});
+        std.debug.print("\n", .{});
+    }
+    std.debug.print("· buildId do stt.gg: {s}\n", .{w.build_id[0..w.build_len]});
 }
 
 const Library = @import("theme/library.zig").Library;

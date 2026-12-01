@@ -12,6 +12,7 @@ const chips = @import("chips.zig");
 const media = @import("media.zig");
 const paint_mod = @import("../theme/paint.zig");
 const members_mod = @import("members.zig");
+const discover = @import("../net/discover.zig");
 const Paint = paint_mod.Paint;
 const voice = @import("../voice/session.zig");
 const markdown = @import("markdown.zig");
@@ -45,6 +46,11 @@ pub fn draw(app: *App) void {
         .prompt => drawPrompt(app),
         .help => drawHelp(app),
         .profile => drawProfile(app),
+        .discover => {
+            var area = app.grid.bounds();
+            if (app.theme.layout.statusbar) _ = area.takeBottom(1);
+            drawDiscover(app, area);
+        },
     }
     // prompts abertos por cima do editor continuam mostrando o editor
     if (app.overlay == .prompt and app.ed.return_to_editor) {}
@@ -1667,6 +1673,254 @@ fn drawProfile(app: *App) void {
     _ = g.text(inner.x + 1, inner.y + inner.h - 1, if (own) "[Esc] fechar" else "[Enter] enviar DM    [Esc] fechar", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
 }
 
+// ================================================================ Discover
+
+fn activityLabel(a: ?[]const u8) []const u8 {
+    const s = a orelse return "";
+    if (std.mem.eql(u8, s, "high")) return "muito ativo";
+    if (std.mem.eql(u8, s, "medium")) return "ativo";
+    if (std.mem.eql(u8, s, "low")) return "pouco ativo";
+    if (std.mem.eql(u8, s, "no")) return "parado";
+    return "";
+}
+
+fn firstLine(s: ?[]const u8) []const u8 {
+    const v = s orelse return "";
+    return std.mem.trim(u8, v[0 .. std.mem.findScalar(u8, v, '\n') orelse v.len], " \r\t");
+}
+
+/// Primeira linha sem a marcação do markdown (para listas de uma linha).
+fn plainLine(a: std.mem.Allocator, s: ?[]const u8) []const u8 {
+    const line = firstLine(s);
+    const lines = markdown.parse(a, line) catch return line;
+    if (lines.len == 0) return line;
+    var out: std.ArrayList(u8) = .empty;
+    for (lines[0].spans) |sp| out.appendSlice(a, sp.text) catch return line;
+    return out.items;
+}
+
+fn drawDiscover(app: *App, area: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    g.cursor = null;
+    g.occlude(area);
+    // a tela cobre tudo: cliques não podem cair nos painéis de baixo
+    app.hits.clearRetainingCapacity();
+    g.box(area, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.primary_background), .title = "discover", .title_fg = t.get(.accent) });
+    var inner = area.inset(1).insetX(1);
+    const bg = t.get(.primary_background);
+
+    // ---- abas
+    var x = inner.x;
+    inline for (.{ discover.Kind.servers, discover.Kind.bots, discover.Kind.themes }) |k| {
+        const on = app.disc_tab == k;
+        const lbl = std.fmt.allocPrint(a, " {s} ", .{k.label()}) catch "";
+        x += g.text(x, inner.y, lbl, .{ .fg = if (on) t.get(.accent).contrasting() else t.get(.secondary_foreground), .bg = if (on) t.get(.accent) else null, .style = .{ .bold = on } }) + 1;
+    }
+    _ = g.textRight(inner.x + inner.w - 1, inner.y, "Tab aba · ↑↓ escolhe · Enter · F5 recarrega · Ctrl+O navegador · Esc", .{ .fg = t.get(.tertiary_foreground) });
+    _ = inner.takeTop(2);
+
+    // ---- busca
+    const sr = inner.takeTop(1);
+    _ = g.text(sr.x, sr.y, "⌕", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+    app.overlay_input.render(g, .{ .x = sr.x + 2, .y = sr.y, .w = @min(60, sr.w - 2), .h = 1 }, .{
+        .fg = t.get(.foreground),
+        .bg = t.tuiColor(.input_bg),
+        .placeholder = "buscar por nome, tag ou descrição",
+        .placeholder_fg = t.get(.tertiary_foreground),
+        .focused = true,
+    });
+    const ti = @backingInt(app.disc_tab);
+    const ev_opt = app.disc_data[ti];
+    if (ev_opt) |e| {
+        const tags = e.kind.discover_data.tags;
+        if (tags.len > 0) {
+            var tx = sr.x + 2;
+            const ty = sr.y + 1;
+            tx += g.text(tx, ty, "tags: ", .{ .fg = t.get(.tertiary_foreground) });
+            for (tags[0..@min(tags.len, 12)]) |tg| {
+                if (tx + @as(i32, @intCast(width.strWidth(tg))) + 3 > sr.x + sr.w) break;
+                tx += g.text(tx, ty, tg, .{ .fg = t.get(.secondary_foreground) }) + 1;
+                tx += g.text(tx, ty, "·", .{ .fg = t.get(.tertiary_foreground) }) + 1;
+            }
+        }
+    }
+    _ = inner.takeTop(2);
+    if (t.border != .none) g.separator(area, inner.y, .{ .border = t.border, .fg = t.tuiColor(.border_focus) });
+    _ = inner.takeTop(1);
+
+    const e = ev_opt orelse {
+        const msg: []const u8 = if (app.disc_error[ti]) |err| std.fmt.allocPrint(a, "não carregou: {s} (F5 tenta de novo)", .{err}) catch "erro" else "carregando do stt.gg…";
+        _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(width.strWidth(msg))), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = if (app.disc_error[ti] != null) t.get(.@"error") else t.get(.tertiary_foreground) });
+        return;
+    };
+    const d = e.kind.discover_data;
+    const items = app.discoverItems(a);
+    if (items.len == 0) {
+        _ = g.text(inner.x + 2, inner.y + 1, "nada encontrado", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        return;
+    }
+    app.disc_sel = @min(app.disc_sel, items.len - 1);
+
+    // ---- lista (esquerda) e detalhes (direita)
+    var list_r = inner;
+    const det_w = @max(30, @divTrunc(inner.w * 2, 5));
+    const det = list_r.takeRight(det_w);
+    _ = list_r.takeRight(1);
+    const vis: usize = @intCast(@max(1, list_r.h));
+    const first: usize = if (app.disc_sel >= vis) app.disc_sel + 1 - vis else 0;
+    var row: usize = 0;
+    while (row < vis and first + row < items.len) : (row += 1) {
+        const k = first + row;
+        const idx = items[k];
+        const y = list_r.y + @as(i32, @intCast(row));
+        const sel = k == app.disc_sel;
+        if (sel) g.fill(.{ .x = list_r.x, .y = y, .w = list_r.w, .h = 1 }, t.tuiColor(.selection_bg));
+        var lx = list_r.x;
+        const name: []const u8, const extra: []const u8, const desc: []const u8 = switch (app.disc_tab) {
+            .servers => blk: {
+                const s = d.servers[idx];
+                drawThumb(app, lx, y, .icons, s.icon, s._id, s.name);
+                break :blk .{ s.name, std.fmt.allocPrint(a, "{d} membros", .{s.members}) catch "", plainLine(a, s.description) };
+            },
+            .bots => blk: {
+                const b = d.bots[idx];
+                drawThumb(app, lx, y, .avatars, b.avatar, b._id, b.username);
+                break :blk .{ b.username, std.fmt.allocPrint(a, "{d} servidores", .{b.servers}) catch "", plainLine(a, if (b.profile) |p| p.content else null) };
+            },
+            .themes => blk: {
+                const th = d.themes[idx];
+                // amostra: accent sobre o fundo
+                const vars = th.variables;
+                const accent = if (vars) |v| (if (v.map.get("accent")) |c2| color_mod.parseLenient(c2) else null) else null;
+                const back = if (vars) |v| (if (v.map.get("background")) |c2| color_mod.parseLenient(c2) else null) else null;
+                g.fill(.{ .x = lx, .y = y, .w = 2, .h = 1 }, back orelse bg);
+                _ = g.text(lx, y, "▐█", .{ .fg = accent orelse t.get(.accent), .bg = back orelse bg });
+                break :blk .{ th.name, std.fmt.allocPrint(a, "de {s}", .{th.creator orelse "?"}) catch "", plainLine(a, th.description) };
+            },
+        };
+        lx += 3;
+        lx += g.text(lx, y, name, .{ .fg = t.get(.foreground), .style = .{ .bold = sel }, .max = @min(32, list_r.x + list_r.w - lx) });
+        lx += 2;
+        lx += g.text(lx, y, extra, .{ .fg = t.get(.tertiary_foreground), .max = list_r.x + list_r.w - lx });
+        lx += 2;
+        if (lx < list_r.x + list_r.w - 4) _ = g.text(lx, y, desc, .{ .fg = t.get(.secondary_foreground), .max = list_r.x + list_r.w - lx });
+    }
+
+    // ---- detalhes
+    const idx = items[app.disc_sel];
+    var dy = det.y;
+    const dx = det.x + 1;
+    const dw = det.w - 2;
+    var big_key: ?[]const u8 = null;
+    var nm: []const u8 = "";
+    var sub: []const u8 = "";
+    var body: ?[]const u8 = null;
+    var tags: []const []const u8 = &.{};
+    var action: []const u8 = "";
+    var id_for_colour: []const u8 = "";
+    switch (app.disc_tab) {
+        .servers => {
+            const s = d.servers[idx];
+            if (s.icon) |f| switch (app.media.lookup(.icons, f._id)) {
+                .ready => |r| big_key = r.key,
+                else => {},
+            };
+            nm = s.name;
+            sub = std.fmt.allocPrint(a, "{d} membros{s}{s}", .{ s.members, if (s.activity != null) " · " else "", activityLabel(s.activity) }) catch "";
+            body = s.description;
+            tags = s.tags;
+            action = "Enter: ver convite e entrar";
+            id_for_colour = s._id;
+        },
+        .bots => {
+            const b = d.bots[idx];
+            if (b.avatar) |f| switch (app.media.lookup(.avatars, f._id)) {
+                .ready => |r| big_key = r.key,
+                else => {},
+            };
+            nm = b.username;
+            sub = std.fmt.allocPrint(a, "em {d} servidores", .{b.servers}) catch "";
+            body = if (b.profile) |p| p.content else null;
+            tags = b.tags;
+            action = "Enter: adicionar ao servidor selecionado";
+            id_for_colour = b._id;
+        },
+        .themes => {
+            const th = d.themes[idx];
+            nm = th.name;
+            sub = std.fmt.allocPrint(a, "de {s}{s}{s}", .{ th.creator orelse "?", if (th.version != null) " · v" else "", th.version orelse "" }) catch "";
+            body = th.description;
+            tags = th.tags;
+            action = "Enter: instalar nos presets e aplicar";
+            id_for_colour = th.slug;
+        },
+    }
+    if (app.disc_tab != .themes) {
+        if (big_key) |k| {
+            var b: u16 = 0;
+            while (b < 4) : (b += 1) g.image(.{ .key = k, .rect = .{ .x = dx, .y = dy + b, .w = 8, .h = 1 }, .band = b, .bands = 4, .total_w = 8 });
+        } else {
+            var ib: [8]u8 = undefined;
+            const col = idColour(id_for_colour);
+            g.fill(.{ .x = dx, .y = dy, .w = 8, .h = 4 }, col);
+            _ = g.text(dx + 3, dy + 1, initials(&ib, nm), .{ .fg = col.contrasting(), .bg = col, .style = .{ .bold = true }, .max = 3 });
+        }
+        _ = g.text(dx + 10, dy, nm, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = dw - 10 });
+        _ = g.text(dx + 10, dy + 1, sub, .{ .fg = t.get(.tertiary_foreground), .max = dw - 10 });
+        dy += 5;
+    } else {
+        _ = g.text(dx, dy, nm, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = dw });
+        _ = g.text(dx, dy + 1, sub, .{ .fg = t.get(.tertiary_foreground), .max = dw });
+        dy += 3;
+        // paleta do tema
+        if (d.themes[idx].variables) |v| {
+            const keys = [_][]const u8{ "accent", "background", "foreground", "primary-background", "secondary-background", "tertiary-background", "block", "mention", "success", "warning", "error" };
+            for (keys) |key| {
+                if (dy >= det.y + det.h - 4) break;
+                const cv = v.map.get(key) orelse continue;
+                const col = color_mod.parseLenient(cv) orelse continue;
+                g.fill(.{ .x = dx, .y = dy, .w = 4, .h = 1 }, col);
+                _ = g.text(dx + 5, dy, key, .{ .fg = t.get(.secondary_foreground), .max = dw - 5 });
+                dy += 1;
+            }
+            dy += 1;
+        }
+    }
+    if (tags.len > 0) {
+        var tx = dx;
+        for (tags) |tg| {
+            const w: i32 = @intCast(width.strWidth(tg) + 3);
+            if (tx + w > dx + dw) break;
+            _ = g.text(tx, dy, std.fmt.allocPrint(a, " {s} ", .{tg}) catch "", .{ .fg = t.get(.secondary_foreground), .bg = t.get(.block).over(bg) });
+            tx += w;
+        }
+        dy += 2;
+    }
+    if (body) |b| {
+        var rb: RowBuilder = .{ .a = a, .w = dw, .indent = 0 };
+        const lines = markdown.parse(a, b[0..@min(b.len, 3000)]) catch &.{};
+        for (lines) |ln| {
+            for (ln.spans) |sp| pushSpan(app, &rb, sp, t.get(.foreground), ln.quote, ln.heading, null);
+            rb.newline();
+        }
+        for (rb.finish()) |vr| {
+            if (dy >= det.y + det.h - 2) break;
+            var bx = dx + vr.indent;
+            for (vr.segs) |sg| {
+                if (sg.img != null) {
+                    bx += @intCast(sg.text.len);
+                    continue;
+                }
+                bx += g.text(bx, dy, sg.text, .{ .fg = sg.fg, .bg = sg.bg, .style = sg.style, .max = dx + dw - bx, .ellipsis = false });
+            }
+            dy += 1;
+        }
+    }
+    _ = g.text(dx, det.y + det.h - 1, action, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = dw });
+}
+
 fn presenceLabel(p: []const u8) []const u8 {
     const m = [_][2][]const u8{ .{ "Online", "online" }, .{ "Idle", "ausente" }, .{ "Busy", "ocupado" }, .{ "Focus", "foco" }, .{ "Invisible", "invisível" }, .{ "Offline", "offline" } };
     for (m) |x| if (std.mem.eql(u8, x[0], p)) return x[1];
@@ -1693,6 +1947,7 @@ fn drawHelp(app: *App) void {
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
         .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
         .{ "p (NORMAL) / clique", "perfil do autor / do membro" },
+        .{ "/discover  /convite X", "Discover do stt.gg / entrar por convite" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "Ctrl+O  /anexar", "enviar arquivo (Tab completa o caminho)" },
         .{ "Ctrl+V / Ctrl+Shift+V", "colar texto / imagem (ou arraste um arquivo)" },
