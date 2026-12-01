@@ -117,6 +117,35 @@ pub const Media = struct {
         return .loading;
     }
 
+    /// Pede a prévia de bytes locais (upload). Chave resultante: "local-<id>".
+    /// Funciona mesmo com media "off" se o serviço estiver de pé.
+    pub fn previewLocal(self: *Media, id: []const u8, data: []const u8) void {
+        const svc = self.svc orelse return;
+        const copy = self.gpa.dupe(u8, data) catch return;
+        var kb: [128]u8 = undefined;
+        const k = std.fmt.bufPrint(&kb, "local-{s}", .{id}) catch return self.gpa.free(copy);
+        if (!self.pending.contains(k)) {
+            const owned = self.gpa.dupe(u8, k) catch return self.gpa.free(copy);
+            self.pending.put(self.gpa, owned, {}) catch {
+                self.gpa.free(owned);
+                return self.gpa.free(copy);
+            };
+        }
+        _ = svc.requestLocal(id, copy);
+    }
+
+    /// Estado de uma chave já pedida (sem disparar download).
+    pub fn lookupKey(self: *Media, k: []const u8) Lookup {
+        if (self.tex.contains(k)) {
+            const d = self.dims.get(k) orelse .{ 0, 0 };
+            const owned = self.dims.getKey(k) orelse return .loading;
+            return .{ .ready = .{ .key = owned, .w = d[0], .h = d[1] } };
+        }
+        if (self.failed.get(k)) |why| return .{ .failed = why };
+        if (self.pending.contains(k)) return .loading;
+        return .off;
+    }
+
     /// Modo "click": libera os anexos de imagem desta mensagem.
     pub fn reveal(self: *Media, files: []const model.File) void {
         for (files) |f| {
@@ -179,6 +208,11 @@ pub const Media = struct {
         return self.tex.get(key);
     }
 };
+
+/// Assinatura de imagem que o helper sabe mostrar (só para decidir a prévia).
+pub fn isImageBytes(d: []const u8) bool {
+    return @import("../media/image.zig").sniff(d) != null;
+}
 
 /// Linhas×colunas de um anexo de imagem: altura até `max_rows`, largura
 /// proporcional (em células de cw×ch px) limitada a `max_cols`.

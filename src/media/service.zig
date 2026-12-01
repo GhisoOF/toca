@@ -54,7 +54,8 @@ pub fn previewUrl(buf: []u8, autumn: []const u8, r: Request) ?[]const u8 {
     return std.fmt.bufPrint(buf, "{s}/{s}/{s}", .{ std.mem.trimEnd(u8, autumn, "/"), @tagName(r.tag), r.id }) catch null;
 }
 
-const Job = struct { tag: Tag, id: [96]u8, id_len: usize };
+/// `local`: bytes de um arquivo nosso (prévia de upload), dono = o job.
+const Job = struct { tag: Tag, id: [96]u8, id_len: usize, local: ?[]u8 = null };
 
 pub const Service = struct {
     gpa: std.mem.Allocator,
@@ -107,9 +108,34 @@ pub const Service = struct {
         return true;
     }
 
+    /// Prévia de um arquivo local (upload): decodifica no helper isolado e
+    /// posta media_ready com a chave "local-<id>". Fica com `data`.
+    pub fn requestLocal(self: *Service, id: []const u8, data: []u8) bool {
+        if (!cache_mod.validKey(id) or id.len > 96) {
+            self.gpa.free(data);
+            return false;
+        }
+        var j: Job = .{ .tag = .attachments, .id = undefined, .id_len = id.len, .local = data };
+        @memcpy(j.id[0..id.len], id);
+        self.jobs.push(j) catch {
+            self.gpa.free(data);
+            return false;
+        };
+        return true;
+    }
+
     fn run(self: *Service) void {
         self.disk.evict(self.gpa); // limpeza na partida
-        while (self.jobs.pop()) |j| self.handle(.{ .tag = j.tag, .id = j.id[0..j.id_len] });
+        while (self.jobs.pop()) |j| {
+            if (j.local) |data| {
+                defer self.gpa.free(data);
+                var kb: [128]u8 = undefined;
+                const k = std.fmt.bufPrint(&kb, "local-{s}", .{j.id[0..j.id_len]}) catch continue;
+                self.decodeAndPost(k, data, .{ .w = 480, .h = 320 });
+            } else self.handle(.{ .tag = j.tag, .id = j.id[0..j.id_len] });
+        }
+        // fila fechada: libera bytes locais que sobraram
+        while (self.jobs.tryPop()) |j| if (j.local) |d| self.gpa.free(d);
     }
 
     fn handle(self: *Service, r: Request) void {
@@ -124,6 +150,10 @@ pub const Service = struct {
         };
         defer self.gpa.free(data);
         const ms = r.tag.maxSize();
+        self.decodeAndPost(k, data, .{ .w = ms.w, .h = ms.h });
+    }
+
+    fn decodeAndPost(self: *Service, k: []const u8, data: []const u8, ms: struct { w: u16, h: u16 }) void {
         const img = self.decoder.decode(self.gpa, data, ms.w, ms.h) catch |err| {
             log.debug("{s}: não decodificou ({s})", .{ k, @errorName(err) });
             return self.failed(k, "imagem inválida");

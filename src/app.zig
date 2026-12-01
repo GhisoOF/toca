@@ -26,6 +26,7 @@ const views = @import("ui/views.zig");
 const editor = @import("ui/editor.zig");
 const voice = @import("voice/session.zig");
 const media_mod = @import("ui/media.zig");
+const width = @import("ui/width.zig");
 
 pub const Theme = theme_mod.Theme;
 pub const Rect = grid_mod.Rect;
@@ -56,7 +57,26 @@ pub const ConfirmAction = union(enum) {
     delete_message: struct { channel: []u8, id: []u8 },
     logout: void,
     delete_preset: usize,
+    /// enviar o arquivo em `App.staged` (prévia mostrada na confirmação)
+    send_staged: void,
 };
+
+/// Arquivo pronto para enviar, esperando confirmação (bytes já lidos).
+pub const Staged = struct {
+    name: []u8,
+    data: []u8,
+    channel: []u8,
+    /// id da prévia local ("local-<id>" no Media)
+    id: [16]u8,
+    image: bool,
+
+    pub fn idSlice(s: *const Staged) []const u8 {
+        return std.mem.sliceTo(&s.id, 0);
+    }
+};
+
+/// limite de upload (o Autumn do stoat.chat aceita 20 MB em anexos)
+pub const max_upload = 20 * 1024 * 1024;
 
 pub const PromptAction = union(enum) {
     attach_file: void,
@@ -157,6 +177,12 @@ pub const App = struct {
     overlay_input: Input,
     overlay_sel: usize = 0,
     confirm: ?ConfirmAction = null,
+    staged: ?Staged = null,
+    /// upload em andamento (para o progresso na barra de status)
+    upload_nonce: [32]u8 = undefined,
+    upload_nonce_len: usize = 0,
+    upload_name: [64]u8 = undefined,
+    upload_name_len: usize = 0,
     confirm_text: [512]u8 = undefined,
     confirm_len: usize = 0,
     prompt: ?PromptAction = null,
@@ -588,6 +614,16 @@ pub const App = struct {
                 self.voiceFailed(vf.channel, vf.reason);
             },
             .media_ready => |m| self.media.onReady(m.key, m.w, m.h, m.rgba),
+            .clipboard_image => |ci| {
+                const copy = self.gpa.dupe(u8, ci.data) catch return;
+                self.stageBytes(ci.name, copy);
+            },
+            .upload_progress => |up| if (std.mem.eql(u8, up.nonce, self.upload_nonce[0..self.upload_nonce_len])) {
+                const pct = if (up.total > 0) up.sent * 100 / up.total else 0;
+                var sb: [32]u8 = undefined;
+                var tb: [32]u8 = undefined;
+                self.setNotice("enviando {s}… {d}% ({s} de {s})", .{ self.upload_name[0..self.upload_name_len], pct, sys.fmtSize(&sb, up.sent), sys.fmtSize(&tb, up.total) }, false);
+            },
             .media_failed => |m| self.media.onFailed(m.key, m.reason),
             .voice_speaking => |sp| {
                 if (sp.speaking) {
@@ -900,28 +936,138 @@ pub const App = struct {
         return false;
     }
 
+    /// Prompt / `/anexar` / arrastar: lê o arquivo (até 20 MB) e pede confirmação.
     pub fn attachFile(self: *App, raw_path: []const u8) void {
-        const ch = self.sel_channel orelse return;
         const path = paths_mod.expandUser(self.fa(), self.paths.home, raw_path) catch {
             self.setNotice("caminho inválido", .{}, true);
             return;
         };
+        const data = paths_mod.readLimited(self.io, self.gpa, path, max_upload) catch |err| {
+            self.setNotice("não li {s}: {s}", .{ std.fs.path.basename(path), switch (err) {
+                error.StreamTooLong => "maior que 20 MB",
+                error.FileNotFound => "não existe",
+                error.IsDir => "é um diretório",
+                error.AccessDenied => "sem permissão",
+                else => @errorName(err),
+            } }, true);
+            return;
+        };
+        self.stageBytes(std.fs.path.basename(path), data);
+    }
+
+    /// Guarda os bytes (fica dono de `data`), pede a prévia se for imagem e
+    /// abre a confirmação com nome e tamanho.
+    pub fn stageBytes(self: *App, name: []const u8, data: []u8) void {
+        const ch_id = self.sel_channel orelse {
+            self.gpa.free(data);
+            return self.setNotice("abra um canal antes de anexar", .{}, true);
+        };
+        if (data.len == 0 or data.len > max_upload) {
+            self.gpa.free(data);
+            return self.setNotice("arquivo vazio ou maior que 20 MB", .{}, true);
+        }
+        self.dropStaged();
+        // nome sem controle/bidi (aparece na tela e no multipart)
+        var nb: [64]u8 = undefined;
+        var n: usize = 0;
+        var it: width.Iter = .{ .s = name };
+        while (it.next()) |cp| {
+            if (width.isDangerous(cp)) continue;
+            var tmp: [4]u8 = undefined;
+            const l = std.unicode.utf8Encode(cp, &tmp) catch continue;
+            if (n + l > nb.len) break;
+            @memcpy(nb[n..][0..l], tmp[0..l]);
+            n += l;
+        }
+        const safe = if (n > 0) nb[0..n] else "arquivo";
+        var st: Staged = .{
+            .name = self.gpa.dupe(u8, safe) catch return self.gpa.free(data),
+            .data = data,
+            .channel = self.gpa.dupe(u8, ch_id) catch return self.gpa.free(data),
+            .id = @splat(0),
+            .image = media_mod.isImageBytes(data),
+        };
+        var r: [6]u8 = undefined;
+        self.io.random(&r);
+        _ = std.fmt.bufPrint(st.id[0..12], "{x}", .{r}) catch {};
+        if (st.image) self.media.previewLocal(st.idSlice(), data);
+        self.staged = st;
+        var sb: [32]u8 = undefined;
+        const ch_name = if (self.store.channels.get(ch_id)) |cc| self.store.channelName(cc) else "?";
+        self.openConfirm(.{ .send_staged = {} }, "Enviar {s} ({s}) para {s}?", .{ st.name, sys.fmtSize(&sb, data.len), ch_name });
+    }
+
+    fn dropStaged(self: *App) void {
+        const st = self.staged orelse return;
+        self.gpa.free(st.name);
+        self.gpa.free(st.data);
+        self.gpa.free(st.channel);
+        self.staged = null;
+    }
+
+    /// Confirmado: mensagem pendente + upload no worker (com progresso).
+    fn sendStaged(self: *App) void {
+        const st = self.staged orelse return;
+        defer self.dropStaged();
         var nb: [32]u8 = undefined;
         const nonce = self.newNonce(&nb);
         const caption = std.mem.trim(u8, self.input.slice(), " \n");
-        self.store.insertMessage(.{ ._id = nonce, .channel = ch, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = &.{.{ ._id = "", .filename = std.fs.path.basename(path) }} }) catch {};
+        self.store.insertMessage(.{ ._id = nonce, .channel = st.channel, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = &.{.{ ._id = "", .filename = st.name }} }) catch {};
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
         j.kind = .{ .send = .{
-            .channel = a.dupe(u8, ch) catch return,
+            .channel = a.dupe(u8, st.channel) catch return,
             .content = a.dupe(u8, caption) catch return,
             .nonce = a.dupe(u8, nonce) catch return,
             .reply = null,
-            .file = a.dupe(u8, path) catch return,
+            .file = null,
+            .data = a.dupe(u8, st.data) catch return,
+            .filename = a.dupe(u8, st.name) catch return,
         } };
         self.worker.submit(j);
         self.input.wipe();
-        self.setNotice("enviando {s}…", .{std.fs.path.basename(path)}, false);
+        self.upload_nonce_len = @min(nonce.len, self.upload_nonce.len);
+        @memcpy(self.upload_nonce[0..self.upload_nonce_len], nonce[0..self.upload_nonce_len]);
+        self.upload_name_len = @min(st.name.len, self.upload_name.len);
+        @memcpy(self.upload_name[0..self.upload_name_len], st.name[0..self.upload_name_len]);
+        self.setNotice("enviando {s}…", .{st.name}, false);
+    }
+
+    /// Ctrl+V sem texto na área de transferência / Ctrl+Shift+V: imagem.
+    fn pasteImage(self: *App) void {
+        if (self.sel_channel == null) return;
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .clipboard_image = .{ .wayland = self.env.get("WAYLAND_DISPLAY") != null } };
+        self.worker.submit(j);
+        self.setNotice("lendo imagem da área de transferência…", .{}, false);
+    }
+
+    /// Tab no prompt de anexo: completa o caminho (como num shell).
+    fn completeAttachPath(self: *App) void {
+        const typed = self.overlay_input.slice();
+        const a = self.fa();
+        const full = paths_mod.expandUser(a, self.paths.home, if (typed.len > 0) typed else "~/") catch return;
+        const ends_slash = typed.len > 0 and typed[typed.len - 1] == '/';
+        const dir = if (ends_slash) full else std.fs.path.dirname(full) orelse "/";
+        const base = if (ends_slash) "" else std.fs.path.basename(full);
+        var d = std.Io.Dir.cwd().openDir(self.io, dir, .{ .iterate = true }) catch return self.setNotice("diretório não existe: {s}", .{dir}, true);
+        defer d.close(self.io);
+        var names: std.ArrayList([]const u8) = .empty;
+        var kinds: std.ArrayList(bool) = .empty; // é diretório?
+        var it = d.iterate();
+        while (it.next(self.io) catch null) |e| {
+            if (names.items.len >= 2000) break;
+            names.append(a, a.dupe(u8, e.name) catch break) catch break;
+            kinds.append(a, e.kind == .directory) catch break;
+        }
+        const r = sys.completeName(names.items, base);
+        if (r.matches == 0) return self.setNotice("nada começa com \"{s}\"", .{base}, true);
+        // mantém o que foi digitado antes do último componente (inclusive "~/")
+        const head_len = if (ends_slash) typed.len else (std.mem.findScalarLast(u8, typed, '/') orelse return) + 1;
+        const slash: []const u8 = if (r.only) |i| (if (kinds.items[i]) "/" else "") else "";
+        const out = std.fmt.allocPrint(a, "{s}{s}{s}", .{ typed[0..head_len], r.common, slash }) catch return;
+        self.overlay_input.set(out);
+        if (r.matches > 1) self.setNotice("{d} opções começam com \"{s}\"", .{ r.matches, r.common }, false);
     }
 
     pub fn setStatus(self: *App, presence: []const u8, text: ?[]const u8) void {
@@ -1206,6 +1352,7 @@ pub const App = struct {
                 self.gpa.free(d.channel);
                 self.gpa.free(d.id);
             },
+            .send_staged => self.dropStaged(),
             else => {},
         };
         self.confirm = null;
@@ -1265,6 +1412,7 @@ pub const App = struct {
                 self.overlay = .editor;
                 return;
             },
+            .send_staged => self.sendStaged(),
         }
         self.closeOverlay();
     }
@@ -1283,6 +1431,13 @@ pub const App = struct {
                     c.SDL_WINDOWEVENT_FOCUS_LOST => self.focused_window = false,
                     else => {},
                 }
+                self.dirty = true;
+            },
+            c.SDL_DROPFILE => {
+                // arrastar e soltar um arquivo na janela: confirmação de envio
+                const f = e.drop.file orelse return;
+                defer c.SDL_free(f);
+                if (self.screen == .main and self.overlay == .none) self.attachFile(std.mem.span(f));
                 self.dirty = true;
             },
             c.SDL_KEYDOWN => {
@@ -1607,7 +1762,7 @@ pub const App = struct {
                 c.SDLK_e => in.end(),
                 c.SDLK_u => in.killToStart(),
                 c.SDLK_w => in.killWord(),
-                c.SDLK_v => self.paste(in),
+                c.SDLK_v => if (shift or c.SDL_HasClipboardText() == c.SDL_FALSE) self.pasteImage() else self.paste(in),
                 c.SDLK_l => {
                     in.wipe();
                     self.cancelReplyEdit();
@@ -1700,6 +1855,7 @@ pub const App = struct {
             .help => self.closeOverlay(),
             .prompt => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
+                c.SDLK_TAB => if (self.prompt != null and self.prompt.? == .attach_file) self.completeAttachPath(),
                 c.SDLK_BACKSPACE => if (ctrl) self.overlay_input.killWord() else self.overlay_input.backspace(),
                 c.SDLK_LEFT => self.overlay_input.left(),
                 c.SDLK_RIGHT => self.overlay_input.right(),

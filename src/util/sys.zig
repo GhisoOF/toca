@@ -65,6 +65,107 @@ pub fn fmtSize(buf: []u8, bytes: u64) []const u8 {
     return std.fmt.bufPrint(buf, "{d:.1} MB", .{kb / 1024.0}) catch "";
 }
 
+/// Roda um programa (argv direto, via PATH, sem shell), stdin e stderr em
+/// /dev/null, e devolve o stdout. Mata o processo se passar de `limit` bytes
+/// ou de `timeout_ms`. Erro se ele sair com código ≠ 0.
+pub fn captureOutput(gpa: std.mem.Allocator, argv: []const [*:0]const u8, limit: usize, timeout_ms: i64) ![]u8 {
+    const linux = std.os.linux;
+    if (argv.len == 0 or argv.len > 15) return error.BadArgs;
+    var p: [2]i32 = undefined;
+    if (linux.errno(linux.pipe2(&p, .{ .CLOEXEC = true })) != .SUCCESS) return error.SpawnFailed;
+    defer _ = linux.close(p[0]);
+    var fa: c.posix_spawn_file_actions_t = undefined;
+    if (c.posix_spawn_file_actions_init(&fa) != 0) {
+        _ = linux.close(p[1]);
+        return error.SpawnFailed;
+    }
+    defer _ = c.posix_spawn_file_actions_destroy(&fa);
+    _ = c.posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", c.O_RDONLY, 0);
+    _ = c.posix_spawn_file_actions_adddup2(&fa, p[1], 1);
+    _ = c.posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", c.O_WRONLY, 0);
+    var av: [16:null]?[*:0]const u8 = @splat(null);
+    for (argv, 0..) |x, i| av[i] = x;
+    var pid: c.pid_t = 0;
+    const env: [*c]const [*c]u8 = @ptrCast(std.c.environ);
+    const rc = c.posix_spawnp(&pid, argv[0], &fa, null, @ptrCast(&av), @constCast(env));
+    _ = linux.close(p[1]);
+    if (rc != 0) return error.SpawnFailed;
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    const deadline = monoMs() + timeout_ms;
+    var ok = true;
+    while (true) {
+        const left = deadline - monoMs();
+        if (left <= 0) {
+            ok = false;
+            break;
+        }
+        var pfd = [_]linux.pollfd{.{ .fd = p[0], .events = linux.POLL.IN, .revents = 0 }};
+        const pr = linux.poll(&pfd, 1, @intCast(@min(left, 500)));
+        if (linux.errno(pr) == .INTR) continue;
+        if (pr == 0) continue;
+        var buf: [64 * 1024]u8 = undefined;
+        const n = linux.read(p[0], &buf, buf.len);
+        if (linux.errno(n) == .INTR) continue;
+        if (linux.errno(n) != .SUCCESS or n == 0) break;
+        if (out.items.len + n > limit) {
+            ok = false;
+            break;
+        }
+        try out.appendSlice(gpa, buf[0..n]);
+    }
+    if (!ok) _ = linux.kill(pid, .KILL);
+    var status: c_int = 0;
+    _ = c.waitpid(pid, &status, 0);
+    if (!ok) return error.TooLarge;
+    const st: u32 = @bitCast(status);
+    if (!linux.W.IFEXITED(st) or linux.W.EXITSTATUS(st) != 0) return error.CommandFailed;
+    return out.toOwnedSlice(gpa);
+}
+
+/// Completa o último componente de um caminho: dado o prefixo digitado e os
+/// nomes do diretório, devolve o maior prefixo comum dos que casam (e quantos
+/// casaram). Arquivos ocultos só aparecem se o prefixo começar com '.'.
+pub fn completeName(names: []const []const u8, prefix: []const u8) struct { common: []const u8, matches: usize, only: ?usize } {
+    var common: ?[]const u8 = null;
+    var n: usize = 0;
+    var only: ?usize = null;
+    for (names, 0..) |nm, i| {
+        if (!std.mem.startsWith(u8, nm, prefix)) continue;
+        if (nm.len > 0 and nm[0] == '.' and (prefix.len == 0 or prefix[0] != '.')) continue;
+        n += 1;
+        only = i;
+        if (common) |cm| {
+            var k: usize = 0;
+            while (k < cm.len and k < nm.len and cm[k] == nm[k]) k += 1;
+            common = cm[0..k];
+        } else common = nm;
+    }
+    return .{ .common = common orelse prefix, .matches = n, .only = if (n == 1) only else null };
+}
+
+test "completar nome" {
+    const names = [_][]const u8{ "imagem.png", "imagens", "README.md", ".oculto" };
+    const a = completeName(&names, "ima");
+    try std.testing.expectEqualStrings("image", a.common);
+    try std.testing.expectEqual(@as(usize, 2), a.matches);
+    const b = completeName(&names, "R");
+    try std.testing.expectEqualStrings("README.md", b.common);
+    try std.testing.expectEqual(@as(?usize, 2), b.only);
+    try std.testing.expectEqual(@as(usize, 3), completeName(&names, "").matches); // sem ocultos
+    try std.testing.expectEqual(@as(usize, 1), completeName(&names, ".").matches);
+    try std.testing.expectEqual(@as(usize, 0), completeName(&names, "x").matches);
+}
+
+test "capturar saída de um programa" {
+    const out = try captureOutput(std.testing.allocator, &.{ "printf", "%s", "olá" }, 1024, 5000);
+    defer std.testing.allocator.free(out);
+    try std.testing.expectEqualStrings("olá", out);
+    try std.testing.expectError(error.TooLarge, captureOutput(std.testing.allocator, &.{ "head", "-c", "5000", "/dev/zero" }, 100, 5000));
+    try std.testing.expectError(error.CommandFailed, captureOutput(std.testing.allocator, &.{"false"}, 100, 5000));
+    try std.testing.expectError(error.TooLarge, captureOutput(std.testing.allocator, &.{ "sleep", "5" }, 100, 200));
+}
+
 test "url segura" {
     try std.testing.expect(isSafeUrl("https://stoat.chat/x?y=1"));
     try std.testing.expect(!isSafeUrl("javascript:alert(1)"));

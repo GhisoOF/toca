@@ -205,7 +205,8 @@ async def send(req):
         m["replies"] = [r["id"] for r in body["replies"]]
     if body.get("attachments"):
         m["attachments"] = [{"_id": a, "tag": "attachments", "filename": UPLOADS.get(a, ("arquivo", 0))[0],
-                             "size": UPLOADS.get(a, ("", 0))[1], "content_type": "application/octet-stream"} for a in body["attachments"]]
+                             "size": UPLOADS.get(a, ("", 0))[1], "content_type": "application/octet-stream",
+                             "metadata": UPLOAD_META.get(a, {"type": "File"})} for a in body["attachments"]]
     MESSAGES.setdefault(cid, []).append(m)
     CHANNELS[cid]["last_message_id"] = m["_id"]
     await broadcast({"type": "Message", **m})
@@ -278,7 +279,23 @@ async def upload(req):
     data = await part.read()
     fid = "up" + "".join(random.choice(string.ascii_lowercase) for _ in range(10))
     UPLOADS[fid] = (part.filename, len(data))
+    # como o Autumn: imagem ganha metadata e um preview WebP (se houver Pillow)
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        UPLOAD_META[fid] = {"type": "Image", "width": im.width, "height": im.height}
+        im.thumbnail((1280, 1280))
+        out = io.BytesIO()
+        im.convert("RGBA").save(out, "WEBP", quality=80)
+        UPLOAD_PREVIEW[fid] = out.getvalue()
+    except Exception:
+        UPLOAD_META[fid] = {"type": "File"}
     return web.json_response({"id": fid})
+
+
+UPLOAD_META = {}
+UPLOAD_PREVIEW = {}
 
 
 MEDIA_DIR = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), "mock_media")
@@ -298,6 +315,8 @@ async def autumn_preview(req):
         raise web.HTTPPermanentRedirect(f"/autumn/{req.match_info['tag']}/gif1/anim.gif")
     if fid == "huge":
         return web.Response(body=b"\0" * (6 * 1024 * 1024), content_type="image/webp")
+    if fid in UPLOAD_PREVIEW:
+        return web.Response(body=UPLOAD_PREVIEW[fid], content_type="image/webp")
     name = MEDIA.get(fid)
     if not name:
         return web.json_response({"type": "NotFound"}, status=404)

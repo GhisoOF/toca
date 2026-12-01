@@ -756,7 +756,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
     } else rb.indent = body_indent;
 
     const body_fg = if (m.pending) dim else if (m.failed) t.get(.@"error") else fg;
-    if (m.content) |content| {
+    if (m.content) |content| if (content.len > 0) {
         const lines = markdown.parse(a, content) catch &.{};
         const code_bg = t.get(.block).over(t.get(.primary_background));
         for (lines, 0..) |ln, li| {
@@ -773,7 +773,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         if (m.failed) rb.push(.{ .text = " ✗ não enviada", .fg = t.get(.@"error") });
         rb.newline();
         rb.row_bg = null;
-    } else if (compact) rb.newline();
+    } else if (compact) rb.newline() else {} else if (compact) rb.newline();
 
     for (m.attachments orelse &.{}) |f| {
         var sb: [32]u8 = undefined;
@@ -1416,8 +1416,32 @@ fn drawConfirm(app: *App) void {
     g.cursor = null;
     const txt = app.confirm_text[0..app.confirm_len];
     const lines = grid_mod.wrap(app.fa(), txt, 60) catch &.{};
-    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5, "confirmar");
+    // envio de arquivo: prévia (decodificada no processo isolado) abaixo do texto
+    const st: ?*const appm.Staged = if (app.confirm != null and app.confirm.? == .send_staged) (if (app.staged) |*s| s else null) else null;
+    const preview_rows: i32 = if (st != null and st.?.image) 10 else 0;
+    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5 + preview_rows, if (st != null) "enviar arquivo" else "confirmar");
     for (lines, 0..) |ln, i| _ = g.text(inner.x + 1, inner.y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.foreground), .max = inner.w - 2 });
+    if (st) |s| if (s.image) {
+        const py = inner.y + @as(i32, @intCast(lines.len)) + 1;
+        var kb: [64]u8 = undefined;
+        const k = std.fmt.bufPrint(&kb, "local-{s}", .{s.idSlice()}) catch "";
+        switch (app.media.lookupKey(k)) {
+            .ready => |r| {
+                const cells = media.attachmentCells(r.w, r.h, app.font.cell_w, app.font.cell_h, preview_rows - 1, inner.w - 2);
+                var row: i32 = 0;
+                while (row < cells.rows) : (row += 1) g.image(.{
+                    .key = r.key,
+                    .rect = .{ .x = inner.x + 1, .y = py + row, .w = cells.cols, .h = 1 },
+                    .band = @intCast(row),
+                    .bands = @intCast(cells.rows),
+                    .total_w = cells.cols,
+                });
+            },
+            .loading => _ = g.text(inner.x + 1, py, "gerando prévia…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }),
+            .failed => |why| _ = g.text(inner.x + 1, py, std.fmt.allocPrint(app.fa(), "sem prévia: {s}", .{why}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }),
+            else => _ = g.text(inner.x + 1, py, "(prévia desligada: media \"off\")", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }),
+        }
+    };
     _ = g.text(inner.x + 1, inner.y + inner.h - 1, "[Enter/s] sim    [Esc/n] não", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
 }
 
@@ -1454,7 +1478,8 @@ fn drawHelp(app: *App) void {
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
         .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
-        .{ "Ctrl+O  /anexar", "enviar arquivo" },
+        .{ "Ctrl+O  /anexar", "enviar arquivo (Tab completa o caminho)" },
+        .{ "Ctrl+V / Ctrl+Shift+V", "colar texto / imagem (ou arraste um arquivo)" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
         .{ "Enter (painel de voz)", "entra/sai da chamada" },

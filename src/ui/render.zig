@@ -102,8 +102,8 @@ pub const Renderer = struct {
         }
 
         // 3) imagens (por cima dos glifos; overlays as escondem)
-        if (textures) |ts| for (g.images.items) |p| {
-            if (occluded(g, p.rect)) continue;
+        if (textures) |ts| for (g.images.items, 0..) |p, i| {
+            if (occluded(g, p.rect, i)) continue;
             const tex = ts.get(ts.ctx, p.key) orelse continue;
             self.drawImage(tex, p, cw, ch);
         };
@@ -125,8 +125,10 @@ pub const Renderer = struct {
         c.SDL_RenderPresent(self.ren);
     }
 
-    fn occluded(g: *const Grid, r: grid_mod.Rect) bool {
-        for (g.occluders.items) |o| {
+    fn occluded(g: *const Grid, r: grid_mod.Rect, idx: usize) bool {
+        for (g.occluders.items) |oc| {
+            if (idx >= oc.hides_before) continue;
+            const o = oc.rect;
             if (r.x < o.x + o.w and o.x < r.x + r.w and r.y < o.y + o.h and o.y < r.y + r.h) return true;
         }
         return false;

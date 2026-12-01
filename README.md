@@ -35,6 +35,9 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
   (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção
   mantida) e emojis do servidor — decodificados num processo isolado (ver Segurança)
+- **enviar arquivos**: `Ctrl+O` (com `Tab` completando o caminho), arrastar para a janela
+  ou colar uma imagem (`wl-paste` no Wayland, `xclip` no X11); antes de enviar aparece
+  uma confirmação com nome, tamanho e prévia, e a barra de status mostra o progresso
 
 **Voz** (LiveKit, o mesmo backend do Stoat)
 - entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
@@ -115,6 +118,7 @@ Gentoo:
 emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
            media-libs/opus net-libs/libdatachannel media-fonts/noto-emoji \
            media-libs/libwebp media-libs/libpng media-libs/libjpeg-turbo
+# opcional, para colar imagens: gui-apps/wl-clipboard (Wayland) ou x11-misc/xclip (X11)
 # Zig 0.17: tarball oficial em https://ziglang.org/download/
 zig build -Drelease=true
 ./zig-out/bin/toca
@@ -151,7 +155,9 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | `↑` com input vazio | editar sua última mensagem |
 | NORMAL: `j k g G` | mover seleção |
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
-| `Ctrl+O` ou `/anexar caminho` | enviar arquivo |
+| `Ctrl+O` ou `/anexar caminho` | enviar arquivo (`Tab` completa o caminho) |
+| arrastar um arquivo para a janela | enviar arquivo |
+| `Ctrl+V` sem texto copiado / `Ctrl+Shift+V` | colar imagem da área de transferência |
 | `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
 | `Ctrl+M`/`Alt+M`, `Alt+D` | mutar, ensurdecer |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |

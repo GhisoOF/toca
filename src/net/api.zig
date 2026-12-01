@@ -30,6 +30,13 @@ pub const Client = struct {
     base: []const u8,
     token: ?[]const u8 = null,
     token_header: []const u8 = "X-Session-Token",
+    /// chamado durante o envio do corpo (uploads), em blocos de 64 KB
+    progress: ?Progress = null,
+
+    pub const Progress = struct {
+        ctx: *anyopaque,
+        f: *const fn (ctx: *anyopaque, sent: usize, total: usize) void,
+    };
 
     pub fn init(gpa: std.mem.Allocator, io: Io, base: []const u8) Client {
         return .{
@@ -82,7 +89,14 @@ pub const Client = struct {
         if (body) |b| {
             req.transfer_encoding = .{ .content_length = b.len };
             var bw = try req.sendBodyUnflushed(&.{});
-            try bw.writer.writeAll(b);
+            var off: usize = 0;
+            while (off < b.len) {
+                const n = @min(b.len - off, 64 * 1024);
+                try bw.writer.writeAll(b[off..][0..n]);
+                try bw.writer.flush();
+                off += n;
+                if (self.progress) |p| p.f(p.ctx, off, b.len);
+            }
             try bw.end();
             try req.connection.?.flush();
         } else {
@@ -132,7 +146,7 @@ pub const Client = struct {
     pub threadlocal var last_error_len: usize = 0;
 
     fn checkStatus(res: Response, arena: std.mem.Allocator) !void {
-        const code = @intFromEnum(res.status);
+        const code = @backingInt(res.status);
         if (code >= 200 and code < 300) return;
         last_error_len = 0;
         if (std.json.parseFromSliceLeaky(model.ApiError, arena, res.body, .{ .ignore_unknown_fields = true })) |e| {

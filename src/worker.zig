@@ -19,7 +19,10 @@ pub const Job = struct {
         logout: void,
         history: struct { channel: []const u8, before: ?[]const u8 },
         members: []const u8,
-        send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8 },
+        /// `file`: caminho a ler; `data`+`filename`: bytes já em memória (colados/confirmados)
+        send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, data: ?[]const u8 = null, filename: ?[]const u8 = null },
+        /// lê uma imagem da área de transferência (wl-paste no Wayland, xclip no X11)
+        clipboard_image: struct { wayland: bool },
         edit: struct { channel: []const u8, id: []const u8, content: []const u8 },
         delete: struct { channel: []const u8, id: []const u8 },
         react: struct { channel: []const u8, id: []const u8, emoji: []const u8, add: bool },
@@ -176,7 +179,19 @@ pub const Worker = struct {
             .send => |s| {
                 var attach: [1][]const u8 = undefined;
                 var na: usize = 0;
-                if (s.file) |path| {
+                if (s.data) |bytes| {
+                    if (self.autumn.len == 0) return error.UploadUnavailable;
+                    var prog: UploadProgress = .{ .worker = self, .nonce = s.nonce };
+                    api.progress = .{ .ctx = &prog, .f = UploadProgress.cb };
+                    defer api.progress = null;
+                    attach[0] = api.upload(a, self.autumn, s.filename orelse "arquivo", bytes) catch |err| {
+                        e.kind = .{ .send_failed = .{ .channel = try a.dupe(u8, s.channel), .nonce = try a.dupe(u8, s.nonce), .reason = try failText(a, err) } };
+                        posted = true;
+                        self.sink.post(e);
+                        return;
+                    };
+                    na = 1;
+                } else if (s.file) |path| {
                     if (self.autumn.len == 0) return error.UploadUnavailable;
                     const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(20 * 1024 * 1024)) catch |err| {
                         e.kind = .{ .send_failed = .{ .channel = try a.dupe(u8, s.channel), .nonce = try a.dupe(u8, s.nonce), .reason = try failText(a, err) } };
@@ -217,6 +232,19 @@ pub const Worker = struct {
                 return;
             },
             .open_dm => |u| e.kind = .{ .dm_opened = try api.openDm(a, u) },
+            .clipboard_image => |x| {
+                const data = clipboardImage(self.gpa, x.wayland) catch |err| {
+                    self.notice(switch (err) {
+                        error.NoImage => "a área de transferência não tem imagem",
+                        error.SpawnFailed => if (x.wayland) "precisa do wl-paste (gui-apps/wl-clipboard)" else "precisa do xclip (x11-misc/xclip)",
+                        error.TooLarge => "imagem da área de transferência grande demais (máx. 20 MB)",
+                        else => "não consegui ler a área de transferência",
+                    }, "", true);
+                    return;
+                };
+                defer self.gpa.free(data);
+                e.kind = .{ .clipboard_image = .{ .data = try a.dupe(u8, data), .name = try a.dupe(u8, "colado.png") } };
+            },
             .join_call => |x| {
                 const node = @import("voice/nodes.zig").pickFastest(self.io, x.nodes);
                 const tok = api.joinCall(a, x.channel, node) catch |err| {
@@ -234,6 +262,46 @@ pub const Worker = struct {
         self.sink.post(e);
     }
 };
+
+/// Progresso do upload → evento (no máximo a cada 5%).
+const UploadProgress = struct {
+    worker: *Worker,
+    nonce: []const u8,
+    last_pct: u32 = 0,
+    fn cb(ctx: *anyopaque, sent: usize, total: usize) void {
+        const self: *UploadProgress = @ptrCast(@alignCast(ctx));
+        if (total == 0) return;
+        const pct: u32 = @intCast(sent * 100 / total);
+        if (pct < self.last_pct + 5 and sent < total) return;
+        self.last_pct = pct;
+        const e = ev.Event.create(self.worker.gpa) catch return;
+        e.kind = .{ .upload_progress = .{ .nonce = e.alloc().dupe(u8, self.nonce) catch return e.destroy(self.worker.gpa), .sent = sent, .total = total } };
+        self.worker.sink.post(e);
+    }
+};
+
+pub const max_clipboard = 20 * 1024 * 1024;
+
+/// PNG da área de transferência via argv direto (sem shell), com limite.
+fn clipboardImage(gpa: std.mem.Allocator, wayland: bool) ![]u8 {
+    const sys = @import("util/sys.zig");
+    const types = if (wayland)
+        sys.captureOutput(gpa, &.{ "wl-paste", "--list-types" }, 64 * 1024, 3000)
+    else
+        sys.captureOutput(gpa, &.{ "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o" }, 64 * 1024, 3000);
+    const t = types catch |e| return if (e == error.CommandFailed) error.NoImage else e;
+    defer gpa.free(t);
+    if (std.mem.find(u8, t, "image/png") == null) return error.NoImage;
+    const data = if (wayland)
+        try sys.captureOutput(gpa, &.{ "wl-paste", "--no-newline", "--type", "image/png" }, max_clipboard, 5000)
+    else
+        try sys.captureOutput(gpa, &.{ "xclip", "-selection", "clipboard", "-t", "image/png", "-o" }, max_clipboard, 5000);
+    if (data.len < 8 or !std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n")) {
+        gpa.free(data);
+        return error.NoImage;
+    }
+    return data;
+}
 
 fn failText(a: std.mem.Allocator, err: anyerror) ![]const u8 {
     const detail = api_mod.Client.lastError();

@@ -82,6 +82,8 @@ pub const ImagePlace = struct {
     total_w: i32 = 0,
 };
 
+pub const Occluder = struct { rect: Rect, hides_before: usize };
+
 pub const Grid = struct {
     gpa: std.mem.Allocator,
     w: i32 = 0,
@@ -94,7 +96,7 @@ pub const Grid = struct {
     /// imagens do frame (chaves no arena do frame) e áreas que as escondem
     /// (overlays desenhados por cima)
     images: std.ArrayList(ImagePlace) = .empty,
-    occluders: std.ArrayList(Rect) = .empty,
+    occluders: std.ArrayList(Occluder) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) Grid {
         return .{ .gpa = gpa };
@@ -114,9 +116,11 @@ pub const Grid = struct {
         g.images.append(g.gpa, p) catch {};
     }
 
-    /// Tudo que for desenhado aqui (overlay) fica por cima das imagens.
+    /// Tudo que for desenhado aqui (overlay) fica por cima das imagens já
+    /// registradas; imagens registradas depois (a prévia dentro do próprio
+    /// overlay) continuam visíveis.
     pub fn occlude(g: *Grid, r: Rect) void {
-        g.occluders.append(g.gpa, r) catch {};
+        g.occluders.append(g.gpa, .{ .rect = r, .hides_before = g.images.items.len }) catch {};
     }
 
     pub fn resize(g: *Grid, w: i32, h: i32) !void {
