@@ -82,8 +82,15 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - links mascarados (`[texto](url)`) sempre mostram o domínio real ao lado, e abrir
   qualquer link pede confirmação mostrando a URL completa; só `http(s)` é aceito e o
   navegador é chamado com `xdg-open` sem shell
-- nenhuma mídia remota é baixada ou decodificada automaticamente (sem avatares,
-  imagens ou previews) — menos rastreamento e nenhuma superfície de parser de imagem
+- **imagens** (avatares, ícones, anexos, emojis): sempre o *preview* WebP que o Autumn já
+  reduz no servidor (128 px para avatares/ícones, até 1280 px para anexos), nunca o
+  original; baixado **sem o token de sessão**, sem redirecionamentos (GIF animado vira
+  placeholder) e com limite de 4 MB. A decodificação roda num **processo separado**
+  (`toca --decode-helper`), sem ambiente e sem fds herdados, com seccomp estrito: só
+  `read`/`write`/memória sem `PROT_EXEC`/saída — abrir arquivo, rede, `exec` ou `fork`
+  mata o processo na hora — além de limites de memória (512 MB) e CPU (20 s). O app
+  confere as dimensões e o tamanho da resposta e recria o helper se ele morrer (até 3
+  vezes por minuto). Cache em `~/.cache/toca/media/` (0700, LRU, `media_cache_mb`)
 - respostas e mensagens têm tamanho máximo (8 MB REST, 16 MB WebSocket); JSON é
   parseado com tipos estritos e campos desconhecidos ignorados
 - importação de tema é estrita: só chaves conhecidas, cores validadas, glifos sem
@@ -95,14 +102,16 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 
 ## Compilar
 
-Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel
-(e uma fonte monoespaçada; para emoji colorido, Noto Color Emoji).
+Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel,
+libwebp, libpng e libjpeg-turbo (e uma fonte monoespaçada; para emoji colorido, Noto
+Color Emoji).
 
 Gentoo:
 
 ```sh
 emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
-           media-libs/opus net-libs/libdatachannel media-fonts/noto-emoji
+           media-libs/opus net-libs/libdatachannel media-fonts/noto-emoji \
+           media-libs/libwebp media-libs/libpng media-libs/libjpeg-turbo
 # Zig 0.17: tarball oficial em https://ziglang.org/download/
 zig build -Drelease=true
 ./zig-out/bin/toca
@@ -152,6 +161,7 @@ Arquivos:
 ~/.config/toca/theme.json      tema ativo
 ~/.config/toca/themes/*.json   seus presets
 ~/.local/share/toca/session.json   sessão (0600)
+~/.cache/toca/media/           cache de previews de imagem (0700, LRU)
 ```
 
 `config.json` (todas as chaves são opcionais):
@@ -165,9 +175,14 @@ Arquivos:
   "flash_on_mention": true,
   "send_typing": true,
   "mic_gain": 100,
-  "out_volume": 100
+  "out_volume": 100,
+  "media": "on",
+  "media_cache_mb": 200
 }
 ```
+
+`media`: `"on"` mostra imagens, `"click"` mostra um placeholder até você pedir, `"off"`
+não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
 
 `renderer: "software"` (padrão) não carrega OpenGL — para uma grade de texto é rápido
 e economiza ~100 MB. Use `"gpu"` se preferir aceleração.
@@ -182,6 +197,8 @@ zig build voice-probe && ./zig-out/bin/rtc-loopback   # WebRTC local: Opus via D
 ./zig-out/bin/rtc-loopback renegociar                 # idem, com o áudio chegando numa renegociação (como no LiveKit)
 LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh        # voz ponta a ponta contra um LiveKit local (Docker)
 PYTHONPATH=<protoc out> python3 tests/proto_check.py ./zig-out/bin/proto-check
+toca --decode-file foto.jpg             # decodifica no processo isolado (confere o sandbox)
+toca --media-check avatars <id>         # baixa um preview do Autumn + cache + decodificação
 ```
 
 ## Testar a voz (sem servidor próprio)
@@ -225,7 +242,8 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
 ## Limitações conhecidas
 
 - sem vídeo/compartilhamento de tela (só áudio na voz)
-- imagens e avatares não são exibidos (decisão de segurança/leveza — `o` abre no navegador)
+- imagens e avatares ainda não são desenhados na janela (a busca/decodificação isolada já
+  existe; a exibição vem a seguir) — `o` abre no navegador
 - sem gerenciamento de servidor (criar canais, cargos, convites) — use o cliente web para isso
 - sem notificações do sistema (só pisca a janela em menções)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)

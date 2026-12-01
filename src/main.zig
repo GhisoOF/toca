@@ -19,6 +19,8 @@ const usage =
     \\  --export-theme NOME ARQ   exporta um preset (formato toca)
     \\  --export-revite NOME ARQ  exporta um preset no formato do Revite
     \\  --export-presets DIR      exporta todos os presets para DIR
+    \\  --decode-file ARQ        decodifica uma imagem no processo isolado (diagnóstico)
+    \\  --media-check TAG ID     baixa um preview do Autumn e decodifica (diagnóstico)
     \\  --voice-check [CANAL] [--mic]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
@@ -39,6 +41,9 @@ pub fn main(init: std.process.Init) !void {
     const gpa = if (build_options.lean_alloc) std.heap.c_allocator else init.gpa;
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    // processo isolado de decodificação: antes de qualquer outra coisa
+    // (sem config, sem rede, sem SDL) — ver media/helper.zig
+    if (args.len == 2 and std.mem.eql(u8, args[1], "--decode-helper")) @import("media/helper.zig").main();
     for (args[1..]) |a| {
         if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
             std.debug.print("{s}", .{usage});
@@ -53,6 +58,8 @@ pub fn main(init: std.process.Init) !void {
     try paths.ensureDir(io, p.config);
     try paths.ensureDir(io, p.data);
     try paths.ensureDir(io, p.themes);
+    if (args.len > 2 and std.mem.eql(u8, args[1], "--decode-file")) return decodeFile(gpa, io, args[2]);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--media-check")) return @import("mediacheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {
         try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);
         return;
@@ -63,6 +70,20 @@ pub fn main(init: std.process.Init) !void {
     const app = try App.create(gpa, io, init.environ_map, p);
     defer app.destroy();
     app.run();
+}
+
+/// `toca --decode-file ARQ`: confere o helper isolado com um arquivo local.
+fn decodeFile(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !void {
+    const data = paths.readLimited(io, gpa, path, @import("media/helper.zig").max_input) catch |e| die("não li {s}: {s}", .{ path, @errorName(e) });
+    defer gpa.free(data);
+    var d: @import("media/decoder.zig").Decoder = .{};
+    defer d.deinit();
+    const img = d.decode(gpa, data, 1280, 1280) catch |e| die("não decodificou: {s}", .{@errorName(e)});
+    defer gpa.free(img.rgba);
+    var alpha_min: u8 = 255;
+    var i: usize = 3;
+    while (i < img.rgba.len) : (i += 4) alpha_min = @min(alpha_min, img.rgba[i]);
+    std.debug.print("ok: {d}×{d} RGBA ({d} bytes, alfa mínimo {d}) — decodificado no processo isolado\n", .{ img.w, img.h, img.rgba.len, alpha_min });
 }
 
 const Library = @import("theme/library.zig").Library;

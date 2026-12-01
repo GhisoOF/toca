@@ -8,11 +8,13 @@ pub const Paths = struct {
     config: []const u8, // ~/.config/toca
     data: []const u8, // ~/.local/share/toca
     themes: []const u8, // ~/.config/toca/themes
+    media: []const u8, // ~/.cache/toca/media
     home: []const u8,
 
     pub fn init(arena: std.mem.Allocator, env: *const std.process.Environ.Map) !Paths {
         const home = env.get("HOME") orelse return error.NoHome;
         const cfg_base = if (env.get("XDG_CONFIG_HOME")) |x| (if (x.len > 0 and x[0] == '/') x else null) else null;
+        const cache_base = if (env.get("XDG_CACHE_HOME")) |x| (if (x.len > 0 and x[0] == '/') x else null) else null;
         const data_base = if (env.get("XDG_DATA_HOME")) |x| (if (x.len > 0 and x[0] == '/') x else null) else null;
         const config = if (cfg_base) |b|
             try std.fs.path.join(arena, &.{ b, "toca" })
@@ -26,6 +28,10 @@ pub const Paths = struct {
             .config = config,
             .data = data,
             .themes = try std.fs.path.join(arena, &.{ config, "themes" }),
+            .media = if (cache_base) |b|
+                try std.fs.path.join(arena, &.{ b, "toca", "media" })
+            else
+                try std.fs.path.join(arena, &.{ home, ".cache", "toca", "media" }),
             .home = home,
         };
     }

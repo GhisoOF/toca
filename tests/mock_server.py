@@ -259,6 +259,30 @@ async def upload(req):
     return web.json_response({"id": fid})
 
 
+MEDIA_DIR = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), "mock_media")
+# id do arquivo no Autumn → arquivo em tests/mock_media (previews WebP, como o Autumn real)
+MEDIA = {"av_ana": "av_ana.webp", "av_judy": "av_judy.webp", "av_me": "av_me.webp",
+         "icon_srv": "icon_srv.webp", "att1": "att_rice.webp", "emoji_sol": "emoji_sol.webp"}
+MEDIA_HITS = {}
+
+
+async def autumn_preview(req):
+    """GET /autumn/{tag}/{id}: preview WebP. "gif1" imita imagem animada (redirect
+    para o original, como o Autumn faz) e "huge" manda um corpo grande demais."""
+    fid = req.match_info["fid"]
+    MEDIA_HITS[fid] = MEDIA_HITS.get(fid, 0) + 1
+    print(f"autumn: {req.match_info['tag']}/{fid} (#{MEDIA_HITS[fid]})", flush=True)
+    if fid == "gif1":
+        raise web.HTTPPermanentRedirect(f"/autumn/{req.match_info['tag']}/gif1/anim.gif")
+    if fid == "huge":
+        return web.Response(body=b"\0" * (6 * 1024 * 1024), content_type="image/webp")
+    name = MEDIA.get(fid)
+    if not name:
+        return web.json_response({"type": "NotFound"}, status=404)
+    with open(__import__("os").path.join(MEDIA_DIR, name), "rb") as f:
+        return web.Response(body=f.read(), content_type="image/webp")
+
+
 async def join_call(req):
     cid = req.match_info["cid"]
     if ARGS.join_delay:
@@ -348,6 +372,7 @@ def main():
     app.router.add_put("/channels/{cid}/ack/{mid}", ack)
     app.router.add_get("/servers/{sid}/members", members)
     app.router.add_post("/autumn/attachments", upload)
+    app.router.add_get("/autumn/{tag}/{fid}", autumn_preview)
     app.router.add_post("/channels/{cid}/join_call", join_call)
     app.router.add_get("/events", events)
     app.on_startup.append(ambient)

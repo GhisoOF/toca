@@ -11,3 +11,9 @@
 #include <unistd.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <signal.h>
+#include <fcntl.h>
+/* decodificação de imagens (só no processo --decode-helper) */
+#include <webp/decode.h>
+#include <png.h>
+#include <turbojpeg.h>

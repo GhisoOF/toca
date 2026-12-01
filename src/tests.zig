@@ -18,6 +18,13 @@ test {
     _ = @import("ui/input.zig");
     _ = @import("ui/markdown.zig");
     _ = @import("ui/chips.zig");
+    _ = @import("media/image.zig");
+    _ = @import("media/sandbox.zig");
+    _ = @import("media/helper.zig");
+    _ = @import("media/decoder.zig");
+    _ = @import("media/cache.zig");
+    _ = @import("media/lru.zig");
+    _ = @import("media/service.zig");
     _ = @import("voice/proto.zig");
     _ = @import("voice/rtp.zig");
     _ = @import("voice/nodes.zig");

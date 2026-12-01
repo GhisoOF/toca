@@ -93,6 +93,11 @@ pub const Kind = union(enum) {
     /// o join_call falhou (antes de existir sessão)
     voice_failed: struct { channel: []const u8, reason: []const u8 },
     voice_speaking: struct { identity: []const u8, speaking: bool },
+
+    // ---- mídia (media/service.zig)
+    /// preview decodificado no processo isolado; key = "tag-id"
+    media_ready: struct { key: []const u8, w: u16, h: u16, rgba: []const u8 },
+    media_failed: struct { key: []const u8, reason: []const u8 },
 };
 
 pub const VoiceState = enum { connecting, connected, failed };

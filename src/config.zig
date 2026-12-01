@@ -23,6 +23,10 @@ pub const Config = struct {
     renderer: []const u8 = "software",
     mic_gain: u8 = 100,
     out_volume: u8 = 100,
+    /// imagens: "on" (mostra), "click" (placeholder até Enter/clique), "off"
+    media: []const u8 = "on",
+    /// teto do cache de previews em ~/.cache/toca/media (MB, LRU)
+    media_cache_mb: u32 = 200,
 };
 
 pub const Loaded = struct {
