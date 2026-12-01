@@ -40,7 +40,7 @@ pub fn run(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, args: []const 
         while (q.tryPop()) |e| e.destroy(gpa);
         q.deinit();
     }
-    const svc = try service.Service.create(gpa, io, .{ .ctx = &q, .postFn = post }, rc.features.autumn.url, p.media, loaded.cfg.media_cache_mb);
+    const svc = try service.Service.create(gpa, io, .{ .ctx = &q, .postFn = post }, rc.features.autumn.url, p.media, loaded.cfg.media_cache_mb, loaded.cfg.ca_file);
     defer svc.destroy();
     if (!svc.request(.{ .tag = tag, .id = args[1] })) die("id inválido: {s}", .{args[1]});
     const t0 = sys.monoMs();

@@ -10,6 +10,12 @@ const CursorStyle = @import("../theme/theme.zig").CursorStyle;
 
 const Grid = grid_mod.Grid;
 
+/// Resolve a chave de uma imagem para a textura (null = ainda não carregou).
+pub const TextureSource = struct {
+    ctx: *anyopaque,
+    get: *const fn (ctx: *anyopaque, key: []const u8) ?*c.SDL_Texture,
+};
+
 pub const Renderer = struct {
     ren: *c.SDL_Renderer,
     font: *Font,
@@ -27,7 +33,7 @@ pub const Renderer = struct {
         _ = c.SDL_RenderFillRect(self.ren, &r);
     }
 
-    pub fn draw(self: *Renderer, g: *Grid, bg: Color, cursor_on: bool, cursor_style: CursorStyle, cursor_color: Color) void {
+    pub fn draw(self: *Renderer, g: *Grid, bg: Color, cursor_on: bool, cursor_style: CursorStyle, cursor_color: Color, textures: ?TextureSource) void {
         const cw = self.font.cell_w;
         const ch = self.font.cell_h;
         self.setColor(bg);
@@ -95,7 +101,14 @@ pub const Renderer = struct {
             }
         }
 
-        // 3) cursor
+        // 3) imagens (por cima dos glifos; overlays as escondem)
+        if (textures) |ts| for (g.images.items) |p| {
+            if (occluded(g, p.rect)) continue;
+            const tex = ts.get(ts.ctx, p.key) orelse continue;
+            self.drawImage(tex, p, cw, ch);
+        };
+
+        // 4) cursor
         if (cursor_on) if (g.cursor) |cur| {
             const px = self.pad_x + cur.x * cw;
             const py = self.pad_y + cur.y * ch;
@@ -110,6 +123,52 @@ pub const Renderer = struct {
             }
         };
         c.SDL_RenderPresent(self.ren);
+    }
+
+    fn occluded(g: *const Grid, r: grid_mod.Rect) bool {
+        for (g.occluders.items) |o| {
+            if (r.x < o.x + o.w and o.x < r.x + r.w and r.y < o.y + o.h and o.y < r.y + r.h) return true;
+        }
+        return false;
+    }
+
+    /// Desenha a faixa `band` de `bands` de uma imagem que, inteira, ocupa
+    /// total_w × bands células, mantendo a proporção (encaixa no canto
+    /// superior esquerdo do bloco; avatar 2×1 fica centralizado).
+    fn drawImage(self: *Renderer, tex: *c.SDL_Texture, p: grid_mod.ImagePlace, cw: i32, ch: i32) void {
+        var tw: c_int = 0;
+        var th: c_int = 0;
+        if (c.SDL_QueryTexture(tex, null, null, &tw, &th) != 0 or tw <= 0 or th <= 0) return;
+        const box_w: f32 = @floatFromInt((if (p.total_w > 0) p.total_w else p.rect.w) * cw);
+        const box_h: f32 = @floatFromInt(@as(i32, p.bands) * ch);
+        const ftw: f32 = @floatFromInt(tw);
+        const fth: f32 = @floatFromInt(th);
+        const scale = @min(box_w / ftw, box_h / fth);
+        const dw = ftw * scale;
+        const dh = fth * scale;
+        // um bloco só (avatar/ícone): centraliza; anexos: alinha à esquerda/topo
+        const off_x: f32 = if (p.bands == 1) (box_w - dw) / 2 else 0;
+        const off_y: f32 = if (p.bands == 1) (box_h - dh) / 2 else 0;
+        // faixa desta colocação, em pixels relativos ao topo do bloco
+        const band_y0: f32 = @floatFromInt(@as(i32, p.band) * ch);
+        const band_y1: f32 = band_y0 + @as(f32, @floatFromInt(ch));
+        const y0 = @max(band_y0, off_y);
+        const y1 = @min(band_y1, off_y + dh);
+        if (y1 <= y0) return;
+        const src: c.SDL_Rect = .{
+            .x = 0,
+            .y = @intFromFloat((y0 - off_y) / scale),
+            .w = tw,
+            .h = @max(1, @as(c_int, @intFromFloat((y1 - y0) / scale))),
+        };
+        const top_px = self.pad_y + p.rect.y * ch - @as(i32, p.band) * ch; // topo do bloco
+        const dst: c.SDL_Rect = .{
+            .x = self.pad_x + p.rect.x * cw + @as(c_int, @intFromFloat(off_x)),
+            .y = top_px + @as(c_int, @intFromFloat(y0)),
+            .w = @intFromFloat(dw),
+            .h = @max(1, @as(c_int, @intFromFloat(y1 - y0))),
+        };
+        _ = c.SDL_RenderCopy(self.ren, tex, &src, &dst);
     }
 
     // ------------------------------------------------------------ caixas
@@ -146,9 +205,9 @@ pub const Renderer = struct {
                 .{ 0x60, "0DDD" }, .{ 0x61, "D0LL" }, .{ 0x62, "L0DD" }, .{ 0x63, "D0DD" },
                 .{ 0x64, "DD0L" }, .{ 0x65, "LL0D" }, .{ 0x66, "DD0D" }, .{ 0x67, "DDL0" },
                 .{ 0x68, "LLD0" }, .{ 0x69, "DDD0" }, .{ 0x6A, "DDLL" }, .{ 0x6B, "LLDD" },
-                .{ 0x6C, "DDDD" },
-                .{ 0x74, "L000" }, .{ 0x75, "00L0" }, .{ 0x76, "0L00" }, .{ 0x77, "000L" },
-                .{ 0x78, "H000" }, .{ 0x79, "00H0" }, .{ 0x7A, "0H00" }, .{ 0x7B, "000H" },
+                .{ 0x6C, "DDDD" }, .{ 0x74, "L000" }, .{ 0x75, "00L0" }, .{ 0x76, "0L00" },
+                .{ 0x77, "000L" }, .{ 0x78, "H000" }, .{ 0x79, "00H0" }, .{ 0x7A, "0H00" },
+                .{ 0x7B, "000H" },
             };
             for (defs) |d| {
                 var v: [4]L = undefined;

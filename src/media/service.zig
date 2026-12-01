@@ -67,7 +67,8 @@ pub const Service = struct {
     jobs: Queue(Job),
     thread: ?std.Thread = null,
 
-    pub fn create(gpa: std.mem.Allocator, io: Io, sink: Sink, autumn: []const u8, cache_dir: []const u8, cache_mb: u32) !*Service {
+    /// `ca_file`: CA extra da instância self-hosted (o mesmo do config).
+    pub fn create(gpa: std.mem.Allocator, io: Io, sink: Sink, autumn: []const u8, cache_dir: []const u8, cache_mb: u32, ca_file: ?[]const u8) !*Service {
         const self = try gpa.create(Service);
         errdefer gpa.destroy(self);
         const au = try gpa.dupe(u8, autumn);
@@ -82,6 +83,7 @@ pub const Service = struct {
             .jobs = .init(gpa, io),
         };
         self.jobs.max = 512;
+        if (ca_file) |ca| self.http.addCaFile(ca) catch |e| log.warn("ca_file na mídia: {s}", .{@errorName(e)});
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }

@@ -9,6 +9,7 @@ const color_mod = @import("../theme/color.zig");
 const grid_mod = @import("grid.zig");
 const width = @import("width.zig");
 const chips = @import("chips.zig");
+const media = @import("media.zig");
 const voice = @import("../voice/session.zig");
 const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
@@ -33,6 +34,7 @@ pub fn draw(app: *App) void {
             const w = std.math.clamp(@divTrunc(area.w * 52, 100), @min(64, area.w), area.w);
             const r = area.takeRight(w);
             g.cursor = null;
+            g.occlude(r);
             editor.draw(app, r);
         },
         .switcher, .palette, .links => drawPicker(app),
@@ -259,13 +261,19 @@ fn drawServers(app: *App, r: Rect) void {
             if (app.store.isUnread(ch)) unread = true;
             mentions += app.store.mentions(cid);
         };
-        var nb: [8]u8 = undefined;
-        const num = if (i < 9) std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch "" else " ";
-        _ = g.text(inner.x + 1, y, num, .{ .fg = t.get(.tertiary_foreground) });
-        _ = g.text(inner.x + 3, y, s.name, .{
+        if (t.layout.show_avatars and app.media.mode != .off) {
+            // ícone 2×1 (ou iniciais) no lugar do número
+            drawThumb(app, inner.x + 1, y, .icons, s.icon, s._id, s.name);
+        } else {
+            var nb: [8]u8 = undefined;
+            const num = if (i < 9) std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch "" else " ";
+            _ = g.text(inner.x + 1, y, num, .{ .fg = t.get(.tertiary_foreground) });
+        }
+        const name_x: i32 = if (t.layout.show_avatars and app.media.mode != .off) 4 else 3;
+        _ = g.text(inner.x + name_x, y, s.name, .{
             .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground),
             .style = .{ .bold = sel or unread },
-            .max = inner.w - 3 - @as(i32, if (mentions > 0) 3 else 0),
+            .max = inner.w - name_x - @as(i32, if (mentions > 0) 3 else 0),
         });
         if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions) else if (unread) g.put(inner.x + inner.w - 1, y, width.firstCp(t.glyph(.unread)) orelse '*', t.tuiColor(.unread), null, .{});
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = i });
@@ -418,6 +426,10 @@ fn drawMembers(app: *App, r: Rect) void {
         }
         const u = app.store.users.get(e.id);
         var x = inner.x;
+        if (t.layout.show_avatars and app.media.mode != .off) {
+            drawThumb(app, x, y, .avatars, avatarFile(app, e.id, if (srv) |s| s._id else null), e.id, e.name);
+            x += 2;
+        }
         x += g.text(x, y, statusGlyph(app, u), .{ .fg = statusColor(app, u) });
         x += 1;
         const name_fg = e.colour orelse (if (e.online) t.get(.foreground) else t.get(.tertiary_foreground));
@@ -432,8 +444,11 @@ fn drawMembers(app: *App, r: Rect) void {
 
 // ---------------------------------------------------------------- chat
 
-const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{} };
-const VRow = struct { segs: []const Seg, indent: i32 = 0, bg: ?Color = null, gap: bool = false };
+/// `img`: chave de uma imagem pronta que ocupa as colunas do texto (só espaços).
+const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{}, img: ?[]const u8 = null };
+/// Faixa de um anexo de imagem: esta linha mostra a faixa `band` de `bands`.
+const ImgRow = struct { key: ?[]const u8, cols: i32, band: u16, bands: u16 };
+const VRow = struct { segs: []const Seg, indent: i32 = 0, bg: ?Color = null, gap: bool = false, img: ?ImgRow = null };
 
 /// Monta linhas visuais (com quebra de palavra) a partir de segmentos.
 const RowBuilder = struct {
@@ -508,6 +523,25 @@ const RowBuilder = struct {
         }
     }
 
+    /// Imagem pequena inline (avatar/emoji): `cols` colunas, sem quebra no meio.
+    fn pushImage(self: *RowBuilder, key: []const u8, cols: i32, bg: ?Color) void {
+        if (cols > self.avail() and self.col > 0) self.newline();
+        const sp = "        "[0..@intCast(@min(cols, 8))];
+        self.cur.append(self.a, .{ .text = sp, .fg = Color.black, .bg = bg, .img = key }) catch {};
+        self.col += cols;
+    }
+
+    /// Bloco de `rows` linhas para um anexo de imagem (key null = reservado/carregando).
+    fn imageRows(self: *RowBuilder, key: ?[]const u8, cols: i32, rows: i32) void {
+        if (self.cur.items.len > 0) self.newline();
+        var i: i32 = 0;
+        while (i < rows) : (i += 1) self.rows.append(self.a, .{
+            .segs = &.{},
+            .indent = self.indent,
+            .img = .{ .key = key, .cols = cols, .band = @intCast(i), .bands = @intCast(rows) },
+        }) catch {};
+    }
+
     fn finish(self: *RowBuilder) []VRow {
         if (self.cur.items.len > 0 or self.rows.items.len == 0) self.newline();
         return self.rows.items;
@@ -558,17 +592,120 @@ fn systemText(app: *App, a: std.mem.Allocator, s: model.SystemMessage, server_id
     return r catch "";
 }
 
+// ---------------------------------------------------------------- imagens
+
+/// Avatar do usuário (o do servidor tem prioridade sobre o global).
+fn avatarFile(app: *App, uid: []const u8, server_id: ?[]const u8) ?model.File {
+    if (server_id) |sid| if (app.store.member(sid, uid)) |m| if (m.avatar) |f| return f;
+    if (app.store.users.get(uid)) |u| return u.avatar;
+    return null;
+}
+
+/// Cor estável (por id) para o bloco de iniciais quando não há imagem.
+fn idColour(id: []const u8) Color {
+    const pal = [_]Color{ .rgb(0x5b, 0x6e, 0xe1), .rgb(0xe1, 0x6b, 0x5b), .rgb(0x3b, 0xa5, 0x7a), .rgb(0xc7, 0x8b, 0x2a), .rgb(0x9b, 0x59, 0xb6), .rgb(0x2a, 0x9d, 0xc7), .rgb(0xc7, 0x4a, 0x8a), .rgb(0x6b, 0x7f, 0x3a) };
+    var h: u32 = 2166136261;
+    for (id) |b| h = (h ^ b) *% 16777619;
+    return pal[h % pal.len];
+}
+
+/// Até 2 iniciais em maiúsculas (ASCII; outros alfabetos usam a 1ª letra).
+fn initials(buf: *[8]u8, name: []const u8) []const u8 {
+    var n: usize = 0;
+    var take_next = true;
+    var it: width.Iter = .{ .s = name };
+    while (true) {
+        const before = it.i;
+        const cp = it.next() orelse break;
+        if (cp == ' ' or cp == '-' or cp == '_') {
+            take_next = true;
+            continue;
+        }
+        if (take_next and width.width(cp) == 1) {
+            const s = name[before..it.i];
+            if (n + s.len > buf.len) break;
+            @memcpy(buf[n..][0..s.len], s);
+            if (s.len == 1) buf[n] = std.ascii.toUpper(buf[n]);
+            n += s.len;
+            if (n >= 2 or s.len > 1) break;
+        }
+        take_next = false;
+    }
+    if (n == 0) return "?";
+    return buf[0..n];
+}
+
+/// Desenha um quadradinho 2×1: a imagem se estiver pronta, senão as iniciais.
+fn drawThumb(app: *App, x: i32, y: i32, tag: @import("../media/service.zig").Tag, file: ?model.File, id: []const u8, name: []const u8) void {
+    const g = &app.grid;
+    if (file) |f| switch (app.media.lookup(tag, f._id)) {
+        .ready => |r| {
+            g.fill(.{ .x = x, .y = y, .w = 2, .h = 1 }, app.theme.get(.primary_background));
+            g.image(.{ .key = r.key, .rect = .{ .x = x, .y = y, .w = 2, .h = 1 } });
+            return;
+        },
+        else => {},
+    };
+    var ib: [8]u8 = undefined;
+    const ini = initials(&ib, name);
+    const col = idColour(id);
+    g.fill(.{ .x = x, .y = y, .w = 2, .h = 1 }, col);
+    _ = g.text(x + @as(i32, if (width.strWidth(ini) == 1) 1 else 0), y, ini, .{ .fg = col.contrasting(), .bg = col, .style = .{ .bold = true }, .max = 2 });
+}
+
+/// Segmento de avatar para o cabeçalho da mensagem (imagem ou iniciais).
+fn pushAvatar(app: *App, rb: *RowBuilder, m: *const model.Message, server_id: ?[]const u8, name: []const u8) void {
+    const file = if (m.masquerade == null) avatarFile(app, m.author, server_id) else null;
+    if (file) |f| switch (app.media.lookup(.avatars, f._id)) {
+        .ready => |r| return rb.pushImage(r.key, 2, null),
+        else => {},
+    };
+    var ib: [8]u8 = undefined;
+    const ini = rb.a.dupe(u8, initials(&ib, name)) catch "?";
+    const col = idColour(m.author);
+    const txt = if (width.strWidth(ini) == 1) std.fmt.allocPrint(rb.a, " {s}", .{ini}) catch " ?" else ini;
+    rb.push(.{ .text = txt, .fg = col.contrasting(), .bg = col, .style = .{ .bold = true } });
+}
+
+/// Anexo de imagem inline (depois da linha com o nome do arquivo).
+fn layoutImage(app: *App, rb: *RowBuilder, f: *const model.File) void {
+    const t = &app.theme;
+    const dim = t.get(.tertiary_foreground);
+    const sz = f.imageSize() orelse return;
+    const cells = media.attachmentCells(sz.w, sz.h, app.font.cell_w, app.font.cell_h, t.layout.image_max_rows, rb.w - rb.indent - 1);
+    if (cells.rows == 0) return;
+    switch (app.media.lookup(.attachments, f._id)) {
+        .ready => |r| rb.imageRows(r.key, cells.cols, cells.rows),
+        .loading => {
+            // reserva o espaço (a tela não pula quando a imagem chega)
+            rb.imageRows(null, cells.cols, cells.rows);
+        },
+        .failed => |why| {
+            rb.push(.{ .text = std.fmt.allocPrint(rb.a, "  ▫ imagem não exibida: {s}", .{why}) catch "", .fg = dim, .style = .{ .italic = true } });
+            rb.newline();
+        },
+        .hidden => {
+            rb.push(.{ .text = "  ▸ imagem oculta — v para ver", .fg = t.get(.accent), .style = .{ .italic = true } });
+            rb.newline();
+        },
+        .off => {},
+    }
+}
+
 fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id: ?[]const u8, header: bool, ts_w: i32) void {
     const t = &app.theme;
     const a = rb.a;
     const fg = t.get(.foreground);
     const dim = t.get(.tertiary_foreground);
     const compact = t.layout.density == .compact;
+    // avatar 2×1 + espaço antes do nome (modo confortável); o corpo alinha com o nome
+    const avatars = t.layout.show_avatars and !compact and app.media.mode != .off;
+    const body_indent: i32 = if (avatars) 3 else 2;
     var tb: [32]u8 = undefined;
 
     // resposta
     if (m.replies) |reps| if (reps.len > 0) {
-        rb.indent = if (compact) ts_w + 1 else 2;
+        rb.indent = if (compact) ts_w + 1 else body_indent;
         const ref = app.store.message(m.channel, reps[0]);
         rb.push(.{ .text = t.glyph(.reply), .fg = dim });
         if (ref) |rm| {
@@ -605,14 +742,18 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         rb.indent = ts_w + 1;
     } else if (header) {
         rb.indent = 0;
+        if (avatars) {
+            pushAvatar(app, rb, m, server_id, name);
+            rb.push(.{ .text = " ", .fg = dim });
+        }
         rb.push(.{ .text = name, .fg = ncol, .style = .{ .bold = t.layout.bold_names } });
         if (app.store.users.get(m.author)) |u| if (u.bot != null) rb.push(.{ .text = " [bot]", .fg = t.get(.accent) });
         if (m.masquerade != null) rb.push(.{ .text = " [mascarado]", .fg = dim });
         rb.push(.{ .text = "  ", .fg = dim });
         rb.push(.{ .text = a.dupe(u8, fmtTime(app, &tb, m._id)) catch "", .fg = t.tuiColor(.timestamp) });
         rb.newline();
-        rb.indent = 2;
-    } else rb.indent = 2;
+        rb.indent = body_indent;
+    } else rb.indent = body_indent;
 
     const body_fg = if (m.pending) dim else if (m.failed) t.get(.@"error") else fg;
     if (m.content) |content| {
@@ -642,6 +783,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         if (f.size > 0) rb.push(.{ .text = std.fmt.allocPrint(a, "  {s}", .{sys.fmtSize(&sb, f.size)}) catch "", .fg = dim });
         if (f.content_type.len > 0) rb.push(.{ .text = std.fmt.allocPrint(a, "  {s}", .{f.content_type}) catch "", .fg = dim });
         rb.newline();
+        layoutImage(app, rb, &f);
     }
     for (m.embeds orelse &.{}) |e| {
         if (e.title == null and e.description == null) continue;
@@ -710,6 +852,11 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
             rb.push(.{ .text = name, .fg = t.get(.accent), .style = .{ .bold = true } });
         },
         .emoji => {
+            // emoji do servidor como imagem 2×1 (enquanto carrega: :nome:)
+            switch (app.media.lookup(.emojis, sp.ref)) {
+                .ready => |r| return rb.pushImage(r.key, 2, null),
+                else => {},
+            }
             const name = if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.*}) catch sp.text else ":emoji:";
             rb.push(.{ .text = name, .fg = t.get(.warning) });
         },
@@ -1028,7 +1175,18 @@ fn drawMessages(app: *App, r: Rect) void {
                 if (rowbg) |rbg| g.fill(.{ .x = r.x, .y = y, .w = text_w + 1, .h = 1 }, rbg);
                 if ((is_sel or mentioned) and !row.gap) g.put(r.x, y, width.firstCp(t.glyph(.selected)) orelse '>', if (mentioned and !is_sel) t.get(.warning) else t.get(.accent), null, .{});
                 var x = r.x + 1 + row.indent;
+                if (row.img) |im| if (im.key) |ik| {
+                    g.image(.{ .key = ik, .rect = .{ .x = x, .y = y, .w = im.cols, .h = 1 }, .band = im.band, .bands = im.bands, .total_w = im.cols });
+                } else if (im.band == 0) {
+                    _ = g.text(x, y, "carregando imagem…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = im.cols });
+                };
                 for (row.segs) |sg| {
+                    if (sg.img) |ik| {
+                        const cols: i32 = @intCast(sg.text.len);
+                        if (x + cols <= r.x + 1 + text_w) g.image(.{ .key = ik, .rect = .{ .x = x, .y = y, .w = cols, .h = 1 } });
+                        x += cols;
+                        continue;
+                    }
                     x += g.text(x, y, sg.text, .{ .fg = sg.fg, .bg = sg.bg, .style = sg.style, .max = r.x + 1 + text_w - x, .ellipsis = false });
                 }
             }
@@ -1124,6 +1282,7 @@ fn overlayBox(app: *App, w: i32, h: i32, title: []const u8) Rect {
     const g = &app.grid;
     const t = &app.theme;
     const r = g.bounds().centered(w, h);
+    g.occlude(.{ .x = r.x, .y = r.y, .w = r.w + 1, .h = r.h + 1 }); // caixa + sombra por cima das imagens
     // sombra
     g.fill(.{ .x = r.x + 1, .y = r.y + 1, .w = r.w, .h = r.h }, t.get(.background).mix(Color.black, 120));
     g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = title, .title_fg = t.get(.accent) });
@@ -1293,6 +1452,7 @@ fn drawHelp(app: *App) void {
         .{ "PgUp / PgDn", "rolar histórico" },
         .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
+        .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "Ctrl+O  /anexar", "enviar arquivo" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },

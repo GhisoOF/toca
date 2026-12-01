@@ -274,6 +274,10 @@ pub const Layout = struct {
     show_blocked: bool = false,
     role_colors: bool = true,
     bold_names: bool = true,
+    /// avatares (2×1 células) nas mensagens e na lista de membros
+    show_avatars: bool = true,
+    /// altura máxima (linhas) de uma imagem anexada mostrada no chat
+    image_max_rows: u8 = 12,
 
     pub const Field = enum {
         server_width,
@@ -296,6 +300,8 @@ pub const Layout = struct {
         show_blocked,
         role_colors,
         bold_names,
+        show_avatars,
+        image_max_rows,
     };
     pub fn fieldLabel(f: Field) []const u8 {
         return switch (f) {
@@ -319,6 +325,8 @@ pub const Layout = struct {
             .show_blocked => "Mostrar msgs de bloqueados",
             .role_colors => "Cores de cargo nos nomes",
             .bold_names => "Nomes em negrito",
+            .show_avatars => "Mostrar avatares",
+            .image_max_rows => "Altura máx. de imagens (linhas)",
         };
     }
     const limits = struct {
@@ -330,6 +338,7 @@ pub const Layout = struct {
                 .gap => .{ 0, 2 },
                 .padding => .{ 0, 4 },
                 .opacity => .{ 30, 100 },
+                .image_max_rows => .{ 3, 40 },
                 else => .{ 0, 255 },
             };
         }

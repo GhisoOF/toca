@@ -17,6 +17,7 @@ pub const PartialServer = struct {
     channels: ?[]const []const u8 = null,
     categories: ?[]const model.Category = null,
     owner: ?[]const u8 = null,
+    icon: ?model.File = null,
 };
 pub const PartialUser = struct {
     username: ?[]const u8 = null,

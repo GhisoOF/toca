@@ -91,6 +91,8 @@ controle e de direção bidi são recusados.
 | `opacity` | 30–100 (% da janela; precisa de compositor, ex. picom) |
 | `cursor` | `block`, `bar`, `underline` |
 | `cursor-blink` `show-blocked` `role-colors` `bold-names` | bool |
+| `show-avatars` | bool — avatares 2×1 nas mensagens e membros, ícones dos servidores (sem: números/iniciais) |
+| `image-max-rows` | 3–40 — altura máxima (linhas) de uma imagem anexada no chat (padrão 12) |
 
 ## Fonte (`font`)
 

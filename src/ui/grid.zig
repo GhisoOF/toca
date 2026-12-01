@@ -69,6 +69,19 @@ pub const Rect = struct {
     }
 };
 
+/// Imagem posicionada em células (desenhada pelo renderer depois dos glifos).
+/// `band`/`bands`: esta colocação desenha só a faixa `band` de `bands` linhas
+/// da imagem inteira (anexos: uma colocação por linha visível, então a rolagem
+/// recorta sozinha). Avatar/ícone: band 0 de 1.
+pub const ImagePlace = struct {
+    key: []const u8,
+    rect: Rect,
+    band: u16 = 0,
+    bands: u16 = 1,
+    /// largura total (células) do bloco da imagem — para manter a proporção
+    total_w: i32 = 0,
+};
+
 pub const Grid = struct {
     gpa: std.mem.Allocator,
     w: i32 = 0,
@@ -78,12 +91,32 @@ pub const Grid = struct {
     clip: Rect = .{},
     /// posição/forma do cursor de texto (null = escondido)
     cursor: ?struct { x: i32, y: i32 } = null,
+    /// imagens do frame (chaves no arena do frame) e áreas que as escondem
+    /// (overlays desenhados por cima)
+    images: std.ArrayList(ImagePlace) = .empty,
+    occluders: std.ArrayList(Rect) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) Grid {
         return .{ .gpa = gpa };
     }
     pub fn deinit(g: *Grid) void {
         g.gpa.free(g.cells);
+        g.images.deinit(g.gpa);
+        g.occluders.deinit(g.gpa);
+    }
+
+    /// Registra uma imagem (a chave precisa viver até o fim do frame).
+    pub fn image(g: *Grid, p: ImagePlace) void {
+        // respeita o clip atual
+        const r = p.rect;
+        if (r.w <= 0 or r.h <= 0) return;
+        if (r.x < g.clip.x or r.y < g.clip.y or r.x + r.w > g.clip.x + g.clip.w or r.y + r.h > g.clip.y + g.clip.h) return;
+        g.images.append(g.gpa, p) catch {};
+    }
+
+    /// Tudo que for desenhado aqui (overlay) fica por cima das imagens.
+    pub fn occlude(g: *Grid, r: Rect) void {
+        g.occluders.append(g.gpa, r) catch {};
     }
 
     pub fn resize(g: *Grid, w: i32, h: i32) !void {
@@ -116,6 +149,8 @@ pub const Grid = struct {
     pub fn clear(g: *Grid, bg: Color) void {
         @memset(g.cells, .{ .bg = bg });
         g.cursor = null;
+        g.images.clearRetainingCapacity();
+        g.occluders.clearRetainingCapacity();
     }
 
     pub fn fill(g: *Grid, r: Rect, bg: Color) void {

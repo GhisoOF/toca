@@ -2,12 +2,31 @@
 //! Parseados com `ignore_unknown_fields` — campos novos da API não quebram nada.
 const std = @import("std");
 
+/// `metadata` do Autumn ({"type":"Image","width":…,"height":…}).
+pub const FileMeta = struct {
+    type: []const u8 = "File",
+    width: ?u32 = null,
+    height: ?u32 = null,
+    animated: ?bool = null,
+};
+
 pub const File = struct {
     _id: []const u8,
     tag: []const u8 = "attachments",
     filename: []const u8 = "",
     content_type: []const u8 = "",
     size: u64 = 0,
+    metadata: ?FileMeta = null,
+
+    /// Imagem com dimensões conhecidas (dá para reservar o espaço antes de baixar).
+    pub fn imageSize(f: *const File) ?struct { w: u32, h: u32 } {
+        const m = f.metadata orelse return null;
+        if (!std.mem.eql(u8, m.type, "Image")) return null;
+        const w = m.width orelse return null;
+        const h = m.height orelse return null;
+        if (w == 0 or h == 0 or w > 100_000 or h > 100_000) return null;
+        return .{ .w = w, .h = h };
+    }
 };
 
 pub const UserStatus = struct {
@@ -246,6 +265,7 @@ pub const StoredServer = struct {
     channels: []const []const u8,
     categories: []const Category = &.{},
     roles: []const RoleEntry = &.{},
+    icon: ?File = null,
 };
 
 pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {
@@ -257,6 +277,7 @@ pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {
         .channels = s.channels,
         .categories = s.categories orelse &.{},
         .roles = try flattenRoles(arena, s.roles),
+        .icon = s.icon,
     };
 }
 

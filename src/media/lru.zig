@@ -81,7 +81,7 @@ pub fn Lru(comptime V: type, comptime Ctx: type) type {
 test "LRU por orçamento" {
     const Ctx = struct {
         freed: *usize,
-        fn free(c: @This(), _: u32) void {
+        pub fn free(c: @This(), _: u32) void {
             c.freed.* += 1;
         }
     };

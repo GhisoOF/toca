@@ -400,6 +400,8 @@ pub const Store = struct {
                 if (u.data.channels) |c| try deep.replace(g, []const []const u8, &s.channels, c);
                 if (u.data.categories) |c| try deep.replace(g, []const model.Category, &s.categories, c);
                 if (u.data.owner) |o| try deep.replace(g, []const u8, &s.owner, o);
+                if (u.data.icon) |ic| try deep.replace(g, ?model.File, &s.icon, ic);
+                for (u.clear) |f| if (std.mem.eql(u8, f, "Icon")) try deep.replace(g, ?model.File, &s.icon, null);
             },
             .server_delete => |id| if (self.serverIndex(id)) |i| {
                 const s = self.servers.orderedRemove(i);

@@ -32,6 +32,9 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - cores de cargo, apelidos, máscaras (masquerade), bots, indicador "digitando…",
   não lidos e contador de menções, status (online/ausente/ocupado/foco/invisível)
 - emoji colorido, CJK e símbolos via fallback automático de fontes (fontconfig)
+- **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
+  (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção
+  mantida) e emojis do servidor — decodificados num processo isolado (ver Segurança)
 
 **Voz** (LiveKit, o mesmo backend do Stoat)
 - entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
@@ -181,8 +184,8 @@ Arquivos:
 }
 ```
 
-`media`: `"on"` mostra imagens, `"click"` mostra um placeholder até você pedir, `"off"`
-não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
+`media`: `"on"` mostra imagens, `"click"` mostra avatares/ícones/emojis mas deixa os
+anexos ocultos até você selecionar a mensagem e apertar `v`, `"off"` não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
 
 `renderer: "software"` (padrão) não carrega OpenGL — para uma grade de texto é rápido
 e economiza ~100 MB. Use `"gpu"` se preferir aceleração.
@@ -242,8 +245,8 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
 ## Limitações conhecidas
 
 - sem vídeo/compartilhamento de tela (só áudio na voz)
-- imagens e avatares ainda não são desenhados na janela (a busca/decodificação isolada já
-  existe; a exibição vem a seguir) — `o` abre no navegador
+- GIFs e imagens animadas não são exibidos (o Autumn só faz preview estático de
+  avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
 - sem gerenciamento de servidor (criar canais, cargos, convites) — use o cliente web para isso
 - sem notificações do sistema (só pisca a janela em menções)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)

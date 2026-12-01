@@ -25,6 +25,7 @@ const markdown = @import("ui/markdown.zig");
 const views = @import("ui/views.zig");
 const editor = @import("ui/editor.zig");
 const voice = @import("voice/session.zig");
+const media_mod = @import("ui/media.zig");
 
 pub const Theme = theme_mod.Theme;
 pub const Rect = grid_mod.Rect;
@@ -81,6 +82,8 @@ pub const App = struct {
 
     window: *c.SDL_Window,
     ren: *c.SDL_Renderer,
+    /// imagens (previews do Autumn decodificados no processo isolado)
+    media: media_mod.Media = undefined,
     font: Font,
     renderer: Renderer,
     grid: grid_mod.Grid,
@@ -247,6 +250,8 @@ pub const App = struct {
         self.library.reload() catch {};
         try self.loadFont();
         self.renderer = .{ .ren = ren, .font = &self.font };
+        self.media = .init(gpa, io, ren, media_mod.Mode.parse(self.cfg.media), p.media, self.cfg.media_cache_mb);
+        self.media.ca_file = self.cfg.ca_file;
         self.applyOpacity();
 
         self.worker.init(gpa, io, self.cfg.instance, self.sink());
@@ -269,6 +274,7 @@ pub const App = struct {
             g.destroy(b);
         }
         self.worker.shutdown();
+        self.media.deinit(); // antes do renderer: destrói texturas
         while (self.events.tryPop()) |e| e.destroy(g);
         self.events.deinit();
         self.saveState();
@@ -383,7 +389,7 @@ pub const App = struct {
         self.grid.clear(bg);
         views.draw(self);
         const show_cursor = self.blink_on or !self.theme.layout.cursor_blink;
-        self.renderer.draw(&self.grid, bg, show_cursor, self.theme.layout.cursor, self.theme.tuiColor(.cursor));
+        self.renderer.draw(&self.grid, bg, show_cursor, self.theme.layout.cursor, self.theme.tuiColor(.cursor), self.media.textureSource());
     }
 
     pub fn addHit(self: *App, r: Rect, a: HitAction) void {
@@ -489,6 +495,7 @@ pub const App = struct {
                         self.gpa.free(url);
                     };
                 };
+                if (self.autumn_url) |u| self.media.start(self.sink(), u);
                 if (self.autumn_url) |u| {
                     const j = self.worker.newJob() catch return;
                     j.kind = .{ .set_autumn = j.alloc().dupe(u8, u) catch return };
@@ -580,6 +587,8 @@ pub const App = struct {
                 if (!std.mem.eql(u8, cur, vf.channel)) return;
                 self.voiceFailed(vf.channel, vf.reason);
             },
+            .media_ready => |m| self.media.onReady(m.key, m.w, m.h, m.rgba),
+            .media_failed => |m| self.media.onFailed(m.key, m.reason),
             .voice_speaking => |sp| {
                 if (sp.speaking) {
                     if (!self.voice_speaking.contains(sp.identity)) {
@@ -1560,6 +1569,7 @@ pub const App = struct {
             '+' => if (self.selectedMessage() != null) self.openPrompt(.react, "Reagir com (emoji ou :nome:)", ""),
             'y' => self.copySelected(),
             'o' => self.openLinks(),
+            'v' => if (self.selectedMessage()) |m| self.media.reveal(m.attachments orelse &.{}),
             '?' => self.openOverlay(.help),
             'J' => self.moveChannel(1),
             'K' => self.moveChannel(-1),

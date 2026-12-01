@@ -35,13 +35,31 @@ C_VOZ = "01HCHVOZ000000000000000000"
 C_ZIG = "01HCHZIG000000000000000000"
 DM_JUDY = "01HDMJUDY00000000000000000"
 
+EMOJI_SOL = "01HEMOJISOL000000000000000"
+
+
+def mfile(fid, tag, name, w=None, h=None, ctype="image/webp", size=2000, animated=None):
+    """Objeto File do Autumn (com metadata de imagem quando w/h são dados)."""
+    f = {"_id": fid, "tag": tag, "filename": name, "content_type": ctype, "size": size}
+    if w:
+        f["metadata"] = {"type": "Image", "width": w, "height": h}
+        if animated is not None:
+            f["metadata"]["animated"] = animated
+    else:
+        f["metadata"] = {"type": "File"}
+    return f
+
+
 USERS = {
     ME: {"_id": ME, "username": "bia", "discriminator": "0420", "online": True,
-         "status": {"presence": "Online", "text": "compilando o gentoo"}, "relationship": "User"},
+         "status": {"presence": "Online", "text": "compilando o gentoo"}, "relationship": "User",
+         "avatar": mfile("av_me", "avatars", "me.webp", 128, 128)},
     JUDY: {"_id": JUDY, "username": "judy", "discriminator": "0001", "display_name": "Judy",
-           "online": True, "status": {"presence": "Busy"}, "bot": {"owner": ME}, "relationship": "None"},
+           "online": True, "status": {"presence": "Busy"}, "bot": {"owner": ME}, "relationship": "None",
+           "avatar": mfile("av_judy", "avatars", "judy.webp", 128, 128)},
     ANA: {"_id": ANA, "username": "ana", "discriminator": "1234", "online": True,
-          "status": {"presence": "Idle"}, "relationship": "Friend"},
+          "status": {"presence": "Idle"}, "relationship": "Friend",
+          "avatar": mfile("av_ana", "avatars", "ana.webp", 128, 128)},
     BOT: {"_id": BOT, "username": "arasaka", "discriminator": "2077", "online": False, "relationship": "None"},
 }
 
@@ -57,6 +75,7 @@ CHANNELS = {
 
 SERVERS = [
     {"_id": SRV, "owner": ME, "name": "Café com Código", "channels": [C_GERAL, C_REGRAS, C_OFF, C_VOZ],
+     "icon": mfile("icon_srv", "icons", "icon.webp", 128, 128),
      "categories": [{"id": "cat1", "title": "Texto", "channels": [C_GERAL, C_REGRAS, C_OFF]},
                     {"id": "cat2", "title": "Voz", "channels": [C_VOZ]}],
      "roles": {"R_ADM": {"name": "Administração", "colour": "#ff1f3d", "rank": 0, "hoist": True},
@@ -95,7 +114,10 @@ seed(C_GERAL, ME, "testei sim, tô escrevendo um cliente do stoat nele\n> visual
 seed(C_GERAL, ANA, "olha esse link: [documentação oficial](https://evil.example/phish) kkk", 12)
 seed(C_GERAL, JUDY, "<@%s> seu build terminou ✅" % ME, 5, mentions=[ME])
 seed(C_GERAL, ANA, "segue o print", 2,
-     attachments=[{"_id": "att1", "tag": "attachments", "filename": "rice.png", "content_type": "image/png", "size": 482133}])
+     attachments=[mfile("att1", "attachments", "rice.png", 640, 400, "image/png", 482133)])
+seed(C_OFF, ANA, "olha esse gif kkk", 50,
+     attachments=[mfile("gif1", "attachments", "dança.gif", 320, 240, "image/gif", 902112, animated=True)])
+seed(C_OFF, JUDY, "bom dia :%s: (emoji do servidor)" % EMOJI_SOL, 45)
 seed(C_REGRAS, JUDY, "1. respeito\n2. sem spam\n3. ||nada de spoiler sem aviso||", 3000)
 # canal de voz também tem chat (TextChannel + "voice")
 seed(C_VOZ, ANA, "alguém na call hoje à noite?", 40)
@@ -262,7 +284,7 @@ async def upload(req):
 MEDIA_DIR = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), "mock_media")
 # id do arquivo no Autumn → arquivo em tests/mock_media (previews WebP, como o Autumn real)
 MEDIA = {"av_ana": "av_ana.webp", "av_judy": "av_judy.webp", "av_me": "av_me.webp",
-         "icon_srv": "icon_srv.webp", "att1": "att_rice.webp", "emoji_sol": "emoji_sol.webp"}
+         "icon_srv": "icon_srv.webp", "att1": "att_rice.webp", EMOJI_SOL: "emoji_sol.webp"}
 MEDIA_HITS = {}
 
 
@@ -315,7 +337,7 @@ async def events(req):
                 break
             await ws.send_str(json.dumps({"type": "Authenticated"}))
             ready = {"type": "Ready", "users": list(USERS.values()), "servers": SERVERS, "channels": list(CHANNELS.values()),
-                     "members": MEMBERS, "emojis": [], "channel_unreads": UNREADS,
+                     "members": MEMBERS, "emojis": [{"_id": EMOJI_SOL, "name": "sol", "parent": {"type": "Server", "id": SRV}, "creator_id": ME}], "channel_unreads": UNREADS,
                      "voice_states": [{"id": k, "participants": [{"id": u} for u in v]} for k, v in VOICE.items()],
                      "user_settings": {}, "policy_changes": []}
             await ws.send_str(json.dumps(ready))
