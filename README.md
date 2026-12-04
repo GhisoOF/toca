@@ -252,6 +252,7 @@ PYTHONPATH=<protoc out> python3 tests/proto_check.py ./zig-out/bin/proto-check
 toca --decode-file foto.jpg             # decodifica no processo isolado (confere o sandbox)
 toca --media-check avatars <id>         # baixa um preview do Autumn + cache + decodificação
 toca --discover-check                   # lê as três abas do Discover do stt.gg (sem token)
+toca --members-check [servidor]         # baixa a lista de membros (padrão: servidor do último canal) e confere a leitura
 ```
 
 ## Testar a voz (sem servidor próprio)

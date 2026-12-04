@@ -726,6 +726,17 @@ pub const App = struct {
         self.closeOverlay();
     }
 
+    /// Esquece o que já foi pedido: depois de um Ready o store começa do zero
+    /// e as listas de membros precisam vir de novo.
+    fn forgetMemberRequests(self: *App) void {
+        var it = self.members_requested.iterator();
+        while (it.next()) |e| self.gpa.free(e.key_ptr.*);
+        self.members_requested.clearRetainingCapacity();
+        var wit = self.members_wanted.iterator();
+        while (wit.next()) |e| self.gpa.free(e.key_ptr.*);
+        self.members_wanted.clearRetainingCapacity();
+    }
+
     fn requestMembers(self: *App, server: []const u8) void {
         if (self.members_requested.contains(server)) return;
         const key = self.gpa.dupe(u8, server) catch return;
@@ -845,6 +856,7 @@ pub const App = struct {
             },
             .ready => {
                 self.store.apply(&e.kind, now) catch {};
+                self.forgetMemberRequests();
                 self.screen = .main;
                 self.restoreSelection();
             },
@@ -1063,7 +1075,11 @@ pub const App = struct {
             self.gpa.free(old);
         }
         self.sel_channel = self.gpa.dupe(u8, id) catch null;
-        if (ch.server) |sid| self.sel_server = self.store.serverIndex(sid);
+        if (ch.server) |sid| {
+            self.sel_server = self.store.serverIndex(sid);
+            // canal aberto sem passar por selectServer (último canal, Ctrl+K, menção…)
+            self.requestMembers(sid);
+        }
         self.scroll = 0;
         self.msg_sel = null;
         self.cancelReplyEdit();
