@@ -14,6 +14,8 @@ const config = @import("config.zig");
 const model = @import("net/model.zig");
 const deep = @import("util/deep.zig");
 const demovideo = @import("ui/demovideo.zig");
+/// "sid" da prévia da própria tela (não é trilha do LiveKit)
+const self_preview_sid = "\x00eu";
 const capture = @import("capture/capture.zig");
 const ev = @import("events.zig");
 const Store = @import("store.zig").Store;
@@ -258,6 +260,8 @@ pub const App = struct {
     /// transmissão assistida agora (sid da trilha) e de quem é
     watching: ?[]u8 = null,
     watching_user: ?[]u8 = null,
+    /// assistindo a prévia da própria transmissão (watching fica null)
+    watching_self: bool = false,
     /// vídeo ocupando o chat inteiro (f na tela da call)
     video_full: bool = false,
     /// quadros por segundo mostrados (medido a cada ~1 s)
@@ -1747,12 +1751,21 @@ pub const App = struct {
     /// Vídeo que dá para assistir de alguém (tela antes da câmera).
     pub fn userVideo(self: *App, uid: []const u8) ?model.VideoTrack {
         if (self.demoVideoOf(uid)) |t| return t;
+        if (self.sharingScreen() and std.mem.eql(u8, uid, self.store.self_id)) {
+            const st = self.voice.?.screenStats().?;
+            return .{ .sid = self_preview_sid, .width = st.w, .height = st.h };
+        }
         const ts = self.voice_videos.get(uid) orelse return null;
         var best: ?model.VideoTrack = null;
         for (ts) |t| {
             if (best == null or (t.source == .screen and best.?.source != .screen)) best = t;
         }
         return best;
+    }
+
+    /// Tem vídeo na tela da call (de alguém ou a própria prévia).
+    pub fn watchingAny(self: *const App) bool {
+        return self.watching != null or self.watching_self;
     }
 
     pub fn isWatchingUser(self: *App, uid: []const u8) bool {
@@ -1764,6 +1777,7 @@ pub const App = struct {
         if (demovideo.enabled and self.demo == null and self.env.get("TOCA_DEMO_VIDEO") != null) return self.watchDemo(uid);
         const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para assistir", .{}, true);
         const t = self.userVideo(uid) orelse return self.setNotice("essa pessoa não está transmitindo", .{}, false);
+        if (std.mem.eql(u8, t.sid, self_preview_sid)) return self.watchSelf();
         if (!t.vp8) return self.setNotice("essa transmissão usa um codec que o toca ainda não mostra (só VP8)", .{}, true);
         if (self.watching) |w| if (std.mem.eql(u8, w, t.sid)) return;
         self.stopWatching();
@@ -1771,6 +1785,20 @@ pub const App = struct {
         v.watch(t.sid, 1920, 1080) catch |e| return self.setNotice("não deu para assistir: {s}", .{@errorName(e)}, true);
         self.watching = self.gpa.dupe(u8, t.sid) catch null;
         self.watching_user = self.gpa.dupe(u8, uid) catch null;
+        self.video_fps = 0;
+        self.video_fps_n = 0;
+        self.video_fps_t = sys.monoMs();
+        self.openStage();
+    }
+
+    /// Prévia da própria tela (o mesmo quadro que vai para a call).
+    fn watchSelf(self: *App) void {
+        if (self.watching_self) return;
+        const v = self.voice orelse return;
+        self.stopWatching();
+        _ = v.screenPreview(true) orelse return;
+        self.watching_self = true;
+        self.watching_user = self.gpa.dupe(u8, self.store.self_id) catch null;
         self.video_fps = 0;
         self.video_fps_n = 0;
         self.video_fps_t = sys.monoMs();
@@ -1801,6 +1829,10 @@ pub const App = struct {
     }
 
     pub fn stopWatching(self: *App) void {
+        if (self.watching_self) {
+            self.watching_self = false;
+            if (self.voice) |v| _ = v.screenPreview(false);
+        }
         if (self.demo) |d| {
             d.destroy(self.gpa);
             self.demo = null;
@@ -1833,6 +1865,7 @@ pub const App = struct {
     pub fn toggleScreenShare(self: *App) void {
         const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para transmitir a tela", .{}, true);
         if (v.sharingScreen()) {
+            if (self.watching_self) self.stopWatching();
             v.stopScreen();
             return self.setNotice("parou de transmitir a tela", .{}, false);
         }
@@ -1876,6 +1909,8 @@ pub const App = struct {
         const v = self.voice orelse return s.deinit(); // saiu da call enquanto escolhia
         v.startScreen(s) catch |e| return self.setNotice("não deu para transmitir: {s}", .{@errorName(e)}, true);
         self.setNotice("transmitindo a tela ({s}) — Alt+T para parar", .{s.name}, false);
+        // mostra a prévia, a não ser que já esteja assistindo alguém
+        if (self.watching == null) self.watchSelf();
     }
 
     /// A captura acabou sozinha (o compositor parou de compartilhar, etc.).
@@ -1883,12 +1918,13 @@ pub const App = struct {
         const v = self.voice orelse return;
         const st = v.screenStats() orelse return;
         if (!st.failed) return;
+        if (self.watching_self) self.stopWatching();
         v.stopScreen();
         self.setNotice("a transmissão da tela parou", .{}, true);
     }
 
     pub fn toggleVideoFull(self: *App) void {
-        if (self.watching == null) return;
+        if (self.watching == null and !self.watching_self) return;
         self.video_full = !self.video_full;
         self.openStage();
     }
@@ -1902,9 +1938,14 @@ pub const App = struct {
 
     /// Antes de desenhar: quadro novo → textura; mede o fps.
     fn refreshVideo(self: *App) void {
-        const st = self.watchingStream() orelse return;
         const before = self.media.video_seen;
-        self.media.updateVideo(st);
+        if (self.watching_self) {
+            const v = self.voice orelse return;
+            self.media.updateVideo(v.screenPreview(true) orelse return);
+        } else {
+            const st = self.watchingStream() orelse return;
+            self.media.updateVideo(st);
+        }
         if (self.media.video_seen != before) self.video_fps_n += 1;
         const now = sys.monoMs();
         if (now - self.video_fps_t >= 1000) {

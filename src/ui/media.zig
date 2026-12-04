@@ -220,7 +220,8 @@ pub const Media = struct {
 
     /// Copia o quadro novo da transmissão para a textura (só se mudou). O
     /// SDL converte I420 → RGB na GPU (textura IYUV em streaming).
-    pub fn updateVideo(self: *Media, st: *@import("../voice/video.zig").Stream) void {
+    /// `st`: *Stream (transmissão assistida) ou *Preview (a própria).
+    pub fn updateVideo(self: *Media, st: anytype) void {
         const ver = st.version.load(.acquire);
         defer st.ack();
         if (ver == self.video_seen and self.video_tex != null) return;

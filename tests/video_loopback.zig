@@ -155,7 +155,12 @@ fn screenTest(gpa: std.mem.Allocator, tr: c_int) !void {
     const p = try toca.screen.Publisher.create(gpa, src);
     g_pub = p;
     p.tr.store(tr, .release);
+    p.preview_on.store(true, .release);
     sleepMs(3000);
+    const prev_n = p.preview.version.load(.acquire);
+    const prev = p.preview.lockPicture();
+    const prev_ok = prev.w == p.enc_w.load(.acquire) and prev.h == p.enc_h.load(.acquire) and prev.data.items.len == toca.vp8.i420Len(prev.w, prev.h);
+    p.preview.unlockPicture();
     const sent = p.sent.load(.monotonic);
     const keys = p.keyframes.load(.monotonic);
     const ew = p.enc_w.load(.acquire);
@@ -172,8 +177,9 @@ fn screenTest(gpa: std.mem.Allocator, tr: c_int) !void {
     _ = c.rtcDeletePeerConnection(g_pc_a);
     _ = c.rtcDeletePeerConnection(g_pc_b);
     std.debug.print("A: {d} quadros enviados ({d} chave), {d}×{d}{s}\n", .{ sent, keys, ew, eh, if (failed) " — FALHOU a captura" else "" });
+    std.debug.print("prévia: {d} quadros{s}\n", .{ prev_n, if (prev_ok) "" else " — tamanho errado" });
     std.debug.print("B: recebidos {d}, mostrados {d}, descartados {d}, erros {d}; {d}×{d}\n", .{ st.received, st.shown, st.dropped, st.errors, pw, ph });
-    if (!failed and sent >= 60 and st.shown >= 50 and st.errors == 0 and pw == ew and ph == eh) {
+    if (!failed and prev_ok and prev_n >= 60 and sent >= 60 and st.shown >= 50 and st.errors == 0 and pw == ew and ph == eh) {
         std.debug.print("OK: tela capturada, 720p30 VP8, recebida e decodificada\n", .{});
     } else return fail("transmissão da tela não chegou como esperado", .{});
 }

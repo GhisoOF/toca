@@ -75,7 +75,9 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - **transmitir a tela** (`Alt+T` ou "▣ Transmitir tela" na tela da call): 720p30 VP8
   (como o preset do cliente oficial), sem aumentar telas menores. No Wayland pelo portal
   ScreenCast + PipeWire (o compositor mostra o seletor), no X11 com MIT-SHM. `Alt+T` de
-  novo para; se o compositor parar de compartilhar, o toca percebe e avisa
+  novo para; se o compositor parar de compartilhar, o toca percebe e avisa. A prévia do
+  que os outros veem abre sozinha na tela da call (ou "Ver a minha transmissão" no seu
+  cartão); X fecha só a prévia, a transmissão continua
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros clientes do Stoat te veem falando
 - escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários

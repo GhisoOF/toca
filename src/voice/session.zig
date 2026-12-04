@@ -529,6 +529,13 @@ pub const Session = struct {
         return self.screen != null;
     }
 
+    /// Prévia da própria tela (thread principal; vale até `stopScreen`).
+    pub fn screenPreview(self: *Session, on: bool) ?*video_mod.Preview {
+        const p = self.screen orelse return null;
+        p.preview_on.store(on, .release);
+        return &p.preview;
+    }
+
     /// Estatística para a UI (thread principal).
     pub fn screenStats(self: *Session) ?struct { w: u16, h: u16, sent: u32, published: bool, failed: bool } {
         const p = self.screen orelse return null;

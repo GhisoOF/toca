@@ -10,6 +10,7 @@ const c = @import("c");
 const vp8 = @import("../media/vp8.zig");
 const capture = @import("../capture/capture.zig");
 const sys = @import("../util/sys.zig");
+const video = @import("video.zig");
 
 const log = std.log.scoped(.tela);
 
@@ -53,6 +54,9 @@ pub const Publisher = struct {
     keyframes: std.atomic.Value(u32) = .init(0),
     /// a captura falhou de vez (o app mostra e para)
     failed: std.atomic.Value(bool) = .init(false),
+    /// prévia para a própria tela da call (só copia quando o app liga)
+    preview: video.Preview = .{},
+    preview_on: std.atomic.Value(bool) = .init(false),
 
     pub fn create(gpa: std.mem.Allocator, src: capture.Source) !*Publisher {
         const p = try gpa.create(Publisher);
@@ -69,6 +73,7 @@ pub const Publisher = struct {
         p.stop.store(true, .release);
         if (p.thread) |t| t.join();
         p.src.deinit();
+        p.preview.deinit(p.gpa);
         p.gpa.destroy(p);
     }
 
@@ -139,7 +144,10 @@ pub const Publisher = struct {
                 try yuv.resize(a, vp8.i420Len(wh[0], wh[1]));
                 log.debug("transmitindo {s} {d}×{d} → {d}×{d}", .{ p.src.name, frame.w, frame.h, wh[0], wh[1] });
             }
-            if (got and frame.w != 0) try p.convert(&frame, dst.?, yuv.items, &enc);
+            if (got and frame.w != 0) {
+                try p.convert(&frame, dst.?, yuv.items, &enc);
+                if (p.preview_on.load(.acquire)) p.preview.put(a, yuv.items, enc.w, enc.h);
+            }
             last_enc = sys.monoUs();
             const key = p.force_key.swap(false, .acq_rel);
             try enc.encode(key, &out, a);

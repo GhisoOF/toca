@@ -60,7 +60,8 @@ fn items(app: *App, uid: []const u8, buf: *[7]Item) []const Item {
     var n: usize = 0;
     const me = isSelf(app, uid);
     // transmissão: só dá para assistir estando na call
-    if (!me and (app.voice != null or app.env.get("TOCA_DEMO_VIDEO") != null) and app.userVideo(uid) != null) {
+    // a própria só enquanto transmite (prévia)
+    if ((app.voice != null or app.env.get("TOCA_DEMO_VIDEO") != null) and app.userVideo(uid) != null) {
         buf[n] = .watch;
         n += 1;
     }
@@ -96,7 +97,7 @@ pub fn open(app: *App, uid: []const u8, ax: i32, ay: i32) void {
 
 fn label(app: *App, it: Item, uid: []const u8) []const u8 {
     return switch (it) {
-        .watch => if (app.isWatchingUser(uid)) "Parar de assistir" else "Assistir transmissão",
+        .watch => if (app.isWatchingUser(uid)) "Parar de assistir" else if (isSelf(app, uid)) "Ver a minha transmissão" else "Assistir transmissão",
         .volume => "Volume",
         .silence => if (app.userVolume(uid) == 0) "Tirar o silêncio" else "Silenciar para mim",
         .profile => "Ver perfil",
@@ -297,7 +298,7 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
     };
 
     // ---- transmissão assistida: vídeo em cima (ou a área toda, em tela cheia)
-    const watching = app.watching != null;
+    const watching = app.watchingAny();
     if (watching and app.video_full) {
         drawVideo(app, .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 1 }, sid);
         return;
@@ -389,7 +390,7 @@ fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, cho
     var sb: [64]u8 = undefined;
     const st: []const u8, const col: Color = if (me and app.inVoiceHere()) blk: {
         if (app.voice_deafened) break :blk .{ "ensurdecido", t.get(.@"error") };
-        if (app.sharingScreen()) break :blk .{ "▶ transmitindo (você)", t.get(.accent) };
+        if (app.sharingScreen()) break :blk .{ if (app.watching_self) "▶ transmitindo · prévia" else "▶ transmitindo · Enter", t.get(.accent) };
         if (app.voice_muted) break :blk .{ "mudo", t.get(.@"error") };
         break :blk .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
     } else if (vol == 0)
@@ -419,7 +420,8 @@ fn drawVideo(app: *App, r: Rect, sid: ?[]const u8) void {
     if (r.h < 3) return;
     const uid = app.watching_user orelse "";
     const name = app.store.displayName(uid, sid);
-    const info = std.fmt.allocPrint(a, "▶ {s} · tela · {d}×{d} · {d} fps", .{ name[0..@min(name.len, 64)], app.media.video_w, app.media.video_h, app.video_fps }) catch "";
+    const who = if (app.watching_self) "você (prévia do que os outros veem)" else name[0..@min(name.len, 64)];
+    const info = std.fmt.allocPrint(a, "▶ {s} · tela · {d}×{d} · {d} fps", .{ who, app.media.video_w, app.media.video_h, app.video_fps }) catch "";
     const hint = if (app.video_full) "F sai da tela cheia · X para" else "F tela cheia · X para";
     const hw: i32 = @intCast(width.strWidth(hint));
     _ = g.text(r.x, r.y, info, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = r.w - hw - 2 });
@@ -468,7 +470,7 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     const Btn = struct { b: Button, txt: []const u8, fg: Color, on: bool = false };
     var list: [9]Btn = undefined;
     var n: usize = 0;
-    if (app.watching != null) {
+    if (app.watchingAny()) {
         list[n] = .{ .b = .stop_watch, .txt = " ■ Parar · X ", .fg = t.get(.accent) };
         list[n + 1] = .{ .b = .full, .txt = " Tela cheia · F ", .fg = t.get(.accent) };
         n += 2;

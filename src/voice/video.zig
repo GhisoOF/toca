@@ -26,6 +26,41 @@ pub const Notify = struct {
 
 pub const Stats = struct { received: u32, decoded: u32, shown: u32, dropped: u32, errors: u32, keyframes_asked: u32 };
 
+/// Prévia da própria transmissão: o publicador põe o I420 que acabou de
+/// codificar; o app lê como lê um `Stream` (mesmos lockPicture/unlockPicture,
+/// `version`, `ack`), então a tela da call mostra os dois do mesmo jeito.
+pub const Preview = struct {
+    plock: std.atomic.Mutex = .unlocked,
+    pic: vid.Picture = .{},
+    version: std.atomic.Value(u32) = .init(0),
+
+    /// Thread do publicador: copia o quadro (I420 compacto w×h).
+    pub fn put(p: *Preview, gpa: std.mem.Allocator, yuv: []const u8, w: u16, h: u16) void {
+        while (!p.plock.tryLock()) std.atomic.spinLoopHint();
+        defer p.plock.unlock();
+        p.pic.data.resize(gpa, yuv.len) catch return;
+        @memcpy(p.pic.data.items, yuv);
+        p.pic.w = w;
+        p.pic.h = h;
+        _ = p.version.fetchAdd(1, .release);
+    }
+
+    pub fn lockPicture(p: *Preview) *const vid.Picture {
+        while (!p.plock.tryLock()) std.atomic.spinLoopHint();
+        return &p.pic;
+    }
+
+    pub fn unlockPicture(p: *Preview) void {
+        p.plock.unlock();
+    }
+
+    pub fn ack(_: *Preview) void {}
+
+    pub fn deinit(p: *Preview, gpa: std.mem.Allocator) void {
+        p.pic.deinit(gpa);
+    }
+};
+
 pub const Stream = struct {
     gpa: std.mem.Allocator,
     sid_buf: [64]u8 = undefined,

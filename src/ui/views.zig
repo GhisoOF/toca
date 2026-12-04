@@ -250,7 +250,7 @@ fn drawMain(app: *App) void {
     const gap: i32 = L.gap;
     const wide_enough = area.w >= 90;
     // tela cheia do vídeo: só a área da call
-    if (app.video_full and app.focus == .voice_panel and app.watching != null) return drawChat(app, area);
+    if (app.video_full and app.focus == .voice_panel and app.watchingAny()) return drawChat(app, area);
     if (L.show_servers) {
         const r = area.takeLeft(L.server_width);
         drawServers(app, r);
