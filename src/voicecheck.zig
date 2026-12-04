@@ -141,7 +141,8 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
     // TOCA_RTC_LOG=1: log da própria libdatachannel (ICE, DTLS, SRTP) no stderr
     if (env.get("TOCA_RTC_LOG") != null) @import("c").rtcInitLogger(@import("c").RTC_LOG_DEBUG, null);
     const sess = try voice.Session.create(gpa, io, sink, vt.url, vt.token, .{
-        .muted = false,
+        // --watch só assiste: sem o tom de teste (que toca o tempo todo para os outros)
+        .muted = want_watch and !use_mic,
         .audio = if (use_mic) .sdl else .synthetic,
     });
     // destruído à mão antes do exit: std.process.exit pula defers, e PeerConnections
@@ -255,7 +256,9 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
             return if (b) "✓" else "✗";
         }
     }.m;
-    std.debug.print("  {s} conexão de mídia\n  {s} publicação do microfone\n  {s} servidor recebendo seu áudio\n", .{ mark(ok_conn), mark(ok_pub), mark(ok_heard) });
+    if (want_watch and !use_mic) {
+        std.debug.print("  {s} conexão de mídia\n  {s} publicação do microfone (mudo no --watch)\n", .{ mark(ok_conn), mark(ok_pub) });
+    } else std.debug.print("  {s} conexão de mídia\n  {s} publicação do microfone\n  {s} servidor recebendo seu áudio\n", .{ mark(ok_conn), mark(ok_pub), mark(ok_heard) });
     if (ok_rx) {
         std.debug.print("  ✓ recebendo áudio\n", .{});
     } else {
@@ -269,7 +272,7 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
             std.debug.print("  {s} vídeo: {d} quadros prontos para mostrar ({d} recebidos, {d} erros)\n", .{ mark(v.shown > 0), v.shown, v.received, v.errors });
         }
     }
-    if (!(ok_conn and ok_pub and ok_heard)) {
+    if (!(ok_conn and ok_pub and (ok_heard or (want_watch and !use_mic)))) {
         sess_alive = false;
         sess.destroy();
         std.process.exit(1);
