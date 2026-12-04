@@ -249,6 +249,8 @@ fn drawMain(app: *App) void {
     if (L.statusbar) drawStatus(app, area.takeBottom(1));
     const gap: i32 = L.gap;
     const wide_enough = area.w >= 90;
+    // tela cheia do vídeo: só a área da call
+    if (app.video_full and app.focus == .voice_panel and app.watching != null) return drawChat(app, area);
     if (L.show_servers) {
         const r = area.takeLeft(L.server_width);
         drawServers(app, r);
@@ -2041,6 +2043,7 @@ fn drawHelp(app: *App) void {
         .{ "Alt+D", "ensurdecer" },
         .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
         .{ "←→↑↓ +/- 0 (tela da call)", "escolher alguém / volume / silenciar" },
+        .{ "F  X (tela da call)", "tela cheia do vídeo / parar de assistir" },
         .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
         .{ "Ctrl+Q", "sair" },
     };

@@ -10,15 +10,16 @@ const grid_mod = @import("grid.zig");
 const width = @import("width.zig");
 const audio_settings = @import("audio_settings.zig");
 const model = @import("../net/model.zig");
+const media_ui = @import("media.zig");
 const Color = @import("../theme/color.zig").Color;
 const Rect = grid_mod.Rect;
 
 /// Botões da barra da call.
-pub const Button = enum { mic, deafen, audio, join, leave, chat, stage };
+pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full };
 
 // ================================================================ menu
 
-pub const Item = enum { volume, silence, profile, message, mention, copy_id };
+pub const Item = enum { watch, volume, silence, profile, message, mention, copy_id };
 
 /// Estado do menu aberto (o id fica num buffer fixo: sobrevive a frames).
 pub const Menu = struct {
@@ -55,9 +56,14 @@ fn isSelf(app: *App, uid: []const u8) bool {
 }
 
 /// Itens que fazem sentido para esta pessoa (volume só para quem está na call).
-fn items(app: *App, uid: []const u8, buf: *[6]Item) []const Item {
+fn items(app: *App, uid: []const u8, buf: *[7]Item) []const Item {
     var n: usize = 0;
     const me = isSelf(app, uid);
+    // transmissão: só dá para assistir estando na call
+    if (!me and (app.voice != null or app.env.get("TOCA_DEMO_VIDEO") != null) and app.userVideo(uid) != null) {
+        buf[n] = .watch;
+        n += 1;
+    }
     if (!me and inCall(app, uid)) {
         buf[n] = .volume;
         buf[n + 1] = .silence;
@@ -90,6 +96,7 @@ pub fn open(app: *App, uid: []const u8, ax: i32, ay: i32) void {
 
 fn label(app: *App, it: Item, uid: []const u8) []const u8 {
     return switch (it) {
+        .watch => if (app.isWatchingUser(uid)) "Parar de assistir" else "Assistir transmissão",
         .volume => "Volume",
         .silence => if (app.userVolume(uid) == 0) "Tirar o silêncio" else "Silenciar para mim",
         .profile => "Ver perfil",
@@ -105,7 +112,7 @@ pub fn draw(app: *App) void {
     const a = app.fa();
     const m = &app.umenu;
     const uid = m.user();
-    var ib: [6]Item = undefined;
+    var ib: [7]Item = undefined;
     const its = items(app, uid, &ib);
     if (m.sel >= its.len) m.sel = @intCast(its.len - 1);
     const sid: ?[]const u8 = if (app.currentServer()) |s| s._id else null;
@@ -175,6 +182,10 @@ fn activate(app: *App, it: Item) void {
     @memcpy(uid, src);
     switch (it) {
         .volume => {},
+        .watch => {
+            app.closeOverlay();
+            if (app.isWatchingUser(uid)) app.stopWatching() else app.watchUser(uid);
+        },
         .silence => silence(app),
         .profile => app.openProfile(uid),
         .message => {
@@ -197,14 +208,14 @@ fn activate(app: *App, it: Item) void {
 }
 
 fn current(app: *App) ?Item {
-    var ib: [6]Item = undefined;
+    var ib: [7]Item = undefined;
     const its = items(app, app.umenu.user(), &ib);
     if (its.len == 0) return null;
     return its[@min(app.umenu.sel, its.len - 1)];
 }
 
 pub fn onKey(app: *App, key: c.SDL_Keycode) void {
-    var ib: [6]Item = undefined;
+    var ib: [7]Item = undefined;
     const n = items(app, app.umenu.user(), &ib).len;
     const m = &app.umenu;
     switch (key) {
@@ -234,7 +245,7 @@ pub fn onWheel(app: *App, dy: i32) void {
 
 /// Clique num item; na linha do volume, a posição na barra vira a porcentagem.
 pub fn click(app: *App, idx: u8, cx: i32) void {
-    var ib: [6]Item = undefined;
+    var ib: [7]Item = undefined;
     const its = items(app, app.umenu.user(), &ib);
     if (idx >= its.len) return;
     app.umenu.sel = idx;
@@ -278,11 +289,30 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
     const cnt = std.fmt.allocPrint(a, " · {d} {s}", .{ parts.len, if (parts.len == 1) "pessoa" else "pessoas" }) catch "";
     _ = g.text(x, r.y, cnt, .{ .fg = t.get(.tertiary_foreground), .max = r.x + r.w - x });
 
+    // ---- transmissão assistida: vídeo em cima (ou a área toda, em tela cheia)
+    const watching = app.watching != null;
+    if (watching and app.video_full) {
+        drawVideo(app, .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 1 }, sid);
+        return;
+    }
+
     // ---- barra de botões embaixo
     drawBar(app, .{ .x = r.x, .y = r.y + r.h - 1, .w = r.w, .h = 1 }, here);
 
-    // ---- cartões
-    const area: Rect = .{ .x = r.x, .y = r.y + 2, .w = r.w, .h = r.h - 4 };
+    var area: Rect = .{ .x = r.x, .y = r.y + 2, .w = r.w, .h = r.h - 4 };
+    if (watching and area.h >= tile_h_compact + 8) {
+        // cartões numa faixa compacta embaixo do vídeo
+        const strip_h = tile_h_compact;
+        drawVideo(app, .{ .x = area.x, .y = area.y - 1, .w = area.w, .h = area.h - strip_h }, sid);
+        area = .{ .x = area.x, .y = area.y + area.h - strip_h, .w = area.w, .h = strip_h };
+    }
+    drawTiles(app, area, parts, sid);
+}
+
+fn drawTiles(app: *App, area: Rect, parts: []const model.VoiceParticipant, sid: ?[]const u8) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
     if (parts.len == 0) {
         const msg = "ninguém na chamada — Alt+J para entrar";
         _ = g.text(area.x + @divTrunc(area.w - @as(i32, @intCast(width.strWidth(msg))), 2), area.y + @divTrunc(area.h, 2), msg, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
@@ -330,7 +360,7 @@ fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, cho
     const me = isSelf(app, p.id);
     const speaking = app.voice_speaking.contains(p.id);
     const vol = app.userVolume(p.id);
-    const border = if (chosen) t.get(.accent) else if (speaking) t.get(.success) else t.tuiColor(.border);
+    const border = if (chosen) t.get(.accent) else if (speaking) t.get(.success) else if (app.userVideo(p.id) != null) t.get(.accent).mix(t.tuiColor(.border), 128) else t.tuiColor(.border);
     g.box(r, .{ .border = t.border, .fg = border, .bg = if (chosen) t.tuiColor(.selection_bg) else t.get(.secondary_background) });
     const inner = r.inset(1);
     const bg = if (chosen) t.tuiColor(.selection_bg) else t.get(.secondary_background);
@@ -356,6 +386,10 @@ fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, cho
         break :blk .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
     } else if (vol == 0)
         .{ "silenciado para você", t.get(.@"error") }
+    else if (app.isWatchingUser(p.id))
+        .{ "▶ assistindo", t.get(.accent) }
+    else if (app.userVideo(p.id) != null)
+        .{ if (app.voice != null) "▶ transmitindo · Enter" else "▶ transmitindo", t.get(.accent) }
     else if (speaking)
         .{ "falando", t.get(.success) }
     else if (p.screensharing)
@@ -366,6 +400,40 @@ fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, cho
         .{ if (me) "você" else "", t.get(.tertiary_foreground) };
     const sw: i32 = @intCast(@min(width.strWidth(st), @as(usize, @intCast(inner.w))));
     _ = g.text(inner.x + @divTrunc(inner.w - sw, 2), y, st, .{ .fg = col, .bg = bg, .max = inner.w });
+}
+
+/// Transmissão assistida: cabeçalho (quem, tamanho, fps, atalhos) e o
+/// quadro encaixado no resto da área, centralizado e sem distorcer.
+fn drawVideo(app: *App, r: Rect, sid: ?[]const u8) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    if (r.h < 3) return;
+    const uid = app.watching_user orelse "";
+    const name = app.store.displayName(uid, sid);
+    const info = std.fmt.allocPrint(a, "▶ {s} · tela · {d}×{d} · {d} fps", .{ name[0..@min(name.len, 64)], app.media.video_w, app.media.video_h, app.video_fps }) catch "";
+    const hint = if (app.video_full) "F sai da tela cheia · X para" else "F tela cheia · X para";
+    const hw: i32 = @intCast(width.strWidth(hint));
+    _ = g.text(r.x, r.y, info, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = r.w - hw - 2 });
+    _ = g.text(r.x + r.w - hw, r.y, hint, .{ .fg = t.get(.tertiary_foreground) });
+    const vr: Rect = .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 1 };
+    g.fill(vr, Color.black);
+    if (app.media.video_tex != null) {
+        var row: i32 = 0;
+        while (row < vr.h) : (row += 1) g.image(.{
+            .key = media_ui.video_key,
+            .rect = .{ .x = vr.x, .y = vr.y + row, .w = vr.w, .h = 1 },
+            .band = @intCast(row),
+            .bands = @intCast(vr.h),
+            .total_w = vr.w,
+            .center = true,
+        });
+        return;
+    }
+    const failed = if (app.watchingStream()) |st| st.failed.load(.acquire) else false;
+    const msg = if (failed) "o decodificador de vídeo caiu — X e assista de novo" else "carregando a transmissão…";
+    const mw: i32 = @intCast(width.strWidth(msg));
+    _ = g.text(vr.x + @divTrunc(vr.w - mw, 2), vr.y + @divTrunc(vr.h, 2), msg, .{ .fg = if (failed) t.get(.@"error") else t.get(.tertiary_foreground), .bg = Color.black, .style = .{ .italic = true } });
 }
 
 /// Avatar 8×4 (≈ quadrado) ou bloco com as iniciais.
@@ -390,8 +458,13 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     const g = &app.grid;
     const t = &app.theme;
     const Btn = struct { b: Button, txt: []const u8, fg: Color, on: bool = false };
-    var list: [6]Btn = undefined;
+    var list: [8]Btn = undefined;
     var n: usize = 0;
+    if (app.watching != null) {
+        list[n] = .{ .b = .stop_watch, .txt = " ■ Parar · X ", .fg = t.get(.accent) };
+        list[n + 1] = .{ .b = .full, .txt = " Tela cheia · F ", .fg = t.get(.accent) };
+        n += 2;
+    }
     if (here) {
         list[n] = .{ .b = .mic, .txt = if (app.voice_muted) " × Desmutar · Ctrl+M " else " ◉ Mutar · Ctrl+M ", .fg = if (app.voice_muted) t.get(.@"error") else t.get(.foreground), .on = app.voice_muted };
         list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) " Ouvir · Alt+D " else " Ensurdecer · Alt+D ", .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
@@ -429,6 +502,8 @@ pub fn press(app: *App, b: Button) void {
         .leave => app.leaveVoice(),
         .chat => app.focusInput(),
         .stage => app.openStage(),
+        .stop_watch => app.stopWatching(),
+        .full => app.toggleVideoFull(),
     }
 }
 

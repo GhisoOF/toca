@@ -80,6 +80,8 @@ pub const ImagePlace = struct {
     bands: u16 = 1,
     /// largura total (células) do bloco da imagem — para manter a proporção
     total_w: i32 = 0,
+    /// centraliza no bloco (vídeo); senão só blocos de 1 linha centralizam
+    center: bool = false,
 };
 
 pub const Occluder = struct { rect: Rect, hides_before: usize };

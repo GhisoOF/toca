@@ -149,8 +149,8 @@ pub const Renderer = struct {
         const dw = ftw * scale;
         const dh = fth * scale;
         // um bloco só (avatar/ícone): centraliza; anexos: alinha à esquerda/topo
-        const off_x: f32 = if (p.bands == 1) (box_w - dw) / 2 else 0;
-        const off_y: f32 = if (p.bands == 1) (box_h - dh) / 2 else 0;
+        const off_x: f32 = if (p.bands == 1 or p.center) (box_w - dw) / 2 else 0;
+        const off_y: f32 = if (p.bands == 1 or p.center) (box_h - dh) / 2 else 0;
         // faixa desta colocação, em pixels relativos ao topo do bloco
         const band_y0: f32 = @floatFromInt(@as(i32, p.band) * ch);
         const band_y1: f32 = band_y0 + @as(f32, @floatFromInt(ch));

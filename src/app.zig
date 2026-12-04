@@ -12,6 +12,8 @@ const Queue = @import("util/queue.zig").Queue;
 const sys = @import("util/sys.zig");
 const config = @import("config.zig");
 const model = @import("net/model.zig");
+const deep = @import("util/deep.zig");
+const demovideo = @import("ui/demovideo.zig");
 const ev = @import("events.zig");
 const Store = @import("store.zig").Store;
 const Worker = @import("worker.zig").Worker;
@@ -250,6 +252,19 @@ pub const App = struct {
     voice_error: ?[]u8 = null,
     voice_error_channel: ?[]u8 = null,
     voice_speaking: std.StringHashMapUnmanaged(void) = .empty,
+    /// trilhas de vídeo de cada pessoa na call (identidade do LiveKit = id do usuário)
+    voice_videos: std.StringHashMapUnmanaged([]model.VideoTrack) = .empty,
+    /// transmissão assistida agora (sid da trilha) e de quem é
+    watching: ?[]u8 = null,
+    watching_user: ?[]u8 = null,
+    /// vídeo ocupando o chat inteiro (f na tela da call)
+    video_full: bool = false,
+    /// quadros por segundo mostrados (medido a cada ~1 s)
+    video_fps: u32 = 0,
+    video_fps_t: i64 = 0,
+    video_fps_n: u32 = 0,
+    /// só no debug (TOCA_DEMO_VIDEO=1): transmissão falsa para testar a tela
+    demo: ?*demovideo.Demo = null,
 
     pub fn sink(self: *App) Sink {
         return .{ .ctx = self, .postFn = postEvent };
@@ -412,6 +427,7 @@ pub const App = struct {
         self.members_requested.deinit(g);
         self.clearSpeaking();
         self.voice_speaking.deinit(g);
+        self.voice_videos.deinit(g); // esvaziado em leaveVoice
         self.freeConfirm();
         self.cfg_arena.deinit();
         c.SDL_DestroyRenderer(self.ren);
@@ -500,6 +516,7 @@ pub const App = struct {
         self.grid.resize(cols, rows) catch return;
         const bg = self.theme.get(.background);
         self.grid.clear(bg);
+        self.refreshVideo();
         views.draw(self);
         const show_cursor = self.blink_on or !self.theme.layout.cursor_blink;
         self.renderer.draw(&self.grid, bg, show_cursor, self.theme.layout.cursor, self.theme.tuiColor(.cursor), self.media.textureSource());
@@ -964,6 +981,8 @@ pub const App = struct {
                 self.setNotice("enviando {s}… {d}% ({s} de {s})", .{ self.upload_name[0..self.upload_name_len], pct, sys.fmtSize(&sb, up.sent), sys.fmtSize(&tb, up.total) }, false);
             },
             .media_failed => |m| self.media.onFailed(m.key, m.reason),
+            .voice_video => |vv| self.onVoiceVideo(vv.identity, vv.tracks),
+            .video_frame => {}, // o render lê o quadro (refreshVideo)
             .voice_speaking => |sp| {
                 if (sp.speaking) {
                     if (!self.voice_speaking.contains(sp.identity)) {
@@ -1665,12 +1684,156 @@ pub const App = struct {
     }
 
     pub fn leaveVoice(self: *App) void {
+        self.clearVideos();
         if (self.voice) |v| v.destroy();
         self.voice = null;
         self.voice_connected = false;
         if (self.voice_channel) |vc| self.gpa.free(vc);
         self.voice_channel = null;
         self.clearSpeaking();
+    }
+
+    // ---------------------------------------------------------------- vídeo da call
+
+    fn clearVideos(self: *App) void {
+        self.stopWatching();
+        var it = self.voice_videos.iterator();
+        while (it.next()) |e| {
+            self.gpa.free(e.key_ptr.*);
+            deep.free(self.gpa, []model.VideoTrack, e.value_ptr.*);
+        }
+        self.voice_videos.clearRetainingCapacity();
+    }
+
+    fn onVoiceVideo(self: *App, identity: []const u8, tracks: []const model.VideoTrack) void {
+        if (self.voice_videos.fetchRemove(identity)) |kv| {
+            self.gpa.free(kv.key);
+            deep.free(self.gpa, []model.VideoTrack, kv.value);
+        }
+        if (tracks.len > 0) put: {
+            const k = self.gpa.dupe(u8, identity) catch break :put;
+            const v = deep.clone(self.gpa, []model.VideoTrack, @constCast(tracks)) catch {
+                self.gpa.free(k);
+                break :put;
+            };
+            self.voice_videos.put(self.gpa, k, v) catch {
+                self.gpa.free(k);
+                deep.free(self.gpa, []model.VideoTrack, v);
+            };
+        }
+        // a transmissão assistida sumiu: para
+        if (self.watching) |sid| {
+            var alive = false;
+            var it = self.voice_videos.iterator();
+            while (it.next()) |e| for (e.value_ptr.*) |t| if (std.mem.eql(u8, t.sid, sid)) {
+                alive = true;
+            };
+            if (!alive) {
+                self.stopWatching();
+                self.setNotice("a transmissão acabou", .{}, false);
+            }
+        }
+    }
+
+    /// Vídeo que dá para assistir de alguém (tela antes da câmera).
+    pub fn userVideo(self: *App, uid: []const u8) ?model.VideoTrack {
+        if (self.demoVideoOf(uid)) |t| return t;
+        const ts = self.voice_videos.get(uid) orelse return null;
+        var best: ?model.VideoTrack = null;
+        for (ts) |t| {
+            if (best == null or (t.source == .screen and best.?.source != .screen)) best = t;
+        }
+        return best;
+    }
+
+    pub fn isWatchingUser(self: *App, uid: []const u8) bool {
+        const w = self.watching_user orelse return false;
+        return std.mem.eql(u8, w, uid);
+    }
+
+    pub fn watchUser(self: *App, uid: []const u8) void {
+        if (demovideo.enabled and self.demo == null and self.env.get("TOCA_DEMO_VIDEO") != null) return self.watchDemo(uid);
+        const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para assistir", .{}, true);
+        const t = self.userVideo(uid) orelse return self.setNotice("essa pessoa não está transmitindo", .{}, false);
+        if (!t.vp8) return self.setNotice("essa transmissão usa um codec que o toca ainda não mostra (só VP8)", .{}, true);
+        if (self.watching) |w| if (std.mem.eql(u8, w, t.sid)) return;
+        self.stopWatching();
+        // pede até 1080p; o SFU manda a maior camada que couber
+        v.watch(t.sid, 1920, 1080) catch |e| return self.setNotice("não deu para assistir: {s}", .{@errorName(e)}, true);
+        self.watching = self.gpa.dupe(u8, t.sid) catch null;
+        self.watching_user = self.gpa.dupe(u8, uid) catch null;
+        self.video_fps = 0;
+        self.video_fps_n = 0;
+        self.video_fps_t = sys.monoMs();
+        self.openStage();
+    }
+
+    fn watchDemo(self: *App, uid: []const u8) void {
+        self.demo = demovideo.Demo.create(self.gpa, .{ .ctx = self, .f = demoNotify }) catch return;
+        self.watching = self.gpa.dupe(u8, demovideo.sid) catch null;
+        self.watching_user = self.gpa.dupe(u8, uid) catch null;
+        self.video_fps_t = sys.monoMs();
+        self.openStage();
+    }
+
+    fn demoNotify(ctx: *anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        const e = ev.Event.create(self.gpa) catch return;
+        e.kind = .{ .video_frame = {} };
+        self.sink().post(e);
+    }
+
+    /// Demo: a 1ª pessoa da call do canal aberto "tem" vídeo.
+    fn demoVideoOf(self: *App, uid: []const u8) ?model.VideoTrack {
+        if (!demovideo.enabled or self.env.get("TOCA_DEMO_VIDEO") == null) return null;
+        const ps = self.voiceParticipants();
+        if (ps.len == 0 or !std.mem.eql(u8, ps[0].id, uid)) return null;
+        return .{ .sid = demovideo.sid, .width = 1280, .height = 720 };
+    }
+
+    pub fn stopWatching(self: *App) void {
+        if (self.demo) |d| {
+            d.destroy(self.gpa);
+            self.demo = null;
+            if (self.watching) |w| self.gpa.free(w);
+            self.watching = null;
+        }
+        if (self.watching) |sid| {
+            if (self.voice) |v| v.unwatch(sid);
+            self.gpa.free(sid);
+        }
+        if (self.watching_user) |u| self.gpa.free(u);
+        self.watching = null;
+        self.watching_user = null;
+        self.video_full = false;
+        self.media.clearVideo();
+    }
+
+    pub fn toggleVideoFull(self: *App) void {
+        if (self.watching == null) return;
+        self.video_full = !self.video_full;
+        self.openStage();
+    }
+
+    pub fn watchingStream(self: *App) ?*@import("voice/video.zig").Stream {
+        if (self.demo) |d| return d.stream;
+        const sid = self.watching orelse return null;
+        const v = self.voice orelse return null;
+        return v.stream(sid);
+    }
+
+    /// Antes de desenhar: quadro novo → textura; mede o fps.
+    fn refreshVideo(self: *App) void {
+        const st = self.watchingStream() orelse return;
+        const before = self.media.video_seen;
+        self.media.updateVideo(st);
+        if (self.media.video_seen != before) self.video_fps_n += 1;
+        const now = sys.monoMs();
+        if (now - self.video_fps_t >= 1000) {
+            self.video_fps = @intCast(@divTrunc(@as(i64, self.video_fps_n) * 1000, now - self.video_fps_t));
+            self.video_fps_n = 0;
+            self.video_fps_t = now;
+        }
     }
 
     fn clearSpeaking(self: *App) void {
@@ -2241,6 +2404,10 @@ pub const App = struct {
         // modo normal
         switch (key) {
             c.SDLK_ESCAPE => {
+                if (self.focus == .voice_panel and self.video_full) {
+                    self.video_full = false;
+                    return;
+                }
                 if (self.focus == .voice_panel) return self.focusInput();
                 if (self.reply_to != null or self.editing != null) {
                     self.cancelReplyEdit();
@@ -2315,6 +2482,8 @@ pub const App = struct {
         // comandos do modo normal (por caractere, respeita o layout do teclado)
         if (txt.len != 1) return;
         if (self.focus == .voice_panel) switch (txt[0]) {
+            'f', 'F' => return self.toggleVideoFull(),
+            'x', 'X' => return self.stopWatching(),
             '+', '=' => return self.voicePanelVolume(.up),
             '-' => return self.voicePanelVolume(.down),
             '0' => return self.voicePanelVolume(.mute),
