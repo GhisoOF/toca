@@ -415,7 +415,9 @@ fn drawChannels(app: *App, r: Rect) void {
                 const gl = if (speaking) t.glyph(.voice_speaking) else "·";
                 var x = inner.x + 2;
                 x += g.text(x, y, gl, .{ .fg = if (speaking) t.get(.success) else t.get(.tertiary_foreground) });
-                _ = g.text(x + 1, y, app.store.displayName(uid, if (app.currentServer()) |s| s._id else null), .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - x - 1 });
+                const sid = if (app.currentServer()) |s| s._id else null;
+                if (sid) |id| app.requestMember(id, uid);
+                _ = g.text(x + 1, y, app.store.displayName(uid, sid), .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - x - 1 });
             },
         }
         y += 1;
@@ -1197,6 +1199,7 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     for (parts, names, widths) |p, *nm, *w| {
         // volume local diferente do normal aparece junto do nome
         const vol = app.userVolume(p.id);
+        if (server_id) |sid| app.requestMember(sid, p.id); // nome/cargo de quem só está na call
         const base = app.store.displayName(p.id, server_id);
         nm.* = if (vol == 100) base else std.fmt.allocPrint(a, "{s} {d}%", .{ base[0..@min(base.len, 64)], vol }) catch base;
         w.* = 2 + @min(width.strWidth(nm.*), 24); // glifo + espaço + nome (cortado em 24)

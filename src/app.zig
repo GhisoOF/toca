@@ -546,7 +546,8 @@ pub const App = struct {
     /// Membro que não veio no Ready nem na lista (offline): busca um a um,
     /// no máximo 6 ao mesmo tempo, cada um uma vez só.
     pub fn requestMember(self: *App, server: []const u8, user: []const u8) void {
-        if (self.store.member(server, user) != null) return;
+        const need_user = self.store.users.get(user) == null;
+        if (self.store.member(server, user) != null and !need_user) return;
         if (self.members_inflight >= 6 or self.members_wanted.count() >= 5000) return;
         var kb: [96]u8 = undefined;
         const k = std.fmt.bufPrint(&kb, "{s}\x00{s}", .{ server, user }) catch return;
@@ -555,7 +556,7 @@ pub const App = struct {
         self.members_wanted.put(self.gpa, owned, {}) catch return self.gpa.free(owned);
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
-        j.kind = .{ .member = .{ .server = a.dupe(u8, server) catch return, .user = a.dupe(u8, user) catch return } };
+        j.kind = .{ .member = .{ .server = a.dupe(u8, server) catch return, .user = a.dupe(u8, user) catch return, .want_user = need_user } };
         self.worker.submit(j);
         self.members_inflight += 1;
     }
@@ -919,6 +920,7 @@ pub const App = struct {
             .member_fetched => |mf| {
                 self.members_inflight -|= 1;
                 if (mf.member) |m| self.store.putMember(m) catch {};
+                if (mf.user_data) |u| self.store.users.put(self.gpa, u._id, u) catch {};
             },
             .profile => |p| if (self.profile_user) |uid| if (std.mem.eql(u8, uid, p.user)) {
                 self.profile_loading = false;

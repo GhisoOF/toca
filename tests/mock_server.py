@@ -27,6 +27,7 @@ JUDY = "01HZZZZZZZZZZZZZZZZZZJUDY0"
 ANA = "01HZZZZZZZZZZZZZZZZZZZANA0"
 BOT = "01HZZZZZZZZZZZZZZZZZZZBOT0"
 LEO = "01HZZZZZZZZZZZZZZZZZZZLEO0"
+VERA = "01HZZZZZZZZZZZZZZZZZZVERA0"  # entrou no servidor depois: não vem no Ready nem na lista
 R_ADM = "01HR0LEADM0000000000000000"
 R_MOD = "01HR0LEM0D0000000000000000"
 R_VIP = "01HR0LEV1P0000000000000000"
@@ -145,7 +146,10 @@ UNREADS = [
 ]
 
 SOCKETS = set()
-VOICE = {C_VOZ: [ANA, JUDY]}  # já tem gente na chamada (o painel mostra sem LiveKit)
+# Vera só aparece na call: o toca tem que buscar membro + usuário sob demanda
+LATE_USERS = {VERA: {"_id": VERA, "username": "vera", "discriminator": "0777", "display_name": "Vera", "online": True, "relationship": "None"}}
+LATE_MEMBERS = [{"_id": {"server": SRV, "user": VERA}, "roles": []}]
+VOICE = {C_VOZ: [ANA, JUDY, VERA]}  # já tem gente na chamada (o painel mostra sem LiveKit)
 ARGS = None
 
 
@@ -284,7 +288,8 @@ def online_member(m):
 
 
 async def members(req):
-    """Como o real com ?exclude_offline=true: quem está offline não vem."""
+    """Como o real: com ?exclude_offline=true quem está offline não vem."""
+    print(f"members: exclude_offline={req.query.get('exclude_offline')}", flush=True)
     sid = req.match_info["sid"]
     excl = req.query.get("exclude_offline") == "true"
     ms = [m for m in MEMBERS if m["_id"]["server"] == sid and (not excl or online_member(m))]
@@ -298,10 +303,17 @@ async def member_one(req):
     sid, uid = req.match_info["sid"], req.match_info["uid"]
     MEMBER_HITS[uid] = MEMBER_HITS.get(uid, 0) + 1
     print(f"member: {uid} (#{MEMBER_HITS[uid]})", flush=True)
-    for m in MEMBERS:
+    for m in MEMBERS + LATE_MEMBERS:
         if m["_id"] == {"server": sid, "user": uid}:
             return web.json_response(m)
     return web.json_response({"type": "NotFound"}, status=404)
+
+
+async def user_one(req):
+    uid = req.match_info["uid"]
+    print(f"user: {uid}", flush=True)
+    u = USERS.get(uid) or LATE_USERS.get(uid)
+    return web.json_response(u) if u else web.json_response({"type": "NotFound"}, status=404)
 
 
 PROFILES = {
@@ -560,6 +572,7 @@ def main():
     app.router.add_get("/servers/{sid}/members", members)
     app.router.add_get("/servers/{sid}/members/{uid}", member_one)
     app.router.add_get("/users/{uid}/profile", profile)
+    app.router.add_get("/users/{uid}", user_one)
     app.router.add_get("/users/{uid}/dm", open_dm)
     app.router.add_get("/stt/discover/servers", stt_page)
     app.router.add_get("/stt/_next/data/{build}/discover/{kind}.json", stt_data)

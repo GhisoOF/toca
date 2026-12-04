@@ -24,7 +24,7 @@ pub const Job = struct {
         send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, data: ?[]const u8 = null, filename: ?[]const u8 = null },
         /// lê uma imagem da área de transferência (wl-paste no Wayland, xclip no X11)
         clipboard_image: struct { wayland: bool },
-        member: struct { server: []const u8, user: []const u8 },
+        member: struct { server: []const u8, user: []const u8, want_user: bool = false },
         profile: []const u8,
         discover: discover.Kind,
         invite_preview: []const u8,
@@ -296,7 +296,15 @@ pub const Worker = struct {
             },
             .member => |x| {
                 const m: ?model.Member = api.fetchMember(a, x.server, x.user) catch null;
-                e.kind = .{ .member_fetched = .{ .server = try a.dupe(u8, x.server), .user = try a.dupe(u8, x.user), .member = if (m) |mm| try @import("util/deep.zig").clone(a, model.Member, mm) else null } };
+                // usuário que nunca apareceu (ex.: só está na call): sem ele o nome vira "(desconhecido)"
+                const u: ?model.User = if (x.want_user) api.fetchUser(a, x.user) catch null else null;
+                const deep = @import("util/deep.zig");
+                e.kind = .{ .member_fetched = .{
+                    .server = try a.dupe(u8, x.server),
+                    .user = try a.dupe(u8, x.user),
+                    .member = if (m) |mm| try deep.clone(a, model.Member, mm) else null,
+                    .user_data = if (u) |uu| try deep.clone(a, model.User, uu) else null,
+                } };
             },
             .profile => |uid| {
                 const p = api.fetchProfile(a, uid) catch |err| {
