@@ -21,6 +21,7 @@ const grid_mod = @import("ui/grid.zig");
 const Font = @import("ui/font.zig").Font;
 const video = @import("ui/video.zig");
 const audio_settings = @import("ui/audio_settings.zig");
+const callview = @import("ui/callview.zig");
 const Renderer = @import("ui/render.zig").Renderer;
 const Input = @import("ui/input.zig").Input;
 const markdown = @import("ui/markdown.zig");
@@ -52,10 +53,18 @@ pub const HitAction = union(enum) {
     login_field: u8,
     /// linha da tela de áudio
     audio_row: u8,
+    /// cartão da tela da call (índice do participante)
+    voice_tile: usize,
+    /// participante (chip do painel, barra lateral): direito abre o menu
+    participant: []const u8,
+    /// botão da barra da call
+    call_button: callview.Button,
+    /// item do menu do participante
+    menu_item: u8,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -168,6 +177,12 @@ pub const App = struct {
     msg_sel: ?usize = null,
     /// participante escolhido no painel de voz (←→), para o volume local
     voice_sel: ?usize = null,
+    /// menu de um participante (botão direito / Enter na tela da call)
+    umenu: callview.Menu = .{},
+    /// colunas da grade de cartões no último desenho (↑↓ pulam uma linha)
+    call_cols: i32 = 1,
+    /// canto do cartão escolhido no último desenho (âncora do menu pelo teclado)
+    call_anchor: [2]i32 = .{ 0, 0 },
     /// tecla do push-to-talk segurada agora
     voice_ptt_held: bool = false,
     ptt_sym: c.SDL_Keycode = c.SDLK_RCTRL,
@@ -1485,9 +1500,35 @@ pub const App = struct {
         self.focusInput();
     }
 
-    fn focusInput(self: *App) void {
+    pub fn focusInput(self: *App) void {
         self.focus = .input;
         self.mode = .insert;
+    }
+
+    /// Tela da call no lugar do chat (canal de voz aberto).
+    pub fn openStage(self: *App) void {
+        if (!self.currentIsVoice()) return;
+        self.focus = .voice_panel;
+        self.mode = .normal;
+        if (self.voice_sel == null and self.voiceParticipants().len > 0) self.voice_sel = 0;
+    }
+
+    /// Abre (ou cria) a DM com alguém.
+    pub fn openDmWith(self: *App, uid: []const u8) void {
+        if (std.mem.eql(u8, uid, self.store.self_id)) return;
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .open_dm = j.alloc().dupe(u8, uid) catch return };
+        self.worker.submit(j);
+    }
+
+    /// Põe a menção no campo de texto do canal aberto.
+    pub fn mentionUser(self: *App, uid: []const u8) void {
+        const ch = self.currentChannel() orelse return;
+        if (!ch.hasChat()) return self.setNotice("este canal não tem chat de texto", .{}, true);
+        var b: [48]u8 = undefined;
+        const m = std.fmt.bufPrint(&b, "<@{s}> ", .{uid}) catch return;
+        self.focusInput();
+        self.input.insert(m);
     }
 
     fn openLinks(self: *App) void {
@@ -1735,14 +1776,6 @@ pub const App = struct {
     fn voiceParticipants(self: *App) []const model.VoiceParticipant {
         const ch = self.sel_channel orelse return &.{};
         return if (self.store.voice.get(ch)) |ps| ps.* else &.{};
-    }
-
-    fn voicePanelMove(self: *App, d: i32) void {
-        const n = self.voiceParticipants().len;
-        if (n == 0) return;
-        const cur: i32 = if (self.voice_sel) |s| @intCast(@min(s, n - 1)) else -1;
-        const next = cur + d;
-        self.voice_sel = if (next < 0) null else @intCast(@min(next, @as(i32, @intCast(n - 1))));
     }
 
     fn voicePanelVolume(self: *App, op: enum { up, down, mute }) void {
@@ -2025,6 +2058,13 @@ pub const App = struct {
 
     fn onClick(self: *App, wx: c_int, wy: c_int, button: u8, clicks: u8) void {
         const cell = self.cellAt(wx, wy);
+        const right = button == c.SDL_BUTTON_RIGHT;
+        // clique fora do menu do participante só fecha o menu
+        if (self.overlay == .user_menu) {
+            const h = self.hitAt(cell.x, cell.y);
+            if (h != null and h.? == .menu_item) return callview.click(self, h.?.menu_item, cell.x);
+            return self.closeOverlay();
+        }
         const hit = self.hitAt(cell.x, cell.y) orelse return;
         switch (hit) {
             .server => |s| {
@@ -2045,6 +2085,7 @@ pub const App = struct {
             .input => self.focusInput(),
             .voice_toggle => self.toggleVoiceHere(),
             .member => |uid| {
+                if (right) return callview.open(self, uid, cell.x, cell.y + 1);
                 if (clicks >= 2 and !std.mem.eql(u8, uid, self.store.self_id)) {
                     const j = self.worker.newJob() catch return;
                     j.kind = .{ .open_dm = j.alloc().dupe(u8, uid) catch return };
@@ -2065,6 +2106,29 @@ pub const App = struct {
                 self.asettings.sel = i;
                 if (clicks >= 2) audio_settings.onKey(self, c.SDLK_RIGHT);
             },
+            .voice_tile => |i| {
+                self.openStage();
+                self.voice_sel = i;
+                if (right or clicks >= 2) {
+                    const ch = self.sel_channel orelse return;
+                    const ps = self.store.voice.get(ch) orelse return;
+                    if (i < ps.len) callview.open(self, ps.*[i].id, cell.x, cell.y + 1);
+                }
+            },
+            .participant => |uid| {
+                if (right) return callview.open(self, uid, cell.x, cell.y + 1);
+                // esquerdo: abre a tela da call com a pessoa escolhida
+                for (self.voiceParticipants(), 0..) |p, i| if (std.mem.eql(u8, p.id, uid)) {
+                    self.openStage();
+                    self.voice_sel = i;
+                    return;
+                };
+                const dup = self.gpa.dupe(u8, uid) catch return;
+                defer self.gpa.free(dup);
+                self.openProfile(dup);
+            },
+            .call_button => |b| callview.press(self, b),
+            .menu_item => {},
         }
     }
 
@@ -2073,6 +2137,7 @@ pub const App = struct {
             editor.scroll(self, -dy * 3);
             return;
         }
+        if (self.overlay == .user_menu) return callview.onWheel(self, dy);
         const cell = self.cellAt(wx, wy);
         if (self.hitAt(cell.x, cell.y)) |h| switch (h) {
             .server, .channel => {
@@ -2165,8 +2230,7 @@ pub const App = struct {
                     if (self.msg_sel == null and self.currentMessages().len > 0) self.msg_sel = 0;
                     self.reveal_sel = true;
                 } else if (self.focus == .messages and self.currentIsVoice()) {
-                    self.focus = .voice_panel;
-                    self.mode = .normal;
+                    self.openStage();
                 } else self.focusInput();
                 return;
             },
@@ -2177,15 +2241,20 @@ pub const App = struct {
         // modo normal
         switch (key) {
             c.SDLK_ESCAPE => {
+                if (self.focus == .voice_panel) return self.focusInput();
                 if (self.reply_to != null or self.editing != null) {
                     self.cancelReplyEdit();
                 } else self.msg_sel = null;
             },
-            c.SDLK_RETURN, c.SDLK_KP_ENTER => if (self.focus == .voice_panel) self.toggleVoiceHere() else self.focusInput(),
-            c.SDLK_LEFT => if (self.focus == .voice_panel) self.voicePanelMove(-1),
-            c.SDLK_RIGHT => if (self.focus == .voice_panel) self.voicePanelMove(1),
-            c.SDLK_UP => self.moveSel(1),
-            c.SDLK_DOWN => self.moveSel(-1),
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => if (self.focus == .voice_panel) {
+                if (self.voiceParticipants().len > 0) callview.openSelected(self) else self.toggleVoiceHere();
+            } else self.focusInput(),
+            c.SDLK_APPLICATION => if (self.focus == .voice_panel) callview.openSelected(self),
+            c.SDLK_F10 => if (shift and self.focus == .voice_panel) callview.openSelected(self),
+            c.SDLK_LEFT => if (self.focus == .voice_panel) callview.move(self, -1),
+            c.SDLK_RIGHT => if (self.focus == .voice_panel) callview.move(self, 1),
+            c.SDLK_UP => if (self.focus == .voice_panel) callview.move(self, -self.call_cols) else self.moveSel(1),
+            c.SDLK_DOWN => if (self.focus == .voice_panel) callview.move(self, self.call_cols) else self.moveSel(-1),
             c.SDLK_HOME => self.moveSel(1_000_000),
             c.SDLK_END => {
                 self.msg_sel = 0;
@@ -2231,6 +2300,7 @@ pub const App = struct {
                     if (std.mem.eql(u8, txt, "n")) self.closeOverlay();
                 },
                 .help => self.closeOverlay(),
+                .user_menu => callview.onText(self, txt),
                 else => {},
             }
             return;
@@ -2415,6 +2485,7 @@ pub const App = struct {
             },
             .help => self.closeOverlay(),
             .audio => audio_settings.onKey(self, key),
+            .user_menu => callview.onKey(self, key),
             .prompt => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
                 c.SDLK_TAB => if (self.prompt != null and self.prompt.? == .attach_file) self.completeAttachPath(),

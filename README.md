@@ -60,8 +60,13 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   (até 200%) com medidor ao vivo — também fora de call, para testar —, volume geral,
   **aperte para falar** (push-to-talk) com tecla configurável e "entrar mudo". Tudo vale
   na hora, inclusive no meio da call, e fica no `config.json`
-- **volume por pessoa**: no painel da call, `←→` escolhe alguém, `+`/`-` ajusta (0–200%)
-  e `0` silencia só para você; fica salvo para as próximas calls
+- **tela da call** (`Tab` duas vezes no canal de voz, ou o botão "Ver call"): um cartão
+  por participante (avatar, nome na cor do cargo, quem fala, volume) e uma barra com
+  mutar, ensurdecer, áudio, entrar/sair e voltar ao chat; `←→↑↓` escolhe, `Esc` volta
+- **menu do participante** (botão direito num cartão, num nome do painel ou da barra
+  lateral, num membro; ou `Enter` na tela da call): volume (0–200%, `←→`, roda ou clique
+  na barra), silenciar só para mim, ver perfil, mandar mensagem, mencionar, copiar ID.
+  O volume fica salvo para as próximas calls; `+`/`-`/`0` também valem no cartão escolhido
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros clientes do Stoat te veem falando
 - escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários
@@ -180,7 +185,8 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
 | `Ctrl+M`/`Alt+M`, `Alt+D` | mutar, ensurdecer |
 | `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |
-| painel de voz: `←→` `+` `-` `0` | escolher participante, volume, silenciar |
+| tela da call: `←→↑↓` `Enter` `+` `-` `0` `Esc` | escolher, menu, volume, silenciar, voltar ao chat |
+| botão direito num participante ou membro | menu (volume, silenciar, perfil, mensagem, mencionar, copiar ID) |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
 | mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |
 

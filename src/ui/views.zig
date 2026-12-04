@@ -13,7 +13,7 @@ const media = @import("media.zig");
 const paint_mod = @import("../theme/paint.zig");
 const members_mod = @import("members.zig");
 const discover = @import("../net/discover.zig");
-const Paint = paint_mod.Paint;
+pub const Paint = paint_mod.Paint;
 const voice = @import("../voice/session.zig");
 const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
@@ -47,6 +47,7 @@ pub fn draw(app: *App) void {
         .help => drawHelp(app),
         .profile => drawProfile(app),
         .audio => @import("audio_settings.zig").draw(app),
+        .user_menu => @import("callview.zig").draw(app),
         .discover => {
             var area = app.grid.bounds();
             if (app.theme.layout.statusbar) _ = area.takeBottom(1);
@@ -162,13 +163,13 @@ fn parsePaint(s: ?[]const u8) ?Paint {
 }
 
 /// Tinta do nome de um usuário no servidor (cargo com cor/gradiente).
-fn memberPaint(app: *App, uid: []const u8, server_id: ?[]const u8) ?Paint {
+pub fn memberPaint(app: *App, uid: []const u8, server_id: ?[]const u8) ?Paint {
     if (!app.theme.layout.role_colors) return null;
     return parsePaint(app.store.roleColour(uid, server_id));
 }
 
 /// Texto com a tinta (gradiente: uma cor por caractere). Devolve a largura.
-fn drawPainted(g: *grid_mod.Grid, x: i32, y: i32, s: []const u8, p: Paint, o: grid_mod.Grid.TextOpts) i32 {
+pub fn drawPainted(g: *grid_mod.Grid, x: i32, y: i32, s: []const u8, p: Paint, o: grid_mod.Grid.TextOpts) i32 {
     if (p == .solid) {
         var oo = o;
         oo.fg = p.solid;
@@ -417,6 +418,7 @@ fn drawChannels(app: *App, r: Rect) void {
                 x += g.text(x, y, gl, .{ .fg = if (speaking) t.get(.success) else t.get(.tertiary_foreground) });
                 const sid = if (app.currentServer()) |s| s._id else null;
                 if (sid) |id| app.requestMember(id, uid);
+                app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .participant = uid });
                 _ = g.text(x + 1, y, app.store.displayName(uid, sid), .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - x - 1 });
             },
         }
@@ -698,14 +700,14 @@ fn systemText(app: *App, a: std.mem.Allocator, s: model.SystemMessage, server_id
 // ---------------------------------------------------------------- imagens
 
 /// Avatar do usuário (o do servidor tem prioridade sobre o global).
-fn avatarFile(app: *App, uid: []const u8, server_id: ?[]const u8) ?model.File {
+pub fn avatarFile(app: *App, uid: []const u8, server_id: ?[]const u8) ?model.File {
     if (server_id) |sid| if (app.store.member(sid, uid)) |m| if (m.avatar) |f| return f;
     if (app.store.users.get(uid)) |u| return u.avatar;
     return null;
 }
 
 /// Cor estável (por id) para o bloco de iniciais quando não há imagem.
-fn idColour(id: []const u8) Color {
+pub fn idColour(id: []const u8) Color {
     const pal = [_]Color{ .rgb(0x5b, 0x6e, 0xe1), .rgb(0xe1, 0x6b, 0x5b), .rgb(0x3b, 0xa5, 0x7a), .rgb(0xc7, 0x8b, 0x2a), .rgb(0x9b, 0x59, 0xb6), .rgb(0x2a, 0x9d, 0xc7), .rgb(0xc7, 0x4a, 0x8a), .rgb(0x6b, 0x7f, 0x3a) };
     var h: u32 = 2166136261;
     for (id) |b| h = (h ^ b) *% 16777619;
@@ -713,7 +715,7 @@ fn idColour(id: []const u8) Color {
 }
 
 /// Até 2 iniciais em maiúsculas (ASCII; outros alfabetos usam a 1ª letra).
-fn initials(buf: *[8]u8, name: []const u8) []const u8 {
+pub fn initials(buf: *[8]u8, name: []const u8) []const u8 {
     var n: usize = 0;
     var take_next = true;
     var it: width.Iter = .{ .s = name };
@@ -1060,6 +1062,12 @@ fn drawChat(app: *App, r: Rect) void {
         return;
     }
 
+    // ---- tela da call (Tab no canal de voz): ocupa o chat inteiro
+    if (ch.?.kind() == .voice and app.focus == .voice_panel and inner.h >= 8) {
+        @import("callview.zig").drawStage(app, inner, ch.?);
+        return;
+    }
+
     // ---- painel de voz (canais de voz): topo do chat + separador
     const vrows = voicePanelRows(app, ch.?);
     if (vrows > 0 and inner.h > vrows + 4) {
@@ -1156,34 +1164,43 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     const btn = std.fmt.allocPrint(a, " {s} ", .{st.button}) catch "";
     const btn_w: i32 = @intCast(width.strWidth(btn));
     const btn_x = r.x + r.w - btn_w;
+    // botão da tela da call (cartões, menu dos participantes)
+    const call_btn = " Ver call · Tab ";
+    const call_w: i32 = @intCast(width.strWidth(call_btn));
+    const call_x = btn_x - call_w - 1;
+    const lim = call_x - 1;
     x += g.text(x, y, st.glyph, .{ .fg = st.col, .style = .{ .bold = true } }) + 1;
-    x += g.text(x, y, st.text, .{ .fg = st.col, .style = .{ .bold = here or failed }, .max = btn_x - x - 1 });
+    x += g.text(x, y, st.text, .{ .fg = st.col, .style = .{ .bold = here or failed }, .max = lim - x });
     if (here and app.voice_connected) {
         if (app.voice_deafened) {
-            x += g.text(x, y, " · ensurdecido", .{ .fg = t.get(.@"error"), .max = btn_x - x - 1 });
+            x += g.text(x, y, " · ensurdecido", .{ .fg = t.get(.@"error"), .max = lim - x });
         } else if (app.pttMode()) {
             if (app.voice_ptt_held) {
-                x += g.text(x, y, " · falando", .{ .fg = t.get(.success), .style = .{ .bold = true }, .max = btn_x - x - 1 });
+                x += g.text(x, y, " · falando", .{ .fg = t.get(.success), .style = .{ .bold = true }, .max = lim - x });
             } else {
                 const hint = std.fmt.allocPrint(a, " · segure {s} para falar", .{app.cfg.ptt_key}) catch "";
-                x += g.text(x, y, hint, .{ .fg = t.get(.tertiary_foreground), .max = btn_x - x - 1 });
+                x += g.text(x, y, hint, .{ .fg = t.get(.tertiary_foreground), .max = lim - x });
             }
         } else if (app.voice_muted) {
-            x += g.text(x, y, " · mudo", .{ .fg = t.get(.@"error"), .max = btn_x - x - 1 });
+            x += g.text(x, y, " · mudo", .{ .fg = t.get(.@"error"), .max = lim - x });
         }
-        if (app.voice) |v| if (btn_x - x > 8) {
+        if (app.voice) |v| if (lim - x > 8) {
             x += g.text(x, y, "  mic ", .{ .fg = t.get(.tertiary_foreground) });
             x += g.text(x, y, micBar(v), .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
         };
     } else if (!here and !failed and parts.len > 0) {
         const n = std.fmt.allocPrint(a, " · {d} na chamada", .{parts.len}) catch "";
-        x += g.text(x, y, n, .{ .fg = t.get(.tertiary_foreground), .max = btn_x - x - 1 });
+        x += g.text(x, y, n, .{ .fg = t.get(.tertiary_foreground), .max = lim - x });
     }
     // botão: destacado quando o painel tem foco (Enter aciona)
     const btn_bg = if (focused) t.get(.accent) else t.get(.block);
     const btn_fg = if (focused) btn_bg.contrasting() else if (here) t.get(.@"error") else t.get(.accent);
     _ = g.text(btn_x, y, btn, .{ .fg = btn_fg, .bg = btn_bg, .style = .{ .bold = true } });
     app.addHit(.{ .x = btn_x, .y = y, .w = btn_w, .h = 1 }, .{ .voice_toggle = {} });
+    if (call_x > r.x + 10) {
+        _ = g.text(call_x, y, call_btn, .{ .fg = t.get(.accent), .bg = t.get(.block), .style = .{ .bold = true } });
+        app.addHit(.{ .x = call_x, .y = y, .w = call_w, .h = 1 }, .{ .call_button = .stage });
+    }
     if (focused) g.put(r.x - 1, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), null, .{});
 
     // ---- linha 2: participantes como chips (quem fala em destaque)
@@ -1218,6 +1235,7 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
         cx += g.text(cx, y2, gl, .{ .fg = if (silenced) t.get(.@"error") else if (speaking) t.get(.success) else t.get(.tertiary_foreground), .bg = bg });
         if (chosen) g.put(cx, y2, ' ', t.get(.foreground), bg, .{});
         cx += 1;
+        app.addHit(.{ .x = cx - 2, .y = y2, .w = @intCast(@min(width.strWidth(nm), 24) + 2), .h = 1 }, .{ .participant = p.id });
         cx += g.text(cx, y2, nm, .{
             .fg = if (chosen) t.get(.accent) else if (silenced) t.get(.tertiary_foreground) else if (speaking) t.get(.success) else t.get(.secondary_foreground),
             .bg = bg,
@@ -2003,7 +2021,7 @@ fn drawHelp(app: *App) void {
         .{ "Alt+↑/↓", "canal anterior/próximo" },
         .{ "Alt+Shift+↑/↓", "servidor anterior/próximo" },
         .{ "Alt+0..9", "DMs / servidor N" },
-        .{ "Tab", "input → mensagens → painel de voz" },
+        .{ "Tab", "input → mensagens → tela da call" },
         .{ "Esc", "modo NORMAL / cancela resposta/edição" },
         .{ "Enter / Shift+Enter", "enviar / nova linha" },
         .{ "↑ (input vazio)", "editar sua última mensagem" },
@@ -2018,10 +2036,11 @@ fn drawHelp(app: *App) void {
         .{ "Ctrl+V / Ctrl+Shift+V", "colar texto / imagem (ou arraste um arquivo)" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
-        .{ "Enter (painel de voz)", "entra/sai da chamada" },
+        .{ "Enter (tela da call)", "menu do participante escolhido" },
+        .{ "botão direito", "menu do participante / membro" },
         .{ "Alt+D", "ensurdecer" },
         .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
-        .{ "←→ +/- 0 (painel de voz)", "escolher alguém / volume / silenciar" },
+        .{ "←→↑↓ +/- 0 (tela da call)", "escolher alguém / volume / silenciar" },
         .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
         .{ "Ctrl+Q", "sair" },
     };
