@@ -295,6 +295,16 @@ pub const VoiceParticipant = struct {
     screensharing: bool = false,
     camera: bool = false,
 };
+/// Trilha de vídeo publicada por alguém na call (do LiveKit, não do Stoat).
+pub const VideoTrack = struct {
+    sid: []const u8,
+    source: enum { camera, screen } = .screen,
+    width: u32 = 0,
+    height: u32 = 0,
+    muted: bool = false,
+    /// codec que dá para assistir (só VP8 por enquanto)
+    vp8: bool = true,
+};
 pub const ChannelVoiceState = struct {
     id: []const u8,
     participants: []const VoiceParticipant = &.{},

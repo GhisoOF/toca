@@ -113,6 +113,10 @@ pub const Kind = union(enum) {
     /// o join_call falhou (antes de existir sessão)
     voice_failed: struct { channel: []const u8, reason: []const u8 },
     voice_speaking: struct { identity: []const u8, speaking: bool },
+    /// trilhas de vídeo de alguém na call (lista completa; vazia = nenhuma)
+    voice_video: struct { identity: []const u8, tracks: []const model.VideoTrack },
+    /// quadro novo numa transmissão assistida (sem dados: o app lê do Stream)
+    video_frame: void,
 
     // ---- mídia (media/service.zig)
     /// preview decodificado no processo isolado; key = "tag-id"

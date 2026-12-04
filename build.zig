@@ -66,6 +66,15 @@ pub fn build(b: *std.Build) void {
     }
     loop_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
     const loop = b.addExecutable(.{ .name = "rtc-loopback", .root_module = loop_mod });
+    const vloop_mod = b.createModule(.{ .root_source_file = b.path("tests/video_loopback.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    vloop_mod.addImport("toca", lib_mod);
+    for (libs) |l| vloop_mod.linkSystemLibrary(l, .{});
+    if (ldc_prefix) |p| {
+        vloop_mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+        vloop_mod.addRPath(.{ .cwd_relative = b.pathJoin(&.{ p, "lib" }) });
+    }
+    vloop_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
+    voice_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "video-loopback", .root_module = vloop_mod }), .{}).step);
     const pc_mod = b.createModule(.{ .root_source_file = b.path("tests/proto_check.zig"), .target = target, .optimize = optimize, .link_libc = true });
     pc_mod.addImport("toca", lib_mod);
     for (libs) |l| pc_mod.linkSystemLibrary(l, .{});

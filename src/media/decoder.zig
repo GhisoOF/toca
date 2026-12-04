@@ -65,7 +65,8 @@ pub const Decoder = struct {
         self.stop();
         self.deaths[self.death_i] = sys.monoMs();
         self.death_i = (self.death_i + 1) % self.deaths.len;
-        log.warn("o helper {s} morreu; será recriado", .{std.mem.span(self.helper_arg)});
+        // nos testes a morte é provocada de propósito: aviso no stderr só confundiria o `zig build test`
+        if (!@import("builtin").is_test) log.warn("o helper {s} morreu; será recriado", .{std.mem.span(self.helper_arg)});
     }
 
     fn rateLimited(self: *const Decoder) bool {

@@ -38,8 +38,13 @@ const VoiceChan = struct { id: []const u8, name: []const u8, server: []const u8 
 pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, p: *const paths.Paths, args: []const []const u8) !void {
     var target: ?[]const u8 = null;
     var use_mic = false;
+    var want_watch = false;
     for (args) |a| {
-        if (std.mem.eql(u8, a, "--mic")) use_mic = true else target = a;
+        if (std.mem.eql(u8, a, "--mic")) {
+            use_mic = true;
+        } else if (std.mem.eql(u8, a, "--watch")) {
+            want_watch = true;
+        } else target = a;
     }
 
     var stored = config.loadSession(gpa, io, p) orelse die("nenhuma sessão salva — abra o toca e faça login primeiro", .{});
@@ -152,8 +157,14 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
     var ok_rx = false;
     var others = false;
     var dying = false;
+    // --watch: assiste a 1ª transmissão VP8 anunciada por ~15 s
+    var watch_sid: [64]u8 = undefined;
+    var watch_len: usize = 0;
+    var watch_start: i64 = 0;
+    var last_report: i64 = 0;
     const start = sys.monoMs();
-    while (sys.monoMs() - start < 25_000) {
+    const limit: i64 = if (want_watch) 60_000 else 25_000;
+    while (sys.monoMs() - start < limit) {
         while (q.tryPop()) |e| {
             defer e.destroy(gpa);
             switch (e.kind) {
@@ -167,6 +178,20 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
                         .failed => std.debug.print("  ✗ {s}\n", .{st.info}),
                     }
                 },
+                .voice_video => |vv| for (vv.tracks) |t| {
+                    std.debug.print("  · {s} tem vídeo: {s} {s} {d}×{d}{s}\n", .{ vv.identity, t.sid, if (t.source == .screen) "tela" else "câmera", t.width, t.height, if (t.vp8) "" else " (codec sem suporte, não dá para assistir)" });
+                    if (want_watch and watch_len == 0 and t.vp8 and t.sid.len <= watch_sid.len) {
+                        sess.watch(t.sid, t.width, t.height) catch |err| {
+                            std.debug.print("  ✗ não consegui assistir: {s}\n", .{@errorName(err)});
+                            continue;
+                        };
+                        @memcpy(watch_sid[0..t.sid.len], t.sid);
+                        watch_len = t.sid.len;
+                        watch_start = sys.monoMs();
+                        std.debug.print("  · assistindo {s}…\n", .{t.sid});
+                    }
+                },
+                .video_frame => if (watch_len > 0) if (sess.stream(watch_sid[0..watch_len])) |st| st.ack(),
                 .voice_speaking => |sp| {
                     if (std.mem.eql(u8, sp.identity, self_id)) {
                         if (sp.speaking and !ok_heard) {
@@ -189,7 +214,22 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
             ok_rx = true;
             std.debug.print("  ✓ chegando áudio dos outros participantes\n", .{});
         }
-        if (ok_conn and ok_pub and ok_heard and (ok_rx or sys.monoMs() - start > 15_000)) break;
+        if (watch_len > 0) if (sess.stream(watch_sid[0..watch_len])) |st| {
+            const now = sys.monoMs();
+            if (now - last_report >= 3000) {
+                last_report = now;
+                const v = st.stats();
+                const pic = st.lockPicture();
+                const pw = pic.w;
+                const ph = pic.h;
+                st.unlockPicture();
+                std.debug.print("  · vídeo: {d} recebidos, {d} decodificados, {d} prontos, {d} descartados, {d} erros, {d} PLI; {d}×{d}\n", .{ v.received, v.decoded, v.shown, v.dropped, v.errors, v.keyframes_asked, pw, ph });
+            }
+            if (now - watch_start > 15_000) break;
+        };
+        const audio_done = ok_conn and ok_pub and ok_heard and (ok_rx or sys.monoMs() - start > 15_000);
+        // --watch espera alguém transmitir (até 60 s)
+        if (audio_done and !want_watch) break;
         // a sessão morreu: dá mais uma volta para imprimir os eventos pendentes
         if (dying) break;
         if (sess.dead.load(.acquire)) dying = true;
@@ -220,6 +260,14 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
         std.debug.print("  ✓ recebendo áudio\n", .{});
     } else {
         std.debug.print("  – recepção não verificada (ninguém falou no canal; peça para alguém falar, ou entre pelo celular)\n", .{});
+    }
+    if (want_watch) {
+        if (watch_len == 0) {
+            std.debug.print("  – vídeo não verificado (ninguém transmitiu a tela em 60 s)\n", .{});
+        } else if (sess.stream(watch_sid[0..watch_len])) |st| {
+            const v = st.stats();
+            std.debug.print("  {s} vídeo: {d} quadros prontos para mostrar ({d} recebidos, {d} erros)\n", .{ mark(v.shown > 0), v.shown, v.received, v.errors });
+        }
     }
     if (!(ok_conn and ok_pub and ok_heard)) {
         sess_alive = false;

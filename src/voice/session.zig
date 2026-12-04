@@ -8,6 +8,8 @@ const c = @import("c");
 const proto = @import("proto.zig");
 const rtp = @import("rtp.zig");
 const audio_mod = @import("audio.zig");
+const video_mod = @import("video.zig");
+const model = @import("../net/model.zig");
 const ws_mod = @import("../net/ws.zig");
 const Queue = @import("../util/queue.zig").Queue;
 const ev = @import("../events.zig");
@@ -30,6 +32,9 @@ pub const Options = struct {
 };
 
 pub const UserVolume = struct { id: []const u8, pct: u16 };
+
+/// transmissões assistidas ao mesmo tempo
+pub const max_watch = 4;
 
 const Participant = struct { sid: []u8, identity: []u8 };
 
@@ -75,10 +80,23 @@ pub const msg = struct {
     }
     /// SignalRequest.subscription (6)
     pub fn subscribe(a: std.mem.Allocator, sids: []const []const u8) ![]const u8 {
+        return subscription(a, sids, true);
+    }
+    pub fn subscription(a: std.mem.Allocator, sids: []const []const u8, on: bool) ![]const u8 {
         var sub = proto.Writer.init(a);
         for (sids) |sid| try sub.string(1, sid);
-        try sub.boolean(2, true);
+        try sub.boolean(2, on);
         return wrap(a, 6, &sub);
+    }
+    /// SignalRequest.track_setting (7): qualidade/tamanho que queremos receber
+    /// (o SFU escolhe a camada do simulcast por isto).
+    pub fn trackSetting(a: std.mem.Allocator, sid: []const u8, quality: u32, w: u32, h: u32) ![]const u8 {
+        var ts = proto.Writer.init(a);
+        try ts.string(1, sid);
+        try ts.uint(4, quality); // VideoQuality: 0 LOW, 1 MEDIUM, 2 HIGH
+        if (w > 0) try ts.uint(5, w);
+        if (h > 0) try ts.uint(6, h);
+        return wrap(a, 7, &ts);
     }
     /// SignalRequest.leave (8), motivo CLIENT_INITIATED
     pub fn leave(a: std.mem.Allocator) ![]const u8 {
@@ -141,8 +159,18 @@ pub const Session = struct {
     sock_fd: std.atomic.Value(i32) = .init(-1),
     /// contadores para diagnóstico (--voice-check)
     tx_frames: std.atomic.Value(u32) = .init(0),
+    /// última trilha de vídeo anunciada (só para o --voice-check --watch)
+    last_video_count: std.atomic.Value(u8) = .init(0),
+    last_video_sid: [64]u8 = undefined,
+    last_video_sid_len: usize = 0,
+    last_video_dims: [2]u32 = .{ 0, 0 },
     rx_frames: std.atomic.Value(u32) = .init(0),
     rx_tracks: std.atomic.Value(u32) = .init(0),
+
+    /// transmissões assistidas: o app cria/destrói (thread principal); as
+    /// threads da libdatachannel procuram por trilha com `vlock`
+    vlock: std.atomic.Mutex = .unlocked,
+    streams: [max_watch]?*video_mod.Stream = @splat(null),
 
     // só a thread de sinalização mexe nestes
     participants: std.ArrayList(Participant) = .empty,
@@ -204,6 +232,10 @@ pub const Session = struct {
         if (self.pub_pc >= 0) _ = c.rtcDeletePeerConnection(self.pub_pc);
         if (self.sub_pc >= 0) _ = c.rtcDeletePeerConnection(self.sub_pc);
         if (self.audio) |a| a.destroy();
+        for (&self.streams) |*st| if (st.*) |x| {
+            x.destroy();
+            st.* = null;
+        };
         while (self.outbox.tryPop()) |m| self.gpa.free(m);
         self.outbox.deinit();
         self.waker.deinit();
@@ -355,6 +387,7 @@ pub const Session = struct {
         const n = c.rtcGetTrackDescription(tr, &desc, desc.len);
         log.debug("trilha remota {d}: {s}", .{ tr, if (n > 0) desc[0..@min(@as(usize, @intCast(n)), 80)] else "?" });
         // a descrição vem como "m=audio 9 …" (com o prefixo)
+        if (n > 0 and isVideoDesc(desc[0..@intCast(n)])) return self.attachVideo(tr, desc[0..@intCast(n)]);
         if (n > 0 and !isAudioDesc(desc[0..@intCast(n)])) return;
         // dono da trilha (para o volume por usuário)
         if (n > 0) if (audio_mod.msidParticipant(desc[0..@intCast(n)])) |sid| self.ctl.setTrackSid(tr, sid);
@@ -380,10 +413,110 @@ pub const Session = struct {
         return std.mem.startsWith(u8, d, "m=audio") or std.mem.startsWith(u8, d, "audio");
     }
 
+    pub fn isVideoDesc(d: []const u8) bool {
+        return std.mem.startsWith(u8, d, "m=video") or std.mem.startsWith(u8, d, "video");
+    }
+
+    /// Trilha de vídeo recebida: liga ao Stream de quem pediu para assistir.
+    fn attachVideo(self: *Session, tr: c_int, desc: []const u8) void {
+        const tid = video_mod.msidTrack(desc) orelse return log.debug("trilha de vídeo {d} sem msid", .{tr});
+        while (!self.vlock.tryLock()) std.atomic.spinLoopHint();
+        defer self.vlock.unlock();
+        for (self.streams) |st| if (st) |x| if (std.mem.eql(u8, x.sid(), tid)) {
+            c.rtcSetUserPointer(tr, self);
+            _ = c.rtcSetClosedCallback(tr, onTrackClosed);
+            _ = c.rtcSetVP8Depacketizer(tr);
+            // RTCP de recepção: relatórios e o PLI de rtcRequestKeyframe
+            _ = c.rtcChainRtcpReceivingSession(tr);
+            _ = c.rtcSetFrameCallback(tr, onVideoFrame);
+            x.tr.store(tr, .release);
+            log.debug("vídeo {s} na trilha {d}", .{ tid, tr });
+            return;
+        };
+        log.debug("trilha de vídeo {s} sem ninguém assistindo", .{tid});
+    }
+
+    fn onVideoFrame(tr: c_int, data: [*c]const u8, size: c_int, info: [*c]const c.rtcFrameInfo, ptr: ?*anyopaque) callconv(.c) void {
+        _ = info;
+        const self = fromPtr(ptr);
+        if (size <= 0) return;
+        while (!self.vlock.tryLock()) std.atomic.spinLoopHint();
+        defer self.vlock.unlock();
+        for (self.streams) |st| if (st) |x| if (x.tr.load(.acquire) == tr) return x.push(data[0..@intCast(size)]);
+    }
+
+    fn postVideoFrame(ctx: *anyopaque) void {
+        const self: *Session = @ptrCast(@alignCast(ctx));
+        if (self.opts.quiet) return;
+        const s = self.sink orelse return;
+        const e = ev.Event.create(self.gpa) catch return;
+        e.kind = .{ .video_frame = {} };
+        s.post(e);
+    }
+
+    // ------------------------------------------------------------ assistir (thread principal)
+
+    /// Começa a assistir uma trilha de vídeo (assina no SFU e cria o Stream).
+    pub fn watch(self: *Session, sid: []const u8, w: u32, h: u32) !void {
+        if (self.stream(sid) != null) return;
+        const st = try video_mod.Stream.create(self.gpa, sid, .{ .ctx = self, .f = postVideoFrame });
+        if (!self.putStream(st)) {
+            st.destroy();
+            return error.TooManyStreams;
+        }
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const one = [_][]const u8{sid};
+        self.enqueue(try msg.subscription(a, &one, true));
+        self.enqueue(try msg.trackSetting(a, sid, 2, w, h));
+        log.debug("assistindo {s} ({d}×{d})", .{ sid, w, h });
+    }
+
+    fn putStream(self: *Session, st: *video_mod.Stream) bool {
+        while (!self.vlock.tryLock()) std.atomic.spinLoopHint();
+        defer self.vlock.unlock();
+        for (&self.streams) |*slot| if (slot.* == null) {
+            slot.* = st;
+            return true;
+        };
+        return false;
+    }
+
+    pub fn unwatch(self: *Session, sid: []const u8) void {
+        var found: ?*video_mod.Stream = null;
+        {
+            while (!self.vlock.tryLock()) std.atomic.spinLoopHint();
+            defer self.vlock.unlock();
+            for (&self.streams) |*slot| if (slot.*) |x| if (std.mem.eql(u8, x.sid(), sid)) {
+                found = x;
+                slot.* = null;
+            };
+        }
+        const st = found orelse return;
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const one = [_][]const u8{sid};
+        if (msg.subscription(arena.allocator(), &one, false)) |m| self.enqueue(m) else |_| {}
+        st.destroy();
+        log.debug("parou de assistir {s}", .{sid});
+    }
+
+    /// Stream de uma trilha assistida (só a thread principal; vale até unwatch).
+    pub fn stream(self: *Session, sid: []const u8) ?*video_mod.Stream {
+        for (self.streams) |st| if (st) |x| if (std.mem.eql(u8, x.sid(), sid)) return x;
+        return null;
+    }
+
     /// trilha removida (participante saiu / despublicou): libera o decoder
     fn onTrackClosed(tr: c_int, ptr: ?*anyopaque) callconv(.c) void {
         const self = fromPtr(ptr);
         log.debug("trilha remota {d} fechada", .{tr});
+        {
+            while (!self.vlock.tryLock()) std.atomic.spinLoopHint();
+            defer self.vlock.unlock();
+            for (self.streams) |st| if (st) |x| if (x.tr.load(.acquire) == tr) x.tr.store(-1, .release);
+        }
         if (self.audio) |a| a.removeTrack(tr);
         self.ctl.dropTrack(tr);
     }
@@ -714,22 +847,68 @@ pub const Session = struct {
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         var new_sids: std.ArrayList([]const u8) = .empty;
+        var videos: std.ArrayList(model.VideoTrack) = .empty;
+        var gone = false;
         var r: proto.Reader = .{ .data = data };
-        while (try r.next()) |f| if (f.num == 4) {
+        while (try r.next()) |f| if (f.num == 3 and f.int == 3) {
+            gone = true; // DISCONNECTED
+        } else if (f.num == 4) {
             var tr: proto.Reader = .{ .data = f.data };
             var sid: []const u8 = "";
             var typ: u64 = 0;
+            var vt: model.VideoTrack = .{ .sid = "" };
+            var mime: []const u8 = "";
+            var source: u64 = 0;
             while (try tr.next()) |tf| switch (tf.num) {
                 1 => sid = tf.asString(),
                 2 => typ = tf.int,
+                4 => vt.muted = tf.int != 0,
+                5 => vt.width = @intCast(@min(tf.int, 65535)),
+                6 => vt.height = @intCast(@min(tf.int, 65535)),
+                9 => source = tf.int,
+                11 => mime = tf.asString(),
                 else => {},
             };
+            if (typ == 1 and sid.len > 0 and sid.len <= 64 and videos.items.len < 8) {
+                vt.sid = sid;
+                vt.source = if (source == 1) .camera else .screen;
+                vt.vp8 = mime.len == 0 or std.ascii.eqlIgnoreCase(mime, "video/vp8");
+                try videos.append(arena.allocator(), vt);
+                continue;
+            }
             if (typ != 0 or sid.len == 0 or self.subscribed.contains(sid)) continue; // só áudio
             try self.subscribed.put(self.gpa, try self.gpa.dupe(u8, sid), {});
             try new_sids.append(arena.allocator(), sid);
         };
         if (new_sids.items.len > 0) log.debug("assinando {d} trilha(s) de {s}", .{ new_sids.items.len, p.identity });
         if (new_sids.items.len > 0) self.enqueue(try msg.subscribe(arena.allocator(), new_sids.items));
+        if (gone) videos.clearRetainingCapacity();
+        self.postVideos(p.identity, videos.items);
+    }
+
+    /// Lista de vídeos de alguém para o app (e para o --voice-check).
+    fn postVideos(self: *Session, identity: []const u8, tracks: []const model.VideoTrack) void {
+        for (tracks) |t| log.debug("vídeo de {s}: {s} {s} {d}×{d}{s}{s}", .{ identity, t.sid, @tagName(t.source), t.width, t.height, if (t.muted) " (pausado)" else "", if (t.vp8) "" else " (codec sem suporte)" });
+        self.last_video_count.store(@intCast(@min(tracks.len, 255)), .release);
+        if (tracks.len > 0) {
+            const n = @min(tracks[0].sid.len, self.last_video_sid.len);
+            while (!self.vlock.tryLock()) std.atomic.spinLoopHint();
+            @memcpy(self.last_video_sid[0..n], tracks[0].sid[0..n]);
+            self.last_video_sid_len = n;
+            self.last_video_dims = .{ tracks[0].width, tracks[0].height };
+            self.vlock.unlock();
+        }
+        if (self.opts.quiet) return;
+        const s = self.sink orelse return;
+        const e = ev.Event.create(self.gpa) catch return;
+        const ea = e.alloc();
+        const list = ea.alloc(model.VideoTrack, tracks.len) catch return e.destroy(self.gpa);
+        for (tracks, list) |t, *o| {
+            o.* = t;
+            o.sid = ea.dupe(u8, t.sid) catch return e.destroy(self.gpa);
+        }
+        e.kind = .{ .voice_video = .{ .identity = ea.dupe(u8, identity) catch return e.destroy(self.gpa), .tracks = list } };
+        s.post(e);
     }
 
     fn onParticipants(self: *Session, data: []const u8, field: u32) !void {

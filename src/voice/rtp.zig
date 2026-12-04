@@ -160,56 +160,99 @@ test "SDP do microfone e id do extmap" {
     try std.testing.expectEqual(@as(?u8, null), findExtId("a=extmap:2 http://x\r\n", audio_level_uri));
 }
 
-/// Reescreve o SDP (offer do subscriber) deixando só o Opus (`payload_type`)
-/// nas seções de áudio. O LiveKit oferece também RED (opus com redundância),
-/// PCMU e PCMA; se o answer aceitar RED o servidor manda RED, que o
-/// depacketizer Opus não entende. Com só Opus no offer, o answer também fica
-/// só com Opus.
+/// Reescreve o SDP (offer do subscriber) deixando um codec só por seção:
+/// Opus (`payload_type`) no áudio e VP8 no vídeo.
+///
+/// Áudio: o LiveKit oferece também RED (opus com redundância), PCMU e PCMA;
+/// se o answer aceitar RED o servidor manda RED, que o depacketizer Opus não
+/// entende. Vídeo: oferece VP8 com RTX e às vezes H264/VP9/AV1; só temos
+/// depacketizer + decodificador de VP8 (e a libdatachannel não trata RTX).
+/// Seção de vídeo sem VP8 é desativada (porta 0), para o servidor não mandar
+/// o que não sabemos mostrar.
 pub fn onlyOpus(a: std.mem.Allocator, sdp: []const u8) ![:0]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
-    var in_audio = false;
+    var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(a);
     var it = std.mem.splitScalar(u8, sdp, '\n');
-    var pt_buf: [4]u8 = undefined;
-    const keep = try std.fmt.bufPrint(&pt_buf, "{d}", .{payload_type});
     while (it.next()) |raw| {
         if (raw.len == 0 and it.peek() == null) break; // fim do texto
-        const line = std.mem.trimEnd(u8, raw, "\r");
-        if (std.mem.startsWith(u8, line, "m=")) {
-            in_audio = std.mem.startsWith(u8, line, "m=audio ");
-            if (in_audio) {
-                // "m=audio 9 PROTO pt pt…" → mantém só o nosso pt (se existir)
-                var f = std.mem.tokenizeScalar(u8, line, ' ');
-                var n: usize = 0;
-                var has = false;
-                var head: std.ArrayList(u8) = .empty;
-                defer head.deinit(a);
-                while (f.next()) |tok| : (n += 1) {
-                    if (n < 3) {
-                        if (n > 0) try head.append(a, ' ');
-                        try head.appendSlice(a, tok);
-                    } else if (std.mem.eql(u8, tok, keep)) has = true;
-                }
-                if (has) {
-                    try out.print(a, "{s} {s}\r\n", .{ head.items, keep });
-                    continue;
-                }
-                in_audio = false; // sem Opus: deixa a seção como veio
-            }
-        } else if (in_audio) {
-            const prefixes = [_][]const u8{ "a=rtpmap:", "a=fmtp:", "a=rtcp-fb:" };
-            var drop = false;
-            for (prefixes) |p| if (std.mem.startsWith(u8, line, p)) {
-                const rest = line[p.len..];
-                const end = std.mem.findAny(u8, rest, " ") orelse rest.len;
-                drop = !std.mem.eql(u8, rest[0..end], keep);
-            };
-            if (drop) continue;
-        }
+        try lines.append(a, std.mem.trimEnd(u8, raw, "\r"));
+    }
+    var i: usize = 0;
+    while (i < lines.items.len) {
+        // uma seção = linha "m=" até a próxima "m=" (ou o cabeçalho da sessão)
+        var j = i + 1;
+        while (j < lines.items.len and !std.mem.startsWith(u8, lines.items[j], "m=")) j += 1;
+        try writeSection(a, &out, lines.items[i..j]);
+        i = j;
+    }
+    return out.toOwnedSliceSentinel(a, 0);
+}
+
+/// Payload type do VP8 (a=rtpmap:<pt> VP8/90000) numa seção de vídeo.
+fn vp8Pt(sec: []const []const u8) ?[]const u8 {
+    for (sec) |line| {
+        if (!std.mem.startsWith(u8, line, "a=rtpmap:")) continue;
+        const rest = line["a=rtpmap:".len..];
+        const sp = std.mem.findScalar(u8, rest, ' ') orelse continue;
+        if (std.ascii.startsWithIgnoreCase(rest[sp + 1 ..], "VP8/90000")) return rest[0..sp];
+    }
+    return null;
+}
+
+fn writeSection(a: std.mem.Allocator, out: *std.ArrayList(u8), sec: []const []const u8) !void {
+    const m = sec[0];
+    var pt_buf: [4]u8 = undefined;
+    const keep: ?[]const u8 = if (std.mem.startsWith(u8, m, "m=audio "))
+        try std.fmt.bufPrint(&pt_buf, "{d}", .{payload_type})
+    else if (std.mem.startsWith(u8, m, "m=video "))
+        vp8Pt(sec)
+    else
+        null;
+    const is_media = std.mem.startsWith(u8, m, "m=audio ") or std.mem.startsWith(u8, m, "m=video ");
+    if (!is_media) return copyLines(a, out, sec);
+    // "m=kind porta PROTO pt pt…" → só o pt escolhido (se a seção tiver)
+    var f = std.mem.tokenizeScalar(u8, m, ' ');
+    var head: [3][]const u8 = undefined;
+    var n: usize = 0;
+    var has = false;
+    while (f.next()) |tok| : (n += 1) {
+        if (n < 3) head[n] = tok else if (keep != null and std.mem.eql(u8, tok, keep.?)) has = true;
+    }
+    if (n < 4) return copyLines(a, out, sec);
+    if (!has) {
+        // áudio sem Opus: deixa como veio; vídeo sem VP8: desativa
+        if (std.mem.startsWith(u8, m, "m=audio ")) return copyLines(a, out, sec);
+        try out.print(a, "{s} 0 {s}", .{ head[0], head[2] });
+        var f2 = std.mem.tokenizeScalar(u8, m, ' ');
+        var k: usize = 0;
+        while (f2.next()) |tok| : (k += 1) if (k >= 3) try out.print(a, " {s}", .{tok});
+        try out.appendSlice(a, "\r\n");
+        return copyLines(a, out, sec[1..]);
+    }
+    try out.print(a, "{s} {s} {s} {s}\r\n", .{ head[0], head[1], head[2], keep.? });
+    const prefixes = [_][]const u8{ "a=rtpmap:", "a=fmtp:", "a=rtcp-fb:" };
+    for (sec[1..]) |line| {
+        var drop = false;
+        for (prefixes) |p| if (std.mem.startsWith(u8, line, p)) {
+            const rest = line[p.len..];
+            const end = std.mem.findAny(u8, rest, " ") orelse rest.len;
+            drop = !std.mem.eql(u8, rest[0..end], keep.?);
+        };
+        // RTX/FEC em grupos de SSRC: o pt deles saiu, o SSRC de reparo também
+        if (std.mem.startsWith(u8, line, "a=ssrc-group:FID") or std.mem.startsWith(u8, line, "a=ssrc-group:FEC")) drop = true;
+        if (drop) continue;
         try out.appendSlice(a, line);
         try out.appendSlice(a, "\r\n");
     }
-    return out.toOwnedSliceSentinel(a, 0);
+}
+
+fn copyLines(a: std.mem.Allocator, out: *std.ArrayList(u8), sec: []const []const u8) !void {
+    for (sec) |line| {
+        try out.appendSlice(a, line);
+        try out.appendSlice(a, "\r\n");
+    }
 }
 
 test "offer só com Opus" {
@@ -224,5 +267,21 @@ test "offer só com Opus" {
         "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:1\r\na=rtpmap:111 opus/48000/2\r\n" ++
         "a=fmtp:111 minptime=10;useinbandfec=1\r\na=ssrc:5 cname:x\r\n" ++
         "m=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=rtpmap:0 PCMU/8000\r\n";
+    try std.testing.expectEqualStrings(want, out);
+}
+
+test "offer de vídeo: só VP8, sem RTX; sem VP8 desativa" {
+    const offer = "v=0\r\n" ++
+        "m=video 9 UDP/TLS/RTP/SAVPF 96 97 102 103\r\na=mid:2\r\na=rtpmap:96 VP8/90000\r\n" ++
+        "a=rtcp-fb:96 nack pli\r\na=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\n" ++
+        "a=rtpmap:102 H264/90000\r\na=fmtp:102 profile-level-id=42e01f\r\na=rtpmap:103 rtx/90000\r\n" ++
+        "a=ssrc-group:FID 10 11\r\na=ssrc:10 cname:x\r\na=ssrc:11 cname:x\r\n" ++
+        "m=video 9 UDP/TLS/RTP/SAVPF 45\r\na=mid:3\r\na=rtpmap:45 AV1/90000\r\n";
+    const out = try onlyOpus(std.testing.allocator, offer);
+    defer std.testing.allocator.free(out);
+    const want = "v=0\r\n" ++
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:2\r\na=rtpmap:96 VP8/90000\r\n" ++
+        "a=rtcp-fb:96 nack pli\r\na=ssrc:10 cname:x\r\na=ssrc:11 cname:x\r\n" ++
+        "m=video 0 UDP/TLS/RTP/SAVPF 45\r\na=mid:3\r\na=rtpmap:45 AV1/90000\r\n";
     try std.testing.expectEqualStrings(want, out);
 }

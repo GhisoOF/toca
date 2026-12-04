@@ -169,6 +169,10 @@ pub const Picture = struct {
 
 pub const Result = enum { shown, decoded, nothing };
 
+/// executável que vira o helper (o próprio toca; ferramentas de teste
+/// apontam para zig-out/bin/toca)
+pub var helper_exe: [:0]const u8 = "/proc/self/exe";
+
 /// Um helper de vídeo vivo (bloqueante: use numa thread de vídeo).
 pub const VideoDecoder = struct {
     proc: decoder.Decoder = .{ .helper_arg = "--video-helper", .timeout_ms = 3000 },
@@ -181,6 +185,7 @@ pub const VideoDecoder = struct {
     pub fn decode(self: *VideoDecoder, gpa: std.mem.Allocator, frame: []const u8, want: bool, out: *Picture) decoder.Error!Result {
         if (frame.len == 0 or frame.len > max_input) return error.TooLarge;
         const p = &self.proc;
+        p.exe = helper_exe;
         p.ensure() catch return error.HelperUnavailable;
         const deadline = sys.monoMs() + p.timeout_ms;
         var hb: [12]u8 = undefined;

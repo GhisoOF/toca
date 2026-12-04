@@ -36,5 +36,6 @@ test {
     _ = @import("voice/proto.zig");
     _ = @import("voice/rtp.zig");
     _ = @import("voice/audio.zig");
+    _ = @import("voice/video.zig");
     _ = @import("voice/nodes.zig");
 }

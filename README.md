@@ -276,6 +276,7 @@ Não precisa de Stoat self-hosted — dá para testar no stoat.chat normal:
    toca --voice-check                 # lista os canais de voz dos seus servidores
    toca --voice-check "Sala de voz"   # entra e confere cada etapa
    toca --voice-check "Sala de voz" --mic   # idem, usando o seu microfone de verdade
+   toca --voice-check "Sala de voz" --watch # espera alguém transmitir a tela e assiste ~15 s
    ```
 
    Ele confere: token de voz do Stoat → sinalização LiveKit → conexão de mídia

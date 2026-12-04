@@ -24,7 +24,7 @@ const usage =
     \\  --discover-check         lê o Discover do stt.gg (servidores, bots, temas)
     \\  --members-check [SERV]   confere se a lista de membros do servidor é lida
     \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
-    \\  --voice-check [CANAL] [--mic]
+    \\  --voice-check [CANAL] [--mic] [--watch]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
     \\Arquivos:
