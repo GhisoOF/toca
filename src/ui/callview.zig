@@ -15,7 +15,7 @@ const Color = @import("../theme/color.zig").Color;
 const Rect = grid_mod.Rect;
 
 /// Botões da barra da call.
-pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full, share };
+pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full, share, preview };
 
 // ================================================================ menu
 
@@ -468,7 +468,7 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     const g = &app.grid;
     const t = &app.theme;
     const Btn = struct { b: Button, txt: []const u8, fg: Color, on: bool = false };
-    var list: [9]Btn = undefined;
+    var list: [10]Btn = undefined;
     var n: usize = 0;
     if (app.watchingAny()) {
         list[n] = .{ .b = .stop_watch, .txt = " ■ Parar · X ", .fg = t.get(.accent) };
@@ -481,6 +481,11 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
         const sharing = app.sharingScreen();
         list[n + 2] = .{ .b = .share, .txt = if (sharing) " ■ Parar tela · Alt+T " else if (app.screenOpening()) " Escolhendo… " else " ▣ Transmitir tela · Alt+T ", .fg = t.get(.accent), .on = sharing };
         n += 3;
+        // transmitindo: liga/desliga a prévia (lembrada no config.json)
+        if (sharing) {
+            list[n] = .{ .b = .preview, .txt = if (app.cfg.screen_preview) " Prévia: ligada · P " else " Prévia: desligada · P ", .fg = t.get(.secondary_foreground), .on = app.cfg.screen_preview };
+            n += 1;
+        }
     }
     list[n] = .{ .b = .audio, .txt = " Áudio · F3 ", .fg = t.get(.foreground) };
     n += 1;
@@ -517,6 +522,7 @@ pub fn press(app: *App, b: Button) void {
         .stop_watch => app.stopWatching(),
         .full => app.toggleVideoFull(),
         .share => app.toggleScreenShare(),
+        .preview => app.toggleScreenPreview(),
     }
 }
 

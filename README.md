@@ -80,7 +80,8 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   ScreenCast + PipeWire (o compositor mostra o seletor), no X11 com MIT-SHM. `Alt+T` de
   novo para; se o compositor parar de compartilhar, o toca percebe e avisa. A prévia do
   que os outros veem abre sozinha na tela da call (ou "Ver a minha transmissão" no seu
-  cartão); X fecha só a prévia, a transmissão continua
+  cartão); X fecha só a prévia, a transmissão continua; `P` (ou o botão "Prévia") desliga
+  a prévia de vez (`"screen_preview": false` no `config.json`)
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros clientes do Stoat te veem falando
 - escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários
@@ -205,6 +206,7 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |
 | tela da call: `←→↑↓` `Enter` `+` `-` `0` `Esc` | escolher, menu, volume, silenciar, voltar ao chat |
 | tela da call assistindo: `F`, `X` | tela cheia do vídeo, parar de assistir |
+| tela da call transmitindo: `P` | liga/desliga a prévia da sua tela (lembrada no `config.json`) |
 | botão direito num participante ou membro | menu (volume, silenciar, perfil, mensagem, mencionar, copiar ID) |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
 | mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |

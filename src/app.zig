@@ -1821,6 +1821,16 @@ pub const App = struct {
         self.openStage();
     }
 
+    /// P / botão: liga ou desliga a prévia da própria tela (e lembra).
+    pub fn toggleScreenPreview(self: *App) void {
+        self.cfg.screen_preview = !self.cfg.screen_preview;
+        self.saveConfig();
+        if (self.cfg.screen_preview) {
+            if (self.sharingScreen() and self.watching == null) self.watchSelf();
+        } else if (self.watching_self) self.stopWatching();
+        self.setNotice("prévia da transmissão {s}", .{if (self.cfg.screen_preview) "ligada" else "desligada"}, false);
+    }
+
     fn watchDemo(self: *App, uid: []const u8) void {
         self.demo = demovideo.Demo.create(self.gpa, .{ .ctx = self, .f = demoNotify }) catch return;
         self.watching = self.gpa.dupe(u8, demovideo.sid) catch null;
@@ -1925,8 +1935,8 @@ pub const App = struct {
         const v = self.voice orelse return s.deinit(); // saiu da call enquanto escolhia
         v.startScreen(s) catch |e| return self.setNotice("não deu para transmitir: {s}", .{@errorName(e)}, true);
         self.setNotice("transmitindo a tela ({s}) — Alt+T para parar", .{s.name}, false);
-        // mostra a prévia, a não ser que já esteja assistindo alguém
-        if (self.watching == null) self.watchSelf();
+        // mostra a prévia (se ligada), a não ser que já esteja assistindo alguém
+        if (self.cfg.screen_preview and self.watching == null) self.watchSelf();
     }
 
     /// A captura acabou sozinha (o compositor parou de compartilhar, etc.).
@@ -2620,6 +2630,7 @@ pub const App = struct {
         if (self.focus == .voice_panel) switch (txt[0]) {
             'f', 'F' => return self.toggleVideoFull(),
             'x', 'X' => return self.stopWatching(),
+            'p', 'P' => if (self.sharingScreen()) return self.toggleScreenPreview(),
             '+', '=' => return self.voicePanelVolume(.up),
             '-' => return self.voicePanelVolume(.down),
             '0' => return self.voicePanelVolume(.mute),

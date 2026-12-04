@@ -2218,6 +2218,7 @@ fn drawHelp(app: *App) void {
         .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
         .{ "←→↑↓ +/- 0 (tela da call)", "escolher alguém / volume / silenciar" },
         .{ "F  X (tela da call)", "tela cheia do vídeo / parar de assistir" },
+        .{ "P (transmitindo)", "liga/desliga a prévia da sua tela" },
         .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
         .{ "Ctrl+Q", "sair" },
     };

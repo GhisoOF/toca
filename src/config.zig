@@ -34,6 +34,8 @@ pub const Config = struct {
     mic_mode: []const u8 = "open",
     /// tecla do push-to-talk, pelo nome do SDL ("Right Ctrl", "F12"…)
     ptt_key: []const u8 = "Right Ctrl",
+    /// ao transmitir a tela, mostrar a prévia (o que os outros veem)
+    screen_preview: bool = true,
     /// volume local por usuário (id → %), só os diferentes de 100
     user_volumes: ?std.json.ArrayHashMap(u16) = null,
     /// imagens: "on" (mostra), "click" (placeholder até Enter/clique), "off"
