@@ -23,6 +23,7 @@ const usage =
     \\  --media-check TAG ID     baixa um preview do Autumn e decodifica (diagnóstico)
     \\  --discover-check         lê o Discover do stt.gg (servidores, bots, temas)
     \\  --members-check [SERV]   confere se a lista de membros do servidor é lida
+    \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
     \\  --voice-check [CANAL] [--mic]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
@@ -46,6 +47,7 @@ pub fn main(init: std.process.Init) !void {
     // processo isolado de decodificação: antes de qualquer outra coisa
     // (sem config, sem rede, sem SDL) — ver media/helper.zig
     if (args.len == 2 and std.mem.eql(u8, args[1], "--decode-helper")) @import("media/helper.zig").main();
+    if (args.len == 2 and std.mem.eql(u8, args[1], "--video-helper")) @import("media/video.zig").main();
     for (args[1..]) |a| {
         if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
             std.debug.print("{s}", .{usage});
@@ -63,6 +65,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 2 and std.mem.eql(u8, args[1], "--decode-file")) return decodeFile(gpa, io, args[2]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--media-check")) return @import("mediacheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--discover-check")) return discoverCheck(gpa, io, &p);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--video-check")) return @import("media/video.zig").selfCheck(gpa);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--members-check")) return @import("memberscheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {
         try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);

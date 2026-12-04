@@ -41,6 +41,8 @@ pub const Decoder = struct {
     death_i: usize = 0,
     /// testes: cria o helper com fork em vez de exec
     spawn_fn: ?*const fn (*Decoder) anyerror!void = null,
+    /// argumento que escolhe o helper (imagens ou vídeo)
+    helper_arg: [*:0]const u8 = "--decode-helper",
 
     pub fn deinit(self: *Decoder) void {
         self.stop();
@@ -59,11 +61,11 @@ pub const Decoder = struct {
         self.from = -1;
     }
 
-    fn died(self: *Decoder) void {
+    pub fn died(self: *Decoder) void {
         self.stop();
         self.deaths[self.death_i] = sys.monoMs();
         self.death_i = (self.death_i + 1) % self.deaths.len;
-        log.warn("o helper de imagens morreu; será recriado", .{});
+        log.warn("o helper {s} morreu; será recriado", .{std.mem.span(self.helper_arg)});
     }
 
     fn rateLimited(self: *const Decoder) bool {
@@ -72,7 +74,7 @@ pub const Decoder = struct {
         return true;
     }
 
-    fn ensure(self: *Decoder) !void {
+    pub fn ensure(self: *Decoder) !void {
         if (self.pid >= 0) return;
         if (self.rateLimited()) return error.HelperUnavailable;
         ignoreSigpipe();
@@ -94,7 +96,7 @@ pub const Decoder = struct {
         _ = c.posix_spawn_file_actions_adddup2(&fa, p_in[0], 0);
         _ = c.posix_spawn_file_actions_adddup2(&fa, p_out[1], 1);
         _ = c.posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", c.O_WRONLY, 0);
-        const argv = [_:null]?[*:0]const u8{ "toca", "--decode-helper", null };
+        const argv = [_:null]?[*:0]const u8{ "toca", self.helper_arg, null };
         const envp = [_:null]?[*:0]const u8{null};
         var pid: c.pid_t = 0;
         if (c.posix_spawn(&pid, self.exe.ptr, &fa, null, @ptrCast(@constCast(&argv)), @ptrCast(@constCast(&envp))) != 0)
@@ -138,7 +140,7 @@ pub const Decoder = struct {
         return .{ .w = rep.w, .h = rep.h, .rgba = px };
     }
 
-    fn fail(self: *Decoder, e: anyerror) Error {
+    pub fn fail(self: *Decoder, e: anyerror) Error {
         self.died();
         return if (e == error.Timeout) error.Timeout else error.HelperDied;
     }
@@ -160,7 +162,7 @@ pub const Decoder = struct {
         }
     }
 
-    fn send(self: *Decoder, buf: []const u8, deadline: i64) !void {
+    pub fn send(self: *Decoder, buf: []const u8, deadline: i64) !void {
         var off: usize = 0;
         while (off < buf.len) {
             try waitFd(self.to, linux.POLL.OUT, deadline);
@@ -173,7 +175,7 @@ pub const Decoder = struct {
         }
     }
 
-    fn recv(self: *Decoder, buf: []u8, deadline: i64) !void {
+    pub fn recv(self: *Decoder, buf: []u8, deadline: i64) !void {
         var off: usize = 0;
         while (off < buf.len) {
             try waitFd(self.from, linux.POLL.IN, deadline);

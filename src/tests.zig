@@ -25,6 +25,8 @@ test {
     _ = @import("media/sandbox.zig");
     _ = @import("media/helper.zig");
     _ = @import("media/decoder.zig");
+    _ = @import("media/vp8.zig");
+    _ = @import("media/video.zig");
     _ = @import("media/cache.zig");
     _ = @import("media/lru.zig");
     _ = @import("media/service.zig");

@@ -121,6 +121,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   mata o processo na hora — além de limites de memória (512 MB) e CPU (20 s). O app
   confere as dimensões e o tamanho da resposta e recria o helper se ele morrer (até 3
   vezes por minuto). Cache em `~/.cache/toca/media/` (0700, LRU, `media_cache_mb`)
+- **vídeo da call** (transmissões de tela): VP8 decodificado com a libvpx num processo
+  próprio por transmissão (`toca --video-helper`), no mesmo seccomp das imagens, com
+  1 thread, 768 MB de memória e quadros de até 4 MB / 3840×2160. O app valida cada
+  resposta e recria o helper se ele morrer
 - respostas e mensagens têm tamanho máximo (8 MB REST, 16 MB WebSocket); JSON é
   parseado com tipos estritos e campos desconhecidos ignorados
 - importação de tema é estrita: só chaves conhecidas, cores validadas, glifos sem
@@ -259,6 +263,7 @@ toca --decode-file foto.jpg             # decodifica no processo isolado (confer
 toca --media-check avatars <id>         # baixa um preview do Autumn + cache + decodificação
 toca --discover-check                   # lê as três abas do Discover do stt.gg (sem token)
 toca --members-check [servidor]         # baixa a lista de membros (padrão: servidor do último canal) e confere a leitura
+toca --video-check                      # decodifica vídeo VP8 de teste no processo isolado e mede o tempo
 ```
 
 ## Testar a voz (sem servidor próprio)

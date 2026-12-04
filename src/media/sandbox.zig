@@ -15,6 +15,8 @@ pub const Limits = struct {
     /// heap + mmaps privados (RLIMIT_DATA)
     data_bytes: u64 = 512 * 1024 * 1024,
     cpu_seconds: u64 = 20,
+    /// diagnóstico: em vez de matar, mostra no stderr qual syscall foi barrada
+    trap: bool = false,
 };
 
 const SockFilter = extern struct { code: u16, jt: u8, jf: u8, k: u32 };
@@ -47,7 +49,7 @@ const off_arg2 = @offsetOf(linux.SECCOMP.data, "arg2"); // prot do mmap (32 bits
 const allowed = [_]linux.SYS{ .read, .write, .munmap, .brk, .mremap, .madvise, .exit, .exit_group, .rt_sigreturn };
 
 /// Programa BPF: arquitetura certa → syscall na lista → ok; mmap sem PROT_EXEC → ok; resto → mata.
-pub fn program() [5 + allowed.len * 2 + 4]SockFilter {
+pub fn program(deny: u32) [5 + allowed.len * 2 + 4]SockFilter {
     var p: [5 + allowed.len * 2 + 4]SockFilter = undefined;
     var i: usize = 0;
     p[i] = stmt(LD_W_ABS, off_arch);
@@ -69,7 +71,7 @@ pub fn program() [5 + allowed.len * 2 + 4]SockFilter {
     p[i + 2] = jump(JMP_JSET_K, PROT_EXEC, 1, 0);
     p[i + 3] = stmt(RET_K, RET_ALLOW);
     i += 4;
-    p[i] = stmt(RET_K, RET_KILL);
+    p[i] = stmt(RET_K, deny);
     i += 1;
     std.debug.assert(i == p.len);
     return p;
@@ -94,9 +96,23 @@ pub fn enter(limits: Limits) !void {
     if (linux.errno(linux.prctl(@backingInt(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0)) != .SUCCESS) return error.NoNewPrivs;
     // sem dump de memória nem ptrace por outros processos do usuário
     _ = linux.prctl(@backingInt(linux.PR.SET_DUMPABLE), 0, 0, 0, 0);
-    const prog = program();
+    if (limits.trap) installTrap();
+    const prog = program(if (limits.trap) linux.SECCOMP.RET.TRAP else RET_KILL);
     const fprog: SockFprog = .{ .len = prog.len, .filter = &prog };
     if (linux.errno(linux.seccomp(linux.SECCOMP.SET_MODE_FILTER, 0, &fprog)) != .SUCCESS) return error.Seccomp;
+}
+
+fn onSigsys(_: linux.SIG, info: *const linux.siginfo_t, _: ?*anyopaque) callconv(.c) void {
+    var b: [64]u8 = undefined;
+    const nr = info.fields.sigsys.syscall;
+    const msg = std.fmt.bufPrint(&b, "seccomp: syscall {d} barrada\n", .{nr}) catch "seccomp\n";
+    _ = linux.write(2, msg.ptr, msg.len);
+    linux.exit_group(72);
+}
+
+fn installTrap() void {
+    const act: linux.Sigaction = .{ .handler = .{ .sigaction = onSigsys }, .mask = linux.sigemptyset(), .flags = linux.SA.SIGINFO };
+    _ = linux.sigaction(.SYS, &act, null);
 }
 
 // ------------------------------------------------------------------ testes

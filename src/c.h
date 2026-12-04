@@ -17,3 +17,8 @@
 #include <webp/decode.h>
 #include <png.h>
 #include <turbojpeg.h>
+/* vídeo VP8 (decodificação só no processo --video-helper) */
+#include <vpx/vpx_decoder.h>
+#include <vpx/vp8dx.h>
+#include <vpx/vpx_encoder.h>
+#include <vpx/vp8cx.h>

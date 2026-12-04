@@ -8,8 +8,9 @@ pub fn build(b: *std.Build) void {
 
     const tc = b.addTranslateC(.{ .root_source_file = b.path("src/c.h"), .target = target, .optimize = optimize });
     if (ldc_prefix) |p| tc.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ p, "include" }) });
-    // libwebp/libpng/libturbojpeg: só o processo isolado `toca --decode-helper` usa
-    const libs = [_][]const u8{ "sdl2", "freetype2", "fontconfig", "opus", "libwebp", "libpng", "libturbojpeg" };
+    // libwebp/libpng/libturbojpeg: só o processo isolado `toca --decode-helper` usa;
+    // vpx: decodificação de vídeo só no `toca --video-helper`
+    const libs = [_][]const u8{ "sdl2", "freetype2", "fontconfig", "opus", "libwebp", "libpng", "libturbojpeg", "vpx" };
     for (libs) |l| tc.linkSystemLibrary(l, .{});
     const c_mod = tc.createModule();
 
