@@ -130,6 +130,11 @@ seed(C_OFF, JUDY, "bom dia :%s: (emoji do servidor)" % EMOJI_SOL, 45)
 seed(C_OFF, JUDY, None, 44, embeds=[{"type": "Text", "title": "Cargos da casa",
      "description": "**Equipe:** <%%%s> e <%%%s>\nfale com <@%s> no <#%s>\n> dúvidas? :%s:" % (R_ADM, R_MOD, ANA, C_REGRAS, EMOJI_SOL)}])
 seed(C_REGRAS, JUDY, "1. respeito\n2. sem spam\n3. ||nada de spoiler sem aviso||", 3000)
+# formatação completa do Stoat (support.stoat.chat, "Formatting your Messages")
+seed(C_OFF, ANA, "Guia rápido\n===\n### Listas\n- um item\n  - aninhado\n* outro\n1. primeiro\n2. segundo\n---\n"
+     "> citação\n> > aninhada\n__negrito__ e _itálico_ e <https://stoat.chat> e $$x^2$$\n"
+     "evento: <t:1786485600:F> (<t:1786485600:R>)\n\n| Plano | Preço | Nota |\n| :--- | ---: | :---: |\n"
+     "| básico | R$ 0 | ok |\n| pro | R$ 12,90 | **bom** |", 20)
 # canal de voz também tem chat (TextChannel + "voice")
 seed(C_VOZ, ANA, "alguém na call hoje à noite?", 40)
 seed(C_VOZ, JUDY, "eu e a ana já estamos aqui 🎧", 8)
@@ -319,7 +324,10 @@ async def user_one(req):
 PROFILES = {
     ANA: "oi! eu faço ricing de **gentoo** nas horas vagas 🐧\nnão me peçam pra compilar chromium",
     JUDY: "bot da casa. digite **ping** pra ver se eu tô viva.",
-    ME: "escrevendo o toca, um cliente TUI do Stoat em Zig.",
+    # bio com tabela e data (igual à de um perfil real que saía cru)
+    ME: "escrevendo o toca, um cliente TUI do Stoat em Zig.\n\n| Categoria | Conteúdo |\n| :------- | :------- |\n"
+        "| Servidor | https://stt.gg/exemplo |\n| Bot | Cobaia / https://github.com/exemplo/um_bot_com_nome_comprido |\n"
+        "| Horário | <t:1786485600:t> |\n| Interesses | Gentoo, Zig, compilar tudo de novo às 3 da manhã |",
 }
 
 

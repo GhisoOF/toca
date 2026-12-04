@@ -870,14 +870,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
     const body_fg = if (m.pending) dim else if (m.failed) t.get(.@"error") else fg;
     if (m.content) |content| if (content.len > 0) {
         const lines = markdown.parse(a, content) catch &.{};
-        const code_bg = t.get(.block).over(t.get(.primary_background));
-        for (lines, 0..) |ln, li| {
-            // a linha anterior fecha com o fundo dela; só então troca o fundo
-            if (li > 0) rb.newline();
-            rb.row_bg = if (ln.code_block) code_bg else null;
-            if (ln.quote) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
-            for (ln.spans) |sp| pushSpan(app, rb, sp, body_fg, ln.quote, ln.heading, server_id);
-        }
+        pushMarkdown(app, rb, lines, body_fg, server_id, .{});
         if (m.edited != null) {
             rb.push(.{ .text = " ", .fg = dim });
             rb.push(.{ .text = t.glyph(.edited), .fg = dim, .style = .{ .italic = true } });
@@ -912,18 +905,9 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
             // embed de texto (bots) também tem markdown: menções de cargo,
             // usuário e canal, emojis… — mesmo caminho do corpo da mensagem
             const lines = markdown.parse(a, std.mem.trim(u8, d, "\n")) catch &.{};
-            const max_lines = 16;
-            for (lines[0..@min(lines.len, max_lines)]) |ln| {
-                rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
-                if (ln.quote) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
-                for (ln.spans) |sp| pushSpan(app, rb, sp, t.get(.secondary_foreground), ln.quote, ln.heading, server_id);
-                rb.newline();
-            }
-            if (lines.len > max_lines) {
-                rb.push(.{ .text = "┃ ", .fg = t.get(.accent) });
-                rb.push(.{ .text = "…", .fg = dim });
-                rb.newline();
-            }
+            pushMarkdown(app, rb, lines, t.get(.secondary_foreground), server_id, .{ .prefix = .{ .text = "┃ ", .fg = t.get(.accent) }, .max_lines = 16 });
+            rb.newline();
+            rb.row_bg = null;
         }
     }
     if (m.reactions.len > 0) {
@@ -961,7 +945,8 @@ fn plainInline(app: *App, a: std.mem.Allocator, src: []const u8, server_id: ?[]c
     var out: std.ArrayList(u8) = .empty;
     for (lines[0].spans) |sp| {
         const piece: []const u8 = switch (sp.kind) {
-            .text, .code, .link => sp.text,
+            .text, .code, .link, .math => sp.text,
+            .timestamp => fmtStamp(a, sp.ref) orelse sp.text,
             .spoiler => "▒▒▒",
             .mention_user => std.fmt.allocPrint(a, "@{s}", .{app.store.displayName(sp.ref, server_id)}) catch sp.text,
             .mention_channel => if (app.store.channels.get(sp.ref)) |ch| std.fmt.allocPrint(a, "#{s}", .{app.store.channelName(ch)}) catch sp.text else sp.text,
@@ -979,6 +964,186 @@ fn roleById(app: *App, id: []const u8) ?*const model.RoleEntry {
     return null;
 }
 
+const meses = [_][]const u8{ "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro" };
+const dias_semana = [_][]const u8{ "domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado" };
+
+/// <t:N:f> no fuso local (formatos do for-web, plugins/timestamps.tsx, em pt-BR).
+fn fmtStamp(a: std.mem.Allocator, ref: []const u8) ?[]const u8 {
+    const st = markdown.timestampRef(ref) orelse return null;
+    // fora de 1970..~5000: mostra cru
+    if (st.secs < 0 or st.secs > 100_000_000_000) return null;
+    const lt = sys.localTime(@as(u64, @intCast(st.secs)) * 1000);
+    const mes = meses[@min(lt.mon -| 1, 11)];
+    return switch (st.fmt) {
+        't' => std.fmt.allocPrint(a, "{d:0>2}:{d:0>2}", .{ lt.hour, lt.min }),
+        'T' => std.fmt.allocPrint(a, "{d:0>2}:{d:0>2}:{d:0>2}", .{ lt.hour, lt.min, lt.sec }),
+        'd' => std.fmt.allocPrint(a, "{d:0>2}/{d:0>2}/{d}", .{ lt.day, lt.mon, lt.year }),
+        'D' => std.fmt.allocPrint(a, "{d} de {s} de {d}", .{ lt.day, mes, lt.year }),
+        'F' => std.fmt.allocPrint(a, "{s}, {d} de {s} de {d} {d:0>2}:{d:0>2}", .{ dias_semana[@min(lt.wday, 6)], lt.day, mes, lt.year, lt.hour, lt.min }),
+        'R' => relTime(a, st.secs - @divTrunc(sys.nowMs(), 1000)),
+        else => std.fmt.allocPrint(a, "{d} de {s} de {d} {d:0>2}:{d:0>2}", .{ lt.day, mes, lt.year, lt.hour, lt.min }),
+    } catch null;
+}
+
+/// "em 3 dias" / "há 2 horas" (diferença em segundos; positivo = futuro).
+fn relTime(a: std.mem.Allocator, diff: i64) ![]const u8 {
+    const d: u64 = @abs(diff);
+    const U = struct { secs: u64, um: []const u8, varios: []const u8 };
+    const units = [_]U{
+        .{ .secs = 365 * 86400, .um = "ano", .varios = "anos" },
+        .{ .secs = 30 * 86400, .um = "mês", .varios = "meses" },
+        .{ .secs = 86400, .um = "dia", .varios = "dias" },
+        .{ .secs = 3600, .um = "hora", .varios = "horas" },
+        .{ .secs = 60, .um = "minuto", .varios = "minutos" },
+    };
+    for (units) |u| if (d >= u.secs) {
+        const n = d / u.secs;
+        return std.fmt.allocPrint(a, "{s}{d} {s}", .{ if (diff >= 0) "em " else "há ", n, if (n == 1) u.um else u.varios });
+    };
+    return a.dupe(u8, if (diff >= 0) "em alguns segundos" else "agora há pouco");
+}
+
+const MdOpts = struct {
+    /// segmento no começo de cada linha visual (ex.: "┃ " dos embeds)
+    prefix: ?Seg = null,
+    max_lines: usize = std.math.maxInt(usize),
+};
+
+/// Linhas de markdown → RowBuilder (mensagens, embeds, perfil, Discover).
+/// Não fecha a última linha: quem chama decide (edited, ✗…).
+fn pushMarkdown(app: *App, rb: *RowBuilder, lines: []const markdown.Line, body_fg: Color, server_id: ?[]const u8, o: MdOpts) void {
+    const t = &app.theme;
+    const code_bg = t.get(.block).over(t.get(.primary_background));
+    var li: usize = 0;
+    var emitted: usize = 0;
+    while (li < lines.len) : (li += 1) {
+        const ln = lines[li];
+        if (emitted >= o.max_lines) {
+            rb.newline();
+            if (o.prefix) |p| rb.push(p);
+            rb.push(.{ .text = "…", .fg = t.get(.tertiary_foreground) });
+            return;
+        }
+        emitted += 1;
+        // a linha anterior fecha com o fundo dela; só então troca o fundo
+        if (li > 0) rb.newline();
+        rb.row_bg = if (ln.code_block) code_bg else null;
+        if (o.prefix) |p| rb.push(p);
+        if (ln.table) |tb| {
+            var end = li;
+            while (end < lines.len and lines[end].table == tb) end += 1;
+            pushTable(app, rb, lines[li..end], tb, body_fg, server_id, o.prefix);
+            li = end - 1;
+            continue;
+        }
+        var q: u8 = 0;
+        while (q < ln.quote_depth) : (q += 1) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
+        if (ln.rule) {
+            const n: usize = @intCast(@max(1, @min(rb.avail(), 80)));
+            rb.push(.{ .text = repeatStr(rb.a, "─", n), .fg = t.tuiColor(.border) });
+            continue;
+        }
+        if (ln.list != .none) {
+            const pad = repeatStr(rb.a, "  ", ln.list_depth);
+            const bullets = [_][]const u8{ "•", "◦", "▪" };
+            const mk = if (ln.list == .bullet) bullets[ln.list_depth % 3] else ln.marker;
+            rb.push(.{ .text = std.fmt.allocPrint(rb.a, "{s}{s} ", .{ pad, mk }) catch "", .fg = t.get(.accent) });
+        }
+        // títulos 1 e 2 na cor de destaque; todos em negrito
+        const fg = if (ln.heading and ln.level <= 2) t.get(.accent) else body_fg;
+        for (ln.spans) |sp| pushSpan(app, rb, sp, fg, ln.quote, ln.heading, server_id);
+    }
+}
+
+fn repeatStr(a: std.mem.Allocator, s: []const u8, n: usize) []const u8 {
+    const out = a.alloc(u8, s.len * n) catch return "";
+    for (0..n) |k| @memcpy(out[k * s.len ..][0..s.len], s);
+    return out;
+}
+
+fn segWidth(sg: Seg) i32 {
+    return if (sg.img != null) @intCast(sg.text.len) else @intCast(width.strWidth(sg.text));
+}
+
+/// Tabela GFM: colunas alinhadas com " │ "; se não couber, as colunas mais
+/// largas encolhem e o texto quebra dentro da célula.
+fn pushTable(app: *App, rb: *RowBuilder, rows: []const markdown.Line, tb: *const markdown.Table, body_fg: Color, server_id: ?[]const u8, prefix: ?Seg) void {
+    const t = &app.theme;
+    const a = rb.a;
+    const cols = tb.cols;
+    const sep = " │ ";
+    const dim = t.tuiColor(.border);
+    const pw: i32 = if (prefix) |p| segWidth(p) else 0;
+    // larguras naturais
+    const widths = a.alloc(i32, cols) catch return;
+    @memset(widths, 1);
+    for (rows) |r| for (r.cells, 0..) |cell, ci| {
+        var tmp: RowBuilder = .{ .a = a, .w = 100_000, .indent = 0 };
+        for (cell) |sp| pushSpan(app, &tmp, sp, body_fg, false, r.table_header, server_id);
+        widths[ci] = @max(widths[ci], tmp.col);
+    };
+    // cabe na largura disponível? senão encolhe a mais larga, até 4 colunas
+    const avail = rb.w - rb.indent - pw - @as(i32, @intCast(3 * (cols - 1)));
+    var total: i32 = 0;
+    for (widths) |w| total += w;
+    while (total > avail) {
+        var wi: usize = 0;
+        for (widths, 0..) |w, ci| if (w > widths[wi]) {
+            wi = ci;
+        };
+        if (widths[wi] <= 4) break;
+        widths[wi] -= 1;
+        total -= 1;
+    }
+    for (rows, 0..) |r, ri| {
+        // cada célula vira linhas próprias com a largura da coluna
+        const cell_rows = a.alloc([]VRow, cols) catch return;
+        var height: usize = 1;
+        for (r.cells, 0..) |cell, ci| {
+            var cb: RowBuilder = .{ .a = a, .w = widths[ci], .indent = 0 };
+            for (cell) |sp| pushSpan(app, &cb, sp, body_fg, false, r.table_header, server_id);
+            cell_rows[ci] = cb.finish();
+            height = @max(height, cell_rows[ci].len);
+        }
+        for (0..height) |k| {
+            if (ri > 0 or k > 0) {
+                rb.newline();
+                if (prefix) |p| rb.push(p);
+            }
+            for (0..cols) |ci| {
+                const segs: []const Seg = if (k < cell_rows[ci].len) cell_rows[ci][k].segs else &.{};
+                var cw: i32 = 0;
+                for (segs) |sg| cw += segWidth(sg);
+                const free = @max(0, widths[ci] - cw);
+                const left: i32 = switch (tb.aligns[ci]) {
+                    .left => 0,
+                    .right => free,
+                    .center => @divTrunc(free, 2),
+                };
+                pushRaw(rb, .{ .text = repeatStr(a, " ", @intCast(left)), .fg = body_fg });
+                for (segs) |sg| pushRaw(rb, sg);
+                pushRaw(rb, .{ .text = repeatStr(a, " ", @intCast(free - left)), .fg = body_fg });
+                if (ci + 1 < cols) pushRaw(rb, .{ .text = sep, .fg = dim });
+            }
+        }
+        if (r.table_header) {
+            rb.newline();
+            if (prefix) |p| rb.push(p);
+            for (0..cols) |ci| {
+                pushRaw(rb, .{ .text = repeatStr(a, "─", @intCast(widths[ci])), .fg = dim });
+                if (ci + 1 < cols) pushRaw(rb, .{ .text = "─┼─", .fg = dim });
+            }
+        }
+    }
+}
+
+/// Segmento já medido/quebrado: entra como está (sem nova quebra de palavra).
+fn pushRaw(rb: *RowBuilder, sg: Seg) void {
+    if (sg.text.len == 0) return;
+    rb.cur.append(rb.a, sg) catch return;
+    rb.col += segWidth(sg);
+}
+
 fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote: bool, heading: bool, server_id: ?[]const u8) void {
     const t = &app.theme;
     const a = rb.a;
@@ -986,6 +1151,9 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
     switch (sp.kind) {
         .text => rb.push(.{ .text = sp.text, .fg = if (quote) t.tuiColor(.quote) else body_fg, .style = st }),
         .code => rb.push(.{ .text = sp.text, .fg = t.tuiColor(.code_fg), .bg = t.get(.block).over(t.get(.primary_background)) }),
+        // fórmula: o texto cru (KaTeX não cabe numa grade), em itálico
+        .math => rb.push(.{ .text = sp.text, .fg = t.tuiColor(.code_fg), .bg = t.get(.block).over(t.get(.primary_background)), .style = .{ .italic = true } }),
+        .timestamp => rb.push(.{ .text = fmtStamp(a, sp.ref) orelse sp.text, .fg = body_fg, .bg = t.get(.block).over(t.get(.primary_background)) }),
         .spoiler => {
             const bgc = t.get(.tertiary_background);
             rb.push(.{ .text = sp.text, .fg = bgc, .bg = bgc });
@@ -1670,15 +1838,24 @@ fn drawProfile(app: *App) void {
     if (app.profile_bio) |b| {
         var rb: RowBuilder = .{ .a = a, .w = 58, .indent = 0 };
         const lines = markdown.parse(a, b) catch &.{};
-        for (lines) |ln| {
-            if (ln.quote) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
-            for (ln.spans) |sp| pushSpan(app, &rb, sp, t.get(.foreground), ln.quote, ln.heading, sid);
-            rb.newline();
-        }
+        pushMarkdown(app, &rb, lines, t.get(.foreground), sid, .{});
         bio_rows = rb.finish();
     }
-    const nbio: i32 = @intCast(@min(bio_rows.len, 10));
     const role_rows: i32 = if (roles.len > 0) 3 else 0;
+    // a bio usa a altura que a janela tiver (bio vai até 2000 caracteres);
+    // se ainda assim cortar, a última linha vira "…"
+    const fixed: i32 = 4 + 2 + role_rows + 2 + 2 + 4;
+    const room: usize = @intCast(@max(3, app.grid.h - fixed));
+    const cut = bio_rows.len > room;
+    if (cut) {
+        const last = room - 1;
+        const more: []const Seg = a.dupe(Seg, &.{.{ .text = "… (a bio continua: aumente a janela)", .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }}) catch &.{};
+        if (a.dupe(VRow, bio_rows[0..room])) |rows2| {
+            rows2[last] = .{ .segs = more };
+            bio_rows = rows2;
+        } else |_| {}
+    }
+    const nbio: i32 = @intCast(@min(bio_rows.len, room));
     const h: i32 = 4 + 2 + role_rows + 2 + @max(nbio, 1) + 2;
     const inner = overlayBox(app, 64, h + 2, "perfil");
     var y = inner.y;
@@ -1986,10 +2163,7 @@ fn drawDiscover(app: *App, area: Rect) void {
     if (body) |b| {
         var rb: RowBuilder = .{ .a = a, .w = dw, .indent = 0 };
         const lines = markdown.parse(a, b[0..@min(b.len, 3000)]) catch &.{};
-        for (lines) |ln| {
-            for (ln.spans) |sp| pushSpan(app, &rb, sp, t.get(.foreground), ln.quote, ln.heading, null);
-            rb.newline();
-        }
+        pushMarkdown(app, &rb, lines, t.get(.foreground), null, .{});
         for (rb.finish()) |vr| {
             if (dy >= det.y + det.h - 2) break;
             var bx = dx + vr.indent;

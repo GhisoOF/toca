@@ -29,7 +29,7 @@ fn reap(pid: c.pid_t) void {
     _ = c.waitpid(pid, &status, 0);
 }
 
-pub const LocalTime = struct { hour: u8, min: u8, sec: u8, day: u8, mon: u8, year: u16, yday: u16 };
+pub const LocalTime = struct { hour: u8, min: u8, sec: u8, day: u8, mon: u8, year: u16, yday: u16, wday: u8 = 0 };
 
 pub fn localTime(ms: u64) LocalTime {
     var t: c.time_t = @intCast(ms / 1000);
@@ -43,6 +43,7 @@ pub fn localTime(ms: u64) LocalTime {
         .mon = @intCast(tm.tm_mon + 1),
         .year = @intCast(tm.tm_year + 1900),
         .yday = @intCast(tm.tm_yday),
+        .wday = @intCast(tm.tm_wday),
     };
 }
 

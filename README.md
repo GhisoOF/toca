@@ -27,8 +27,11 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - servidores, categorias, canais de texto e voz, DMs, grupos e notas salvas
 - histórico com rolagem infinita, mensagens agrupadas, respostas, edição, exclusão,
   reações (unicode e emoji do servidor), anexos (envio e abertura), embeds
-- markdown do Stoat: **negrito**, *itálico*, `código`, blocos ```, citações, ~~riscado~~,
-  ||spoiler||, menções de usuário/canal/cargo, links
+- markdown do Stoat (o mesmo do cliente oficial, em mensagens, embeds e bios de perfil):
+  **negrito**, *itálico*, `código`, blocos ```, citações (aninhadas), ~~riscado~~,
+  ||spoiler||, títulos (`#`…`######` e sublinhados), listas, linha horizontal, **tabelas**,
+  datas `<t:…>` no fuso local (formatos t T d D f F R), `<url>`, `$$fórmula$$` (crua),
+  menções de usuário/canal/cargo, links
 - cores de cargo — inclusive **gradientes** (`linear-gradient(...)`, desenhados com uma
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
