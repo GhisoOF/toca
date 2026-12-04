@@ -23,8 +23,10 @@ const usage =
     \\  --media-check TAG ID     baixa um preview do Autumn e decodifica (diagnóstico)
     \\  --discover-check         lê o Discover do stt.gg (servidores, bots, temas)
     \\  --members-check [SERV]   confere se a lista de membros do servidor é lida
+    \\  --profile-check [USER]   mostra a bio (padrão: a sua) e como o markdown a entende
     \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
     \\  --screen-check           captura a tela (portal/X11) e codifica 720p30 por 5 s
+    \\  --camera-check           captura a webcam (V4L2) e codifica 720p30 por 5 s
     \\  --voice-check [CANAL] [--mic] [--watch]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
@@ -66,15 +68,20 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 2 and std.mem.eql(u8, args[1], "--decode-file")) return decodeFile(gpa, io, args[2]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--media-check")) return @import("mediacheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--discover-check")) return discoverCheck(gpa, io, &p);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "--screen-check")) return @import("voice/screen.zig").selfCheck(gpa, init.environ_map.get("WAYLAND_DISPLAY") != null);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--screen-check")) return @import("voice/screen.zig").selfCheck(gpa, init.environ_map.get("WAYLAND_DISPLAY") != null, false);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--camera-check")) return @import("voice/screen.zig").selfCheck(gpa, false, true);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--video-check")) return @import("media/video.zig").selfCheck(gpa);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--members-check")) return @import("memberscheck.zig").run(gpa, io, &p, args[2..]);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--profile-check")) return @import("profilecheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {
         try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);
         return;
     }
     if (args.len > 1 and std.mem.startsWith(u8, args[1], "--")) {
         if (try cli(gpa, io, &p, args[1..])) return;
+        // opção desconhecida: erro, nunca abrir a janela (uma opção nova
+        // num binário antigo abriria o app com a conta real sem querer)
+        die("opção desconhecida: {s} (veja toca --help)", .{args[1]});
     }
     const app = try App.create(gpa, io, init.environ_map, p);
     defer app.destroy();
