@@ -88,7 +88,7 @@ SERVERS = [
                R_MOD: {"name": "Moderação", "colour": "linear-gradient(90deg, #ff6ec7 0%, #7873f5 100%)", "rank": 1, "hoist": True},
                R_VIP: {"name": "Apoiador", "colour": "#f5c542", "rank": 2}},
      "default_permissions": 0},
-    {"_id": SRV2, "owner": ANA, "name": "Zig Brasil", "channels": [C_ZIG], "default_permissions": 0},
+    {"_id": SRV2, "owner": ANA, "name": "Zig Brasil", "channels": [C_ZIG], "default_permissions": 0, "approximate_member_count": 5000},
 ]
 
 MEMBERS = [

@@ -144,6 +144,9 @@ pub const App = struct {
 
     store: Store,
     worker: Worker,
+    /// fila só para pedidos lentos (lista de membros: segundos em servidor
+    /// grande), para não segurar histórico, envio etc. Cliente e token próprios.
+    bulk: Worker,
     bonfire: ?*Bonfire = null,
     events: Queue(*ev.Event),
 
@@ -355,6 +358,7 @@ pub const App = struct {
             .cfg = loaded.cfg,
             .store = .init(gpa),
             .worker = undefined,
+            .bulk = undefined,
             .events = .init(gpa, io),
             .login_fields = .{ .init(gpa), .init(gpa), .init(gpa), .init(gpa) },
             .input = .init(gpa),
@@ -381,6 +385,10 @@ pub const App = struct {
             std.log.warn("não consegui carregar ca_file {s}: {s}", .{ ca, @errorName(err) });
         };
         try self.worker.start();
+        self.bulk.init(gpa, io, self.cfg.instance, self.sink());
+        self.bulk.api.useEnvProxies(self.cfg_arena.allocator(), env);
+        if (self.cfg.ca_file) |ca| self.bulk.api.addCaFile(ca) catch {};
+        try self.bulk.start();
         self.session = config.loadSession(gpa, io, &p);
         self.submitSimple(.{ .root_config = {} });
         c.SDL_StartTextInput();
@@ -397,6 +405,7 @@ pub const App = struct {
             g.destroy(b);
         }
         self.worker.shutdown();
+        self.bulk.shutdown();
         self.media.deinit(); // antes do renderer: destrói texturas
         while (self.events.tryPop()) |e| e.destroy(g);
         self.events.deinit();
@@ -787,9 +796,10 @@ pub const App = struct {
             self.gpa.free(key);
             return;
         };
-        const j = self.worker.newJob() catch return;
-        j.kind = .{ .members = j.alloc().dupe(u8, server) catch return };
-        self.worker.submit(j);
+        const big = if (self.store.server(server)) |s| s.approximate_member_count > model.large_server_members else false;
+        const j = self.bulk.newJob() catch return;
+        j.kind = .{ .members = .{ .server = j.alloc().dupe(u8, server) catch return, .online_only = big } };
+        self.bulk.submit(j);
     }
 
     fn ack(self: *App) void {
@@ -1015,9 +1025,11 @@ pub const App = struct {
 
     fn startSession(self: *App, token: []const u8, user_id: []const u8) void {
         self.store.setSelf(user_id) catch {};
-        const j = self.worker.newJob() catch return;
-        j.kind = .{ .set_token = j.alloc().dupe(u8, token) catch return };
-        self.worker.submit(j);
+        for ([_]*Worker{ &self.worker, &self.bulk }) |w| {
+            const j = w.newJob() catch return;
+            j.kind = .{ .set_token = j.alloc().dupe(u8, token) catch return };
+            w.submit(j);
+        }
         if (self.bonfire) |b| {
             b.shutdown();
             self.gpa.destroy(b);
@@ -1048,6 +1060,10 @@ pub const App = struct {
         if (self.session) |*s| s.deinit();
         self.session = null;
         self.submitSimple(.{ .set_token = null });
+        if (self.bulk.newJob()) |j| {
+            j.kind = .{ .set_token = null };
+            self.bulk.submit(j);
+        } else |_| {}
         self.store.clear();
         if (self.sel_channel) |x| self.gpa.free(x);
         self.sel_channel = null;

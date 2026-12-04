@@ -8,6 +8,7 @@ const paths = @import("util/paths.zig");
 const config = @import("config.zig");
 const api_mod = @import("net/api.zig");
 const model = @import("net/model.zig");
+const sys = @import("util/sys.zig");
 
 fn die(comptime fmt: []const u8, args: anytype) noreturn {
     std.debug.print("toca: " ++ fmt ++ "\n", args);
@@ -57,8 +58,15 @@ pub fn run(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, args: []const 
     };
     std.debug.print("· servidor: {s}\n", .{server});
 
-    const url = try std.fmt.bufPrint(&b, "{s}/servers/{s}/members?exclude_offline=false", .{ loaded.cfg.instance, server });
-    const res = api.request(.GET, url, null, "application/json") catch |e| die("lista de membros: {s}", .{@errorName(e)});
+    var url = try std.fmt.bufPrint(&b, "{s}/servers/{s}/members?exclude_offline=false", .{ loaded.cfg.instance, server });
+    const t0 = sys.monoMs();
+    const res = api.request(.GET, url, null, "application/json") catch |e| retry: {
+        std.debug.print("· com offline: {s} em {d} ms; tentando só os online\n", .{ @errorName(e), sys.monoMs() - t0 });
+        if (e != error.TooLarge) die("lista de membros: {s}", .{@errorName(e)});
+        url = try std.fmt.bufPrint(&b, "{s}/servers/{s}/members?exclude_offline=true", .{ loaded.cfg.instance, server });
+        break :retry api.request(.GET, url, null, "application/json") catch |e2| die("lista de membros: {s} em {d} ms", .{ @errorName(e2), sys.monoMs() - t0 });
+    };
+    std.debug.print("· resposta em {d} ms\n", .{sys.monoMs() - t0});
     defer gpa.free(res.body);
     std.debug.print("· HTTP {d}, {d} bytes (limite {d})\n", .{ @backingInt(res.status), res.body.len, api_mod.max_response });
     if (res.status != .ok) die("resposta não é 200", .{});

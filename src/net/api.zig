@@ -284,8 +284,11 @@ pub const Client = struct {
     /// Lista de membros com os offline (o for-web também pede tudo em
     /// servidores de até ~1000 pessoas). Num servidor enorme a resposta passa
     /// do limite: aí cai para só os online.
-    pub fn fetchMembers(self: *Client, arena: std.mem.Allocator, server: []const u8) !model.AllMembers {
+    /// `online_only`: servidor grande (a lista com offline passa de MBs e o
+    /// backend demora segundos para montar).
+    pub fn fetchMembers(self: *Client, arena: std.mem.Allocator, server: []const u8, online_only: bool) !model.AllMembers {
         var b: [1024]u8 = undefined;
+        if (online_only) return self.json(model.AllMembers, arena, .GET, try self.url(&b, "/servers/{s}/members?exclude_offline=true", .{server}), null);
         return self.json(model.AllMembers, arena, .GET, try self.url(&b, "/servers/{s}/members?exclude_offline=false", .{server}), null) catch |e| switch (e) {
             error.TooLarge => self.json(model.AllMembers, arena, .GET, try self.url(&b, "/servers/{s}/members?exclude_offline=true", .{server}), null),
             else => e,

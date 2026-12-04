@@ -19,7 +19,7 @@ pub const Job = struct {
         login_mfa: struct { ticket: []const u8, code: []u8, recovery: bool },
         logout: void,
         history: struct { channel: []const u8, before: ?[]const u8 },
-        members: []const u8,
+        members: struct { server: []const u8, online_only: bool },
         /// `file`: caminho a ler; `data`+`filename`: bytes já em memória (colados/confirmados)
         send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, data: ?[]const u8 = null, filename: ?[]const u8 = null },
         /// lê uma imagem da área de transferência (wl-paste no Wayland, xclip no X11)
@@ -189,7 +189,7 @@ pub const Worker = struct {
                 .before = if (h.before) |b| try a.dupe(u8, b) else null,
                 .data = try api.fetchMessages(a, h.channel, h.before, 50),
             } },
-            .members => |s| e.kind = .{ .members = .{ .server = try a.dupe(u8, s), .data = try api.fetchMembers(a, s) } },
+            .members => |m| e.kind = .{ .members = .{ .server = try a.dupe(u8, m.server), .data = try api.fetchMembers(a, m.server, m.online_only) } },
             .send => |s| {
                 var attach: [1][]const u8 = undefined;
                 var na: usize = 0;

@@ -123,6 +123,8 @@ pub const Server = struct {
     categories: ?[]const Category = null,
     icon: ?File = null,
     roles: ?std.json.ArrayHashMap(Role) = null,
+    /// contagem aproximada (o backend manda no Ready e no fetch do servidor)
+    approximate_member_count: u64 = 0,
 };
 
 pub const MemberId = struct { server: []const u8, user: []const u8 };
@@ -266,7 +268,12 @@ pub const StoredServer = struct {
     categories: []const Category = &.{},
     roles: []const RoleEntry = &.{},
     icon: ?File = null,
+    approximate_member_count: u64 = 0,
 };
+
+/// Acima disto não vale baixar a lista com offline (igual ao for-web:
+/// LARGE_SERVER_MEMBER_THRESHOLD em interface/channels/text/largeServer.ts).
+pub const large_server_members = 1000;
 
 pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {
     return .{
@@ -278,6 +285,7 @@ pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {
         .categories = s.categories orelse &.{},
         .roles = try flattenRoles(arena, s.roles),
         .icon = s.icon,
+        .approximate_member_count = s.approximate_member_count,
     };
 }
 
