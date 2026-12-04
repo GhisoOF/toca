@@ -72,6 +72,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   da call, em cima dos cartões, com nome, resolução e fps; `F` alterna tela cheia (some
   com as colunas), `X` para. Só VP8 por enquanto (o padrão do cliente oficial); o toca
   pede a camada de maior qualidade (até 1080p) e decodifica num processo isolado
+- **transmitir a tela** (`Alt+T` ou "▣ Transmitir tela" na tela da call): 720p30 VP8
+  (como o preset do cliente oficial), sem aumentar telas menores. No Wayland pelo portal
+  ScreenCast + PipeWire (o compositor mostra o seletor), no X11 com MIT-SHM. `Alt+T` de
+  novo para; se o compositor parar de compartilhar, o toca percebe e avisa
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros clientes do Stoat te veem falando
 - escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários
@@ -270,6 +274,7 @@ toca --media-check avatars <id>         # baixa um preview do Autumn + cache + d
 toca --discover-check                   # lê as três abas do Discover do stt.gg (sem token)
 toca --members-check [servidor]         # baixa a lista de membros (padrão: servidor do último canal) e confere a leitura
 toca --video-check                      # decodifica vídeo VP8 de teste no processo isolado e mede o tempo
+toca --screen-check                     # captura a tela (portal no Wayland, XShm no X11) e codifica 720p30 por 5 s
 ```
 
 ## Testar a voz (sem servidor próprio)

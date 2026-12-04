@@ -9,6 +9,8 @@ const proto = @import("proto.zig");
 const rtp = @import("rtp.zig");
 const audio_mod = @import("audio.zig");
 const video_mod = @import("video.zig");
+const screen_mod = @import("screen.zig");
+const capture = @import("../capture/capture.zig");
 const model = @import("../net/model.zig");
 const ws_mod = @import("../net/ws.zig");
 const Queue = @import("../util/queue.zig").Queue;
@@ -69,6 +71,28 @@ pub const msg = struct {
         try add.uint(3, 0); // AUDIO
         try add.boolean(6, muted);
         try add.uint(8, 2); // MICROPHONE
+        return wrap(a, 4, &add);
+    }
+    /// AddTrackRequest de vídeo da tela: uma camada só (HIGH), VP8.
+    pub fn addScreenTrack(a: std.mem.Allocator, cid: []const u8, w: u32, h: u32) ![]const u8 {
+        var add = proto.Writer.init(a);
+        try add.string(1, cid);
+        try add.string(2, "screen");
+        try add.uint(3, 1); // VIDEO
+        try add.uint(4, w);
+        try add.uint(5, h);
+        try add.uint(8, 3); // SCREEN_SHARE
+        var layer = proto.Writer.init(a);
+        try layer.uint(1, 2); // HIGH
+        try layer.uint(2, w);
+        try layer.uint(3, h);
+        try layer.uint(4, screen_mod.kbps * 1000);
+        try add.message(9, &layer);
+        var codec = proto.Writer.init(a);
+        try codec.string(1, "vp8");
+        try codec.string(2, cid);
+        try codec.message(4, &layer);
+        try add.message(10, &codec);
         return wrap(a, 4, &add);
     }
     /// SignalRequest.mute (5)
@@ -167,6 +191,20 @@ pub const Session = struct {
     rx_frames: std.atomic.Value(u32) = .init(0),
     rx_tracks: std.atomic.Value(u32) = .init(0),
 
+    /// transmissão da nossa tela (thread principal cria/para; a sinalização
+    /// anuncia/renegocia; o PLI vem das threads da libdatachannel) — `slock`
+    slock: std.atomic.Mutex = .unlocked,
+    screen: ?*screen_mod.Publisher = null,
+    screen_state: enum { idle, sizing, announced, published, stopping } = .idle,
+    screen_cid: [24]u8 = undefined,
+    screen_cid_len: usize = 0,
+    screen_sid: [64]u8 = undefined,
+    screen_sid_len: usize = 0,
+    screen_mid: [8]u8 = undefined,
+    screen_mid_len: usize = 0,
+    screen_n: u32 = 0,
+    screen_tr: c_int = -1,
+
     /// transmissões assistidas: o app cria/destrói (thread principal); as
     /// threads da libdatachannel procuram por trilha com `vlock`
     vlock: std.atomic.Mutex = .unlocked,
@@ -227,6 +265,8 @@ pub const Session = struct {
             if (fd >= 0) _ = std.c.shutdown(fd, std.c.SHUT.RDWR);
         }
         if (self.thread) |t| t.join();
+        if (self.screen) |p| p.destroy();
+        self.screen = null;
         // PeerConnections primeiro: ao fechar, a libdatachannel ainda chama
         // callbacks (trilha fechada, quadros) que usam `self.audio`.
         if (self.pub_pc >= 0) _ = c.rtcDeletePeerConnection(self.pub_pc);
@@ -454,6 +494,155 @@ pub const Session = struct {
         s.post(e);
     }
 
+    // ------------------------------------------------------------ transmitir a tela
+
+    /// Thread principal: começa a capturar; a trilha é anunciada quando o
+    /// 1º quadro definir o tamanho (screenTick). Fica dona de `src`.
+    pub fn startScreen(self: *Session, src: capture.Source) !void {
+        while (!self.slock.tryLock()) std.atomic.spinLoopHint();
+        const busy = self.screen != null or self.screen_state != .idle;
+        self.slock.unlock();
+        if (busy) {
+            src.deinit();
+            return error.AlreadySharing;
+        }
+        const p = try screen_mod.Publisher.create(self.gpa, src);
+        while (!self.slock.tryLock()) std.atomic.spinLoopHint();
+        self.screen = p;
+        self.screen_state = .sizing;
+        self.slock.unlock();
+        self.waker.wake();
+    }
+
+    /// Thread principal: para de capturar; a sinalização tira a trilha.
+    pub fn stopScreen(self: *Session) void {
+        while (!self.slock.tryLock()) std.atomic.spinLoopHint();
+        const p = self.screen;
+        self.screen = null;
+        if (self.screen_state != .idle) self.screen_state = .stopping;
+        self.slock.unlock();
+        if (p) |x| x.destroy();
+        self.waker.wake();
+    }
+
+    pub fn sharingScreen(self: *Session) bool {
+        return self.screen != null;
+    }
+
+    /// Estatística para a UI (thread principal).
+    pub fn screenStats(self: *Session) ?struct { w: u16, h: u16, sent: u32, published: bool, failed: bool } {
+        const p = self.screen orelse return null;
+        return .{ .w = p.enc_w.load(.acquire), .h = p.enc_h.load(.acquire), .sent = p.sent.load(.monotonic), .published = self.screen_state == .published, .failed = p.failed.load(.acquire) };
+    }
+
+    fn isScreenCid(self: *Session, cid: []const u8) bool {
+        return self.screen_cid_len > 0 and std.mem.eql(u8, cid, self.screen_cid[0..self.screen_cid_len]);
+    }
+
+    /// Thread de sinalização, a cada volta do laço.
+    fn screenTick(self: *Session) void {
+        while (!self.slock.tryLock()) std.atomic.spinLoopHint();
+        defer self.slock.unlock();
+        switch (self.screen_state) {
+            .sizing => {
+                const p = self.screen orelse return;
+                const w = p.enc_w.load(.acquire);
+                const h = p.enc_h.load(.acquire);
+                if (w == 0 or !self.published.load(.acquire)) return; // espera o 1º quadro e o microfone
+                self.announceScreen(p, w, h) catch |e| {
+                    log.warn("não deu para publicar a tela: {s}", .{@errorName(e)});
+                    p.failed.store(true, .release);
+                    self.screen_state = .idle;
+                };
+            },
+            .stopping => {
+                self.retireScreen();
+                self.screen_state = .idle;
+            },
+            else => {},
+        }
+    }
+
+    /// Cria a trilha VP8 no publisher e pede ao LiveKit para publicar.
+    fn announceScreen(self: *Session, p: *screen_mod.Publisher, w: u16, h: u16) !void {
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        self.screen_n += 1;
+        var rnd: [4]u8 = undefined;
+        self.io.random(&rnd);
+        const cid = try std.fmt.bufPrint(&self.screen_cid, "toca-tela-{x}", .{std.mem.readInt(u32, &rnd, .little)});
+        self.screen_cid_len = cid.len;
+        const mid = try std.fmt.bufPrint(&self.screen_mid, "v{d}", .{self.screen_n});
+        self.screen_mid_len = mid.len;
+        var ssrc: u32 = undefined;
+        self.io.random(std.mem.asBytes(&ssrc));
+        const cidz = try a.dupeSentinel(u8, cid, 0);
+        const midz = try a.dupeSentinel(u8, mid, 0);
+        var ti: c.rtcTrackInit = std.mem.zeroes(c.rtcTrackInit);
+        ti.direction = c.RTC_DIRECTION_SENDONLY;
+        ti.codec = c.RTC_CODEC_VP8;
+        ti.payloadType = 96;
+        ti.ssrc = ssrc;
+        ti.mid = midz.ptr;
+        ti.name = "screen";
+        ti.msid = "toca-stream";
+        ti.trackId = cidz.ptr; // o LiveKit casa a trilha pelo cid no msid
+        const tr = c.rtcAddTrackEx(self.pub_pc, &ti);
+        if (tr < 0) return error.Track;
+        var pk: c.rtcPacketizerInit = std.mem.zeroes(c.rtcPacketizerInit);
+        pk.ssrc = ssrc;
+        pk.cname = "toca";
+        pk.payloadType = 96;
+        pk.clockRate = 90000;
+        pk.maxFragmentSize = 1100;
+        if (c.rtcSetVP8Packetizer(tr, &pk) < 0) return error.Packetizer;
+        _ = c.rtcChainRtcpSrReporter(tr);
+        _ = c.rtcChainRtcpNackResponder(tr, 512);
+        c.rtcSetUserPointer(tr, self);
+        _ = c.rtcChainPliHandler(tr, onPli);
+        self.screen_tr = tr;
+        p.tr.store(tr, .release);
+        self.enqueue(try msg.addScreenTrack(a, cid, w, h));
+        self.screen_state = .announced;
+        log.debug("tela: trilha {d} (mid {s}, {d}×{d}) anunciada", .{ tr, mid, w, h });
+    }
+
+    fn screenPublished(self: *Session, sid: []const u8) void {
+        while (!self.slock.tryLock()) std.atomic.spinLoopHint();
+        defer self.slock.unlock();
+        const n = @min(sid.len, self.screen_sid.len);
+        @memcpy(self.screen_sid[0..n], sid[0..n]);
+        self.screen_sid_len = n;
+        if (self.screen_state == .announced) self.screen_state = .published;
+        log.debug("tela publicada como {s}", .{sid});
+        _ = c.rtcSetLocalDescription(self.pub_pc, "offer");
+    }
+
+    /// Tira a trilha: pausa no LiveKit e troca a seção por uma inativa (o
+    /// SFU despublica quando a renegociação chega).
+    fn retireScreen(self: *Session) void {
+        if (self.screen_tr < 0) return;
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        if (self.screen_sid_len > 0) if (msg.mute(a, self.screen_sid[0..self.screen_sid_len], true)) |m| self.enqueue(m) else |_| {};
+        const sdp = std.fmt.allocPrintSentinel(a, "video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{s}\r\na=inactive\r\na=rtpmap:96 VP8/90000\r\n", .{self.screen_mid[0..self.screen_mid_len]}, 0) catch return;
+        const nt = c.rtcAddTrack(self.pub_pc, sdp.ptr);
+        log.debug("tela: trilha {d} retirada (nova descrição inativa {d})", .{ self.screen_tr, nt });
+        self.screen_tr = -1;
+        self.screen_cid_len = 0;
+        self.screen_sid_len = 0;
+        _ = c.rtcSetLocalDescription(self.pub_pc, "offer");
+    }
+
+    fn onPli(tr: c_int, ptr: ?*anyopaque) callconv(.c) void {
+        const self = fromPtr(ptr);
+        while (!self.slock.tryLock()) std.atomic.spinLoopHint();
+        defer self.slock.unlock();
+        if (self.screen) |p| if (p.tr.load(.acquire) == tr) p.requestKeyframe();
+    }
+
     // ------------------------------------------------------------ assistir (thread principal)
 
     /// Começa a assistir uma trilha de vídeo (assina no SFU e cria o Stream).
@@ -611,6 +800,7 @@ pub const Session = struct {
         defer self.sock_fd.store(-1, .release);
         var last_ping: i64 = 0;
         while (!self.stop.load(.acquire)) {
+            self.screenTick();
             while (self.outbox.tryPop()) |m| {
                 defer self.gpa.free(m);
                 try sock.sendBinary(m);
@@ -735,6 +925,7 @@ pub const Session = struct {
             },
             else => {},
         };
+        if (self.isScreenCid(cid)) return self.screenPublished(sid);
         if (!std.mem.eql(u8, cid, std.mem.sliceTo(&self.mic_cid, 0)[0..@min(cid.len, 19)])) return;
         const n = @min(sid.len, self.mic_sid.len);
         @memcpy(self.mic_sid[0..n], sid[0..n]);

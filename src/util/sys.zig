@@ -58,6 +58,12 @@ pub fn monoMs() i64 {
     return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
+pub fn monoUs() i64 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(i64, ts.sec) * 1_000_000 + @divTrunc(@as(i64, ts.nsec), 1000);
+}
+
 pub fn fmtSize(buf: []u8, bytes: u64) []const u8 {
     if (bytes < 1024) return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "";
     const kb = @as(f64, @floatFromInt(bytes)) / 1024.0;

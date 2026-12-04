@@ -15,7 +15,7 @@ const Color = @import("../theme/color.zig").Color;
 const Rect = grid_mod.Rect;
 
 /// Botões da barra da call.
-pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full };
+pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full, share };
 
 // ================================================================ menu
 
@@ -287,7 +287,14 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
     var x = r.x;
     x += g.text(x, r.y, st_txt, .{ .fg = st_col, .style = .{ .bold = here } });
     const cnt = std.fmt.allocPrint(a, " · {d} {s}", .{ parts.len, if (parts.len == 1) "pessoa" else "pessoas" }) catch "";
-    _ = g.text(x, r.y, cnt, .{ .fg = t.get(.tertiary_foreground), .max = r.x + r.w - x });
+    x += g.text(x, r.y, cnt, .{ .fg = t.get(.tertiary_foreground), .max = r.x + r.w - x });
+    if (app.voice) |v| if (v.screenStats()) |ss| {
+        const sh = if (!ss.published)
+            std.fmt.allocPrint(a, " · ▣ preparando a transmissão…", .{}) catch ""
+        else
+            std.fmt.allocPrint(a, " · ▣ transmitindo sua tela {d}×{d}", .{ ss.w, ss.h }) catch "";
+        _ = g.text(x, r.y, sh, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = r.x + r.w - x });
+    };
 
     // ---- transmissão assistida: vídeo em cima (ou a área toda, em tela cheia)
     const watching = app.watching != null;
@@ -382,6 +389,7 @@ fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, cho
     var sb: [64]u8 = undefined;
     const st: []const u8, const col: Color = if (me and app.inVoiceHere()) blk: {
         if (app.voice_deafened) break :blk .{ "ensurdecido", t.get(.@"error") };
+        if (app.sharingScreen()) break :blk .{ "▶ transmitindo (você)", t.get(.accent) };
         if (app.voice_muted) break :blk .{ "mudo", t.get(.@"error") };
         break :blk .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
     } else if (vol == 0)
@@ -458,7 +466,7 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     const g = &app.grid;
     const t = &app.theme;
     const Btn = struct { b: Button, txt: []const u8, fg: Color, on: bool = false };
-    var list: [8]Btn = undefined;
+    var list: [9]Btn = undefined;
     var n: usize = 0;
     if (app.watching != null) {
         list[n] = .{ .b = .stop_watch, .txt = " ■ Parar · X ", .fg = t.get(.accent) };
@@ -468,7 +476,9 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     if (here) {
         list[n] = .{ .b = .mic, .txt = if (app.voice_muted) " × Desmutar · Ctrl+M " else " ◉ Mutar · Ctrl+M ", .fg = if (app.voice_muted) t.get(.@"error") else t.get(.foreground), .on = app.voice_muted };
         list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) " Ouvir · Alt+D " else " Ensurdecer · Alt+D ", .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
-        n += 2;
+        const sharing = app.sharingScreen();
+        list[n + 2] = .{ .b = .share, .txt = if (sharing) " ■ Parar tela · Alt+T " else if (app.screenOpening()) " Escolhendo… " else " ▣ Transmitir tela · Alt+T ", .fg = t.get(.accent), .on = sharing };
+        n += 3;
     }
     list[n] = .{ .b = .audio, .txt = " Áudio · F3 ", .fg = t.get(.foreground) };
     n += 1;
@@ -504,6 +514,7 @@ pub fn press(app: *App, b: Button) void {
         .stage => app.openStage(),
         .stop_watch => app.stopWatching(),
         .full => app.toggleVideoFull(),
+        .share => app.toggleScreenShare(),
     }
 }
 

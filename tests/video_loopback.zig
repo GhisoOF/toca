@@ -4,7 +4,10 @@
 //! fila, helper isolado `toca --video-helper`). Valida DTLS-SRTP, RTP VP8,
 //! quadro-chave, decodificação e o buffer duplo sem precisar de LiveKit.
 //!
-//! uso: video-loopback [caminho do toca]   (padrão: zig-out/bin/toca)
+//! `video-loopback tela`: em vez do padrão de teste, captura o X11 (DISPLAY)
+//! com o voice/screen.Publisher de verdade (720p30, PLI → quadro-chave).
+//!
+//! uso: video-loopback [tela] [caminho do toca]   (padrão: zig-out/bin/toca)
 const std = @import("std");
 const toca = @import("toca");
 const c = toca.c;
@@ -61,7 +64,9 @@ fn sleepMs(ms: u64) void {
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const all = try init.minimal.args.toSlice(init.arena.allocator());
+    const tela = all.len > 1 and std.mem.eql(u8, all[1], "tela");
+    const args = if (tela) all[1..] else all;
     toca.media_video.helper_exe = if (args.len > 1) try init.arena.allocator().dupeSentinel(u8, args[1], 0) else "zig-out/bin/toca";
 
     var cfg: c.rtcConfiguration = std.mem.zeroes(c.rtcConfiguration);
@@ -100,13 +105,14 @@ pub fn main(init: std.process.Init) !void {
     pk.maxFragmentSize = 1200;
     if (c.rtcSetVP8Packetizer(tr, &pk) < 0) return fail("rtcSetVP8Packetizer falhou", .{});
     _ = c.rtcChainRtcpSrReporter(tr);
-    _ = c.rtcChainPliHandler(tr, null);
+    _ = c.rtcChainPliHandler(tr, if (tela) onPli else null);
     _ = c.rtcSetLocalDescription(g_pc_a, "offer");
 
     var w: usize = 0;
     while (!(g_connected.load(.acquire) and c.rtcIsOpen(tr)) and w < 100) : (w += 1) sleepMs(50);
     if (!c.rtcIsOpen(tr)) return fail("a trilha de vídeo não abriu", .{});
 
+    if (tela) return screenTest(gpa, tr);
     var enc: toca.vp8.Encoder = .{ .w = 0, .h = 0 };
     try enc.init(640, 360, 30, 800);
     defer enc.deinit();
@@ -135,6 +141,41 @@ pub fn main(init: std.process.Init) !void {
     if (st.shown >= 40 and st.errors == 0 and pw == 640 and ph == 360 and st.dropped >= 1) {
         std.debug.print("OK: vídeo VP8 via DTLS-SRTP decodificado no helper isolado\n", .{});
     } else return fail("vídeo não chegou como esperado", .{});
+}
+
+var g_pub: ?*toca.screen.Publisher = null;
+
+fn onPli(_: c_int, _: ?*anyopaque) callconv(.c) void {
+    if (g_pub) |p| p.requestKeyframe();
+}
+
+/// Transmite a tela do X11 por ~3 s pelo Publisher e confere o lado B.
+fn screenTest(gpa: std.mem.Allocator, tr: c_int) !void {
+    const src = toca.x11.X11.open(gpa) catch |e| return fail("captura X11: {s} (DISPLAY certo? Xvfb com MIT-SHM?)", .{@errorName(e)});
+    const p = try toca.screen.Publisher.create(gpa, src);
+    g_pub = p;
+    p.tr.store(tr, .release);
+    sleepMs(3000);
+    const sent = p.sent.load(.monotonic);
+    const keys = p.keyframes.load(.monotonic);
+    const ew = p.enc_w.load(.acquire);
+    const eh = p.enc_h.load(.acquire);
+    const failed = p.failed.load(.acquire);
+    g_pub = null;
+    p.destroy();
+    sleepMs(300);
+    const st = g_stream.?.stats();
+    const pic = g_stream.?.lockPicture();
+    const pw = pic.w;
+    const ph = pic.h;
+    g_stream.?.unlockPicture();
+    _ = c.rtcDeletePeerConnection(g_pc_a);
+    _ = c.rtcDeletePeerConnection(g_pc_b);
+    std.debug.print("A: {d} quadros enviados ({d} chave), {d}×{d}{s}\n", .{ sent, keys, ew, eh, if (failed) " — FALHOU a captura" else "" });
+    std.debug.print("B: recebidos {d}, mostrados {d}, descartados {d}, erros {d}; {d}×{d}\n", .{ st.received, st.shown, st.dropped, st.errors, pw, ph });
+    if (!failed and sent >= 60 and st.shown >= 50 and st.errors == 0 and pw == ew and ph == eh) {
+        std.debug.print("OK: tela capturada, 720p30 VP8, recebida e decodificada\n", .{});
+    } else return fail("transmissão da tela não chegou como esperado", .{});
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) void {

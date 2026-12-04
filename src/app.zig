@@ -14,6 +14,7 @@ const config = @import("config.zig");
 const model = @import("net/model.zig");
 const deep = @import("util/deep.zig");
 const demovideo = @import("ui/demovideo.zig");
+const capture = @import("capture/capture.zig");
 const ev = @import("events.zig");
 const Store = @import("store.zig").Store;
 const Worker = @import("worker.zig").Worker;
@@ -263,6 +264,9 @@ pub const App = struct {
     video_fps: u32 = 0,
     video_fps_t: i64 = 0,
     video_fps_n: u32 = 0,
+    /// abrindo a captura da tela (portal esperando a pessoa escolher)
+    screen_thread: ?std.Thread = null,
+    screen_cancel: std.atomic.Value(bool) = .init(false),
     /// só no debug (TOCA_DEMO_VIDEO=1): transmissão falsa para testar a tela
     demo: ?*demovideo.Demo = null,
 
@@ -382,6 +386,8 @@ pub const App = struct {
     pub fn destroy(self: *App) void {
         const g = self.gpa;
         self.leaveVoice();
+        if (self.screen_thread) |t| t.join(); // leaveVoice já pediu para desistir
+        self.screen_thread = null;
         if (self.bonfire) |b| {
             b.shutdown();
             g.destroy(b);
@@ -517,6 +523,7 @@ pub const App = struct {
         const bg = self.theme.get(.background);
         self.grid.clear(bg);
         self.refreshVideo();
+        self.checkScreen();
         views.draw(self);
         const show_cursor = self.blink_on or !self.theme.layout.cursor_blink;
         self.renderer.draw(&self.grid, bg, show_cursor, self.theme.layout.cursor, self.theme.tuiColor(.cursor), self.media.textureSource());
@@ -983,6 +990,7 @@ pub const App = struct {
             .media_failed => |m| self.media.onFailed(m.key, m.reason),
             .voice_video => |vv| self.onVoiceVideo(vv.identity, vv.tracks),
             .video_frame => {}, // o render lê o quadro (refreshVideo)
+            .screen_source => |ss| self.onScreenSource(ss.src, ss.err),
             .voice_speaking => |sp| {
                 if (sp.speaking) {
                     if (!self.voice_speaking.contains(sp.identity)) {
@@ -1685,6 +1693,7 @@ pub const App = struct {
 
     pub fn leaveVoice(self: *App) void {
         self.clearVideos();
+        self.screen_cancel.store(true, .release); // portal aberto: desiste
         if (self.voice) |v| v.destroy();
         self.voice = null;
         self.voice_connected = false;
@@ -1807,6 +1816,75 @@ pub const App = struct {
         self.watching_user = null;
         self.video_full = false;
         self.media.clearVideo();
+    }
+
+    // ---------------------------------------------------------------- transmitir a tela
+
+    pub fn sharingScreen(self: *App) bool {
+        const v = self.voice orelse return false;
+        return v.sharingScreen();
+    }
+
+    pub fn screenOpening(self: *App) bool {
+        return self.screen_thread != null;
+    }
+
+    /// Alt+T / botão: começa ou para de transmitir a tela (720p30).
+    pub fn toggleScreenShare(self: *App) void {
+        const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para transmitir a tela", .{}, true);
+        if (v.sharingScreen()) {
+            v.stopScreen();
+            return self.setNotice("parou de transmitir a tela", .{}, false);
+        }
+        if (self.screen_thread != null) return self.setNotice("escolha a tela ou janela no seletor do sistema…", .{}, false);
+        if (!self.voice_connected) return self.setNotice("espere a call conectar", .{}, false);
+        self.screen_cancel.store(false, .release);
+        self.screen_thread = std.Thread.spawn(.{}, openCaptureThread, .{self}) catch |e| return self.setNotice("não deu para abrir a captura: {s}", .{@errorName(e)}, true);
+        const wl = self.env.get("WAYLAND_DISPLAY") != null;
+        self.setNotice("{s}", .{if (wl) "escolha a tela ou janela no seletor do sistema…" else "capturando a tela (X11)…"}, false);
+    }
+
+    fn openCaptureThread(self: *App) void {
+        const wl = self.env.get("WAYLAND_DISPLAY") != null;
+        const e = ev.Event.create(self.gpa) catch return;
+        if (capture.open(self.gpa, wl, &self.screen_cancel)) |src| {
+            e.kind = .{ .screen_source = .{ .src = src, .err = "" } };
+        } else |err| {
+            const why = switch (err) {
+                error.Cancelled => "cancelado",
+                error.NoBus => "sem D-Bus da sessão",
+                error.Portal => "o portal recusou (xdg-desktop-portal rodando?)",
+                error.NoStream => "o portal não devolveu nenhuma tela",
+                error.PipeWire => "não conectou no PipeWire",
+                error.Timeout => "ninguém escolheu a tela a tempo",
+                error.NoDisplay => "sem DISPLAY do X11",
+                error.NoShm => "o X11 não tem MIT-SHM",
+                else => @errorName(err),
+            };
+            e.kind = .{ .screen_source = .{ .src = null, .err = why } };
+        }
+        self.sink().post(e);
+    }
+
+    fn onScreenSource(self: *App, src: ?capture.Source, why: []const u8) void {
+        if (self.screen_thread) |t| t.join();
+        self.screen_thread = null;
+        const s = src orelse {
+            if (!std.mem.eql(u8, why, "cancelado")) self.setNotice("não deu para transmitir: {s}", .{why}, true);
+            return;
+        };
+        const v = self.voice orelse return s.deinit(); // saiu da call enquanto escolhia
+        v.startScreen(s) catch |e| return self.setNotice("não deu para transmitir: {s}", .{@errorName(e)}, true);
+        self.setNotice("transmitindo a tela ({s}) — Alt+T para parar", .{s.name}, false);
+    }
+
+    /// A captura acabou sozinha (o compositor parou de compartilhar, etc.).
+    fn checkScreen(self: *App) void {
+        const v = self.voice orelse return;
+        const st = v.screenStats() orelse return;
+        if (!st.failed) return;
+        v.stopScreen();
+        self.setNotice("a transmissão da tela parou", .{}, true);
     }
 
     pub fn toggleVideoFull(self: *App) void {
@@ -2370,6 +2448,7 @@ pub const App = struct {
             },
             c.SDLK_m => return self.toggleMute(),
             c.SDLK_d => return self.toggleDeafen(),
+            c.SDLK_t => return self.toggleScreenShare(),
             c.SDLK_l => return self.leaveVoice(),
             c.SDLK_j => return self.joinVoiceHere(),
             c.SDLK_s => {

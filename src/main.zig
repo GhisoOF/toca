@@ -24,6 +24,7 @@ const usage =
     \\  --discover-check         lê o Discover do stt.gg (servidores, bots, temas)
     \\  --members-check [SERV]   confere se a lista de membros do servidor é lida
     \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
+    \\  --screen-check           captura a tela (portal/X11) e codifica 720p30 por 5 s
     \\  --voice-check [CANAL] [--mic] [--watch]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
@@ -65,6 +66,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 2 and std.mem.eql(u8, args[1], "--decode-file")) return decodeFile(gpa, io, args[2]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--media-check")) return @import("mediacheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--discover-check")) return discoverCheck(gpa, io, &p);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--screen-check")) return @import("voice/screen.zig").selfCheck(gpa, init.environ_map.get("WAYLAND_DISPLAY") != null);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--video-check")) return @import("media/video.zig").selfCheck(gpa);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--members-check")) return @import("memberscheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {

@@ -77,6 +77,11 @@ pub const Encoder = struct {
     w: u16,
     h: u16,
     pts: i64 = 0,
+    /// threads da libvpx (o codificador roda no processo principal: é a
+    /// nossa própria tela, não dado remoto)
+    threads: u32 = 1,
+    /// modo de conteúdo de tela (texto e bordas nítidos, quadros parados baratos)
+    screen: bool = false,
 
     pub fn init(e: *Encoder, w: u16, h: u16, fps: u32, kbps: u32) !void {
         var cfg: c.vpx_codec_enc_cfg_t = undefined;
@@ -88,10 +93,12 @@ pub const Encoder = struct {
         cfg.g_error_resilient = c.VPX_ERROR_RESILIENT_DEFAULT;
         cfg.g_lag_in_frames = 0; // tempo real: sem esperar quadros futuros
         cfg.kf_max_dist = fps * 3;
-        cfg.g_threads = 1;
+        cfg.g_threads = e.threads;
+        if (e.screen) cfg.rc_end_usage = c.VPX_CBR;
         if (c.vpx_codec_enc_init_ver(&e.ctx, c.vpx_codec_vp8_cx(), &cfg, 0, c.VPX_ENCODER_ABI_VERSION) != c.VPX_CODEC_OK) return error.EncoderInit;
         errdefer _ = c.vpx_codec_destroy(&e.ctx);
         _ = c.vpx_codec_control_(&e.ctx, c.VP8E_SET_CPUUSED, @as(c_int, 8));
+        if (e.screen) _ = c.vpx_codec_control_(&e.ctx, c.VP8E_SET_SCREEN_CONTENT_MODE, @as(c_uint, 1));
         if (c.vpx_img_alloc(&e.img, c.VPX_IMG_FMT_I420, w, h, 16) == null) return error.OutOfMemory;
         e.w = w;
         e.h = h;

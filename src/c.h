@@ -22,3 +22,18 @@
 #include <vpx/vp8dx.h>
 #include <vpx/vpx_encoder.h>
 #include <vpx/vp8cx.h>
+/* captura de tela para transmitir (X11 com MIT-SHM) */
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <X11/extensions/XShm.h>
+/* Wayland: portal ScreenCast (D-Bus) + PipeWire (capture/pw_shim.c) */
+#include <dbus/dbus.h>
+#include <stdint.h>
+#include <stddef.h>
+struct toca_pw;
+struct toca_pw *toca_pw_open(int fd, uint32_t node_id);
+int toca_pw_grab(struct toca_pw *p, uint8_t *dst, size_t cap, size_t *need, uint32_t *w, uint32_t *h, uint32_t *stride, int *rgb);
+size_t toca_pw_frame_size(struct toca_pw *p);
+void toca_pw_close(struct toca_pw *p);

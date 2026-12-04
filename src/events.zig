@@ -117,6 +117,8 @@ pub const Kind = union(enum) {
     voice_video: struct { identity: []const u8, tracks: []const model.VideoTrack },
     /// quadro novo numa transmissão assistida (sem dados: o app lê do Stream)
     video_frame: void,
+    /// captura da tela aberta (ou o motivo de não ter aberto) — capture.open numa thread
+    screen_source: struct { src: ?@import("capture/capture.zig").Source, err: []const u8 },
 
     // ---- mídia (media/service.zig)
     /// preview decodificado no processo isolado; key = "tag-id"

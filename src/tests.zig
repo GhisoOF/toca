@@ -37,5 +37,6 @@ test {
     _ = @import("voice/rtp.zig");
     _ = @import("voice/audio.zig");
     _ = @import("voice/video.zig");
+    _ = @import("voice/screen.zig");
     _ = @import("voice/nodes.zig");
 }
