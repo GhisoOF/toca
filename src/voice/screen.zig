@@ -16,6 +16,8 @@ const log = std.log.scoped(.tela);
 pub const max_w = 1280;
 pub const max_h = 720;
 pub const fps = 30;
+/// tela parada: repete o último quadro a cada 1 s
+const repeat_us = 1_000_000;
 /// ScreenSharePresets.h720fps30 do livekit-client
 pub const kbps = 2000;
 
@@ -42,6 +44,8 @@ pub const Publisher = struct {
     enc_w: std.atomic.Value(u16) = .init(0),
     enc_h: std.atomic.Value(u16) = .init(0),
     sent: std.atomic.Value(u32) = .init(0),
+    /// quadros novos vindos da captura — diagnóstico
+    captured: std.atomic.Value(u32) = .init(0),
     /// codificados (enviados ou não) — diagnóstico
     encoded: std.atomic.Value(u32) = .init(0),
     enc_bytes: std.atomic.Value(u64) = .init(0),
@@ -103,6 +107,7 @@ pub const Publisher = struct {
         const t0 = sys.monoUs();
         var next = t0;
         var fails: u32 = 0;
+        var last_enc = t0;
         while (!p.stop.load(.acquire)) {
             next += 1_000_000 / fps;
             sleepUntil(next);
@@ -113,8 +118,18 @@ pub const Publisher = struct {
                 continue;
             };
             fails = 0;
-            if (!got or frame.w == 0) continue;
-            if (!have_enc) {
+            if (got and frame.w != 0) {
+                _ = p.captured.fetchAdd(1, .monotonic);
+            } else {
+                // Sem quadro novo: no Wayland o compositor só manda quando a
+                // tela muda. Repete o último (que continua na imagem do
+                // codificador) se alguém pediu quadro-chave e, fora isso, 1×/s,
+                // para quem entrar assistindo uma tela parada não ficar no preto.
+                if (!have_enc) continue;
+                const pli = p.tr.load(.acquire) >= 0 and p.force_key.load(.acquire);
+                if (!pli and sys.monoUs() - last_enc < repeat_us) continue;
+            }
+            if (got and frame.w != 0 and !have_enc) {
                 const wh = fit(frame.w, frame.h);
                 try enc.init(wh[0], wh[1], fps, kbps);
                 have_enc = true;
@@ -124,7 +139,8 @@ pub const Publisher = struct {
                 try yuv.resize(a, vp8.i420Len(wh[0], wh[1]));
                 log.debug("transmitindo {s} {d}×{d} → {d}×{d}", .{ p.src.name, frame.w, frame.h, wh[0], wh[1] });
             }
-            try p.convert(&frame, dst.?, yuv.items, &enc);
+            if (got and frame.w != 0) try p.convert(&frame, dst.?, yuv.items, &enc);
+            last_enc = sys.monoUs();
             const key = p.force_key.swap(false, .acq_rel);
             try enc.encode(key, &out, a);
             if (out.items.len == 0) continue;
@@ -215,5 +231,7 @@ pub fn selfCheck(gpa: std.mem.Allocator, wayland: bool) !void {
         std.debug.print("✗ nenhum quadro capturado em 5 s\n", .{});
         return error.NoFrames;
     }
-    std.debug.print("✓ codificando {d}×{d}: {d} quadros em 5 s (~{d} fps), {d} KB\n", .{ w, h, p.encoded.load(.monotonic), p.encoded.load(.monotonic) / 5, p.enc_bytes.load(.monotonic) / 1024 });
+    const cap = p.captured.load(.monotonic);
+    std.debug.print("✓ codificando {d}×{d}: {d} quadros em 5 s, {d} KB\n", .{ w, h, p.encoded.load(.monotonic), p.enc_bytes.load(.monotonic) / 1024 });
+    std.debug.print("· {d} quadros novos da captura (~{d} fps){s}\n", .{ cap, cap / 5, if (wayland and cap < 100) " — o compositor só manda quando a tela muda; mexa em algo (ou rode um vídeo) para ver os 30 fps" else "" });
 }
