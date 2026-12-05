@@ -36,7 +36,7 @@ fn checkEach(comptime T: type, a: std.mem.Allocator, what: []const u8, items: []
 }
 
 pub fn run(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, args: []const []const u8) !void {
-    var stored = config.loadSession(gpa, io, p) orelse die("nenhuma sessão salva — abra o toca e faça login primeiro", .{});
+    var stored = config.loadSession(gpa, io, p.data) orelse die("nenhuma sessão salva — abra o toca e faça login primeiro", .{});
     defer stored.deinit();
     var loaded = config.load(gpa, io, p);
     defer loaded.arena.deinit();

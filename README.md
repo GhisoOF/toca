@@ -198,12 +198,28 @@ Opções de build:
 ## Usar
 
 Na primeira execução aparece o login. A instância padrão é `https://stoat.chat/api`
-(mude o campo "Instância" para um Stoat self-hosted e reinicie).
+(mude o campo "Instância" para um Stoat self-hosted).
+
+### Várias contas
+
+`Alt+A` (ou clique no seu nome na barra de status) abre a lista de contas. Até 4
+contas ficam conectadas ao mesmo tempo; a janela mostra uma por vez:
+
+- `Enter` troca de conta nesta janela (rascunho, canal aberto e rolagem de cada conta
+  ficam guardados). Trocar sai da call, que é da conta anterior.
+- `j` abre a conta escolhida **noutra janela** (`toca --conta N`): o gerenciador de
+  janelas põe as duas lado a lado, cada uma com a sua conta.
+- `a` adiciona uma conta (pode ser de outra instância); `Esc` no login desiste.
+- `x` remove uma conta extra (faz logout dela e apaga a sessão salva).
+
+Menções e não lidas das outras contas aparecem na barra de status (`⇄ fulano @2`), e
+uma menção nelas também pisca a janela. O título da janela diz qual conta está nela.
 
 | atalho | ação |
 |---|---|
 | `Ctrl+K` | ir para canal/DM/servidor (busca difusa) |
 | `Ctrl+P` | paleta de comandos (status, densidade, logout…) |
+| `Alt+A` | contas: trocar, adicionar, abrir noutra janela |
 | `F2` / `Ctrl+T` | editor de temas |
 | `F1` / `?` | todos os atalhos |
 | `Alt+↑/↓`, `J`/`K` | canal anterior/próximo |
@@ -235,6 +251,7 @@ Arquivos:
 ~/.config/toca/theme.json      tema ativo
 ~/.config/toca/themes/*.json   seus presets
 ~/.local/share/toca/session.json   sessão (0600)
+~/.local/share/toca/contas/N/      outras contas: session.json + conta.json (instância, último canal)
 ~/.cache/toca/media/           cache de previews de imagem (0700, LRU)
 ```
 
@@ -361,13 +378,15 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
 
 ## Limitações conhecidas
 
-- sem vídeo/compartilhamento de tela (só áudio na voz)
+- som da transmissão de tela ainda não vai junto (só a imagem)
+- a call é de uma conta só: trocar de conta na mesma janela sai dela (numa segunda
+  janela, `j` no `Alt+A`, cada conta pode ficar numa call)
 - GIFs e imagens animadas não são exibidos (o Autumn só faz preview estático de
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
-- sem gerenciamento de servidor (criar canais, cargos, convites) — use o cliente web para isso
+- gerenciamento de servidor só cobre convites, banimentos e moderação (criar canais e
+  cargos: use o cliente web)
 - sem notificações do sistema (só pisca a janela em menções)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
-- trocar a instância pede reiniciar
 
 ## Licença
 

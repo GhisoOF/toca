@@ -99,6 +99,21 @@ pub const Media = struct {
         };
     }
 
+    /// Troca de conta: se a instância nova tem outro Autumn, recria o serviço
+    /// apontando para ele. As texturas ficam (a chave é o id do arquivo); os
+    /// pedidos em andamento são refeitos no próximo frame.
+    pub fn useAutumn(self: *Media, sink: Sink, autumn: []const u8) void {
+        if (self.svc) |s| {
+            if (std.mem.eql(u8, s.autumn, autumn)) return;
+            s.destroy();
+            self.svc = null;
+            var it = self.pending.iterator();
+            while (it.next()) |e| self.gpa.free(e.key_ptr.*);
+            self.pending.clearRetainingCapacity();
+        }
+        self.start(sink, autumn);
+    }
+
     /// Estado do preview (pede o download na primeira vez). `key_out` recebe
     /// a chave (para registrar a imagem na grade).
     pub fn lookup(self: *Media, tag: service.Tag, id: []const u8) Lookup {

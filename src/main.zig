@@ -27,6 +27,7 @@ const usage =
     \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
     \\  --screen-check           captura a tela (portal/X11) e codifica 720p30 por 5 s
     \\  --camera-check           captura a webcam (V4L2) e codifica 720p30 por 5 s
+    \\  --conta N                abre a janela já na conta N (0 = principal; Alt+A lista)
     \\  --voice-check [CANAL] [--mic] [--watch]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
     \\
@@ -35,6 +36,7 @@ const usage =
     \\  ~/.config/toca/theme.json    tema ativo
     \\  ~/.config/toca/themes/       seus presets
     \\  ~/.local/share/toca/session.json   sessão (0600)
+    \\  ~/.local/share/toca/contas/N/      outras contas (session.json + conta.json)
     \\
 ;
 
@@ -77,7 +79,13 @@ pub fn main(init: std.process.Init) !void {
         try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);
         return;
     }
-    if (args.len > 1 and std.mem.startsWith(u8, args[1], "--")) {
+    // `--conta N`: abre a janela já na conta N (o seletor de contas usa isto
+    // para "abrir noutra janela")
+    var start_slot: ?u8 = null;
+    if (args.len == 3 and std.mem.eql(u8, args[1], "--conta")) {
+        start_slot = std.fmt.parseInt(u8, args[2], 10) catch die("--conta: número inválido: {s}", .{args[2]});
+        if (start_slot.? >= @import("accounts.zig").max) die("--conta: vai de 0 a {d}", .{@import("accounts.zig").max - 1});
+    } else if (args.len > 1 and std.mem.startsWith(u8, args[1], "--")) {
         if (try cli(gpa, io, &p, args[1..])) return;
         // opção desconhecida: erro, nunca abrir a janela (uma opção nova
         // num binário antigo abriria o app com a conta real sem querer)
@@ -86,6 +94,7 @@ pub fn main(init: std.process.Init) !void {
     @import("util/crash.zig").install();
     const app = try App.create(gpa, io, init.environ_map, p);
     defer app.destroy();
+    if (start_slot) |slot| app.startOnAccount(slot);
     app.run();
 }
 

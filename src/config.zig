@@ -95,10 +95,11 @@ pub const StoredSession = struct {
     }
 };
 
-pub fn loadSession(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) ?StoredSession {
+/// `dir`: diretório da conta (o principal é `Paths.data`; ver accounts.zig).
+pub fn loadSession(gpa: std.mem.Allocator, io: Io, dir: []const u8) ?StoredSession {
     var arena = std.heap.ArenaAllocator.init(gpa);
     const a = arena.allocator();
-    const path = std.fs.path.join(a, &.{ p.data, "session.json" }) catch {
+    const path = std.fs.path.join(a, &.{ dir, "session.json" }) catch {
         arena.deinit();
         return null;
     };
@@ -129,15 +130,15 @@ pub fn loadSession(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) ?Store
     return .{ .arena = arena, .session = s };
 }
 
-pub fn saveSession(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, s: model.Session) !void {
+pub fn saveSession(gpa: std.mem.Allocator, io: Io, dir: []const u8, s: model.Session) !void {
     const json = try std.json.Stringify.valueAlloc(gpa, s, .{});
     defer {
         std.crypto.secureZero(u8, json);
         gpa.free(json);
     }
-    try paths.writePrivate(io, p.data, "session.json", json);
+    try paths.writePrivate(io, dir, "session.json", json);
 }
 
-pub fn deleteSession(io: Io, p: *const paths.Paths) void {
-    paths.deleteIn(io, p.data, "session.json") catch {};
+pub fn deleteSession(io: Io, dir: []const u8) void {
+    paths.deleteIn(io, dir, "session.json") catch {};
 }

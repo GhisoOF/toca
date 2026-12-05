@@ -24,6 +24,29 @@ pub fn openUrl(url: []const u8) !void {
     _ = std.Thread.spawn(.{}, reap, .{pid}) catch {};
 }
 
+/// Abre outra instância do próprio toca (`/proc/self/exe`) com `args`, sem
+/// shell. Usado para abrir uma conta noutra janela.
+pub fn spawnSelf(args: []const []const u8) !void {
+    var exe_buf: [4096]u8 = undefined;
+    const n = c.readlink("/proc/self/exe", &exe_buf, exe_buf.len - 1);
+    if (n <= 0) return error.NoExe;
+    exe_buf[@intCast(n)] = 0;
+    var store: [8][64]u8 = undefined;
+    var argv: [10:null]?[*:0]const u8 = @splat(null);
+    argv[0] = @ptrCast(&exe_buf);
+    if (args.len > store.len) return error.TooManyArgs;
+    for (args, 0..) |a, i| {
+        if (a.len >= store[i].len) return error.ArgTooLong;
+        @memcpy(store[i][0..a.len], a);
+        store[i][a.len] = 0;
+        argv[i + 1] = @ptrCast(&store[i]);
+    }
+    var pid: c.pid_t = 0;
+    const env: [*c]const [*c]u8 = @ptrCast(std.c.environ);
+    if (c.posix_spawn(&pid, @ptrCast(&exe_buf), null, null, @ptrCast(&argv), @constCast(env)) != 0) return error.SpawnFailed;
+    _ = std.Thread.spawn(.{}, reap, .{pid}) catch {};
+}
+
 fn reap(pid: c.pid_t) void {
     var status: c_int = 0;
     _ = c.waitpid(pid, &status, 0);

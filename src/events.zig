@@ -139,6 +139,8 @@ pub const VoiceState = enum { connecting, connected, failed };
 pub const Event = struct {
     arena: std.heap.ArenaAllocator,
     kind: Kind,
+    /// de qual conta veio (slot em accounts.zig); null = da janela (mídia, voz)
+    conta: ?u8 = null,
 
     /// Cria um evento com arena próprio (alocado no heap).
     pub fn create(gpa: std.mem.Allocator) !*Event {

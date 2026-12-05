@@ -51,6 +51,7 @@ pub fn draw(app: *App) void {
         .moderate => @import("moderation.zig").draw(app),
         .server_menu => @import("servermenu.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
+        .accounts => @import("accounts_view.zig").draw(app),
         .discover => {
             var area = app.grid.bounds();
             if (app.theme.layout.statusbar) _ = area.takeBottom(1);
@@ -149,8 +150,17 @@ fn drawLogin(app: *App) void {
     } else if (app.login_busy) {
         _ = g.text(r.x + 3, y, "entrando…", .{ .fg = t.get(.tertiary_foreground) });
     }
-    _ = g.text(r.x + 3, r.y + r.h - 2, "Tab/↑↓ campos · Enter entrar · Ctrl+Q sair", .{ .fg = t.get(.tertiary_foreground), .max = r.w - 6 });
-    const foot = "o token fica em ~/.local/share/toca/session.json (0600) — a senha nunca é salva";
+    const keys: []const u8 = if (app.cur.slot != 0)
+        "Enter entra · Esc desiste · Alt+A troca de conta"
+    else if (@import("../accounts.zig").count(app) > 1)
+        "Tab/↑↓ campos · Enter entrar · Alt+A troca de conta"
+    else
+        "Tab/↑↓ campos · Enter entrar · Ctrl+Q sair";
+    _ = g.text(r.x + 3, r.y + r.h - 2, keys, .{ .fg = t.get(.tertiary_foreground), .max = r.w - 6 });
+    const foot = if (app.cur.slot == 0)
+        "o token fica em ~/.local/share/toca/session.json (0600) — a senha nunca é salva"
+    else
+        "conta extra: token em ~/.local/share/toca/contas/ (0600), senha nunca salva";
     _ = g.text(@divTrunc(b.w - @as(i32, @intCast(width.strWidth(foot))), 2), r.y + r.h + 1, foot, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
 }
 
@@ -1610,9 +1620,13 @@ fn drawStatus(app: *App, r: Rect) void {
     x += g.text(x, r.y, "●", .{ .fg = st[1], .bg = bg });
     x += g.text(x + 1, r.y, st[0], .{ .fg = fg, .bg = bg }) + 2;
     if (app.store.me()) |u| {
+        const x0 = x;
         x += g.text(x, r.y, statusGlyph(app, u), .{ .fg = statusColor(app, u), .bg = bg }) + 1;
         x += g.text(x, r.y, u.username, .{ .fg = fg, .bg = bg, .style = .{ .bold = true } });
-        x += g.text(x, r.y, std.fmt.allocPrint(a, "#{s}", .{u.discriminator}) catch "", .{ .fg = t.get(.tertiary_foreground), .bg = bg }) + 2;
+        x += g.text(x, r.y, std.fmt.allocPrint(a, "#{s}", .{u.discriminator}) catch "", .{ .fg = t.get(.tertiary_foreground), .bg = bg }) + 1;
+        // outras contas: menções/não lidas delas (clique abre o seletor)
+        x += drawOtherAccounts(app, x, r.y, bg) + 1;
+        app.addHit(.{ .x = x0, .y = r.y, .w = x - x0, .h = 1 }, .{ .accounts = {} });
     }
     if (app.voice_channel) |vc| {
         const name = if (app.store.channels.get(vc)) |ch| app.store.channelName(ch) else "voz";
@@ -1635,11 +1649,44 @@ fn drawStatus(app: *App, r: Rect) void {
         const s = std.fmt.allocPrint(a, " ✗ voz: {s} ", .{ve}) catch "";
         x += g.text(x, r.y, s, .{ .fg = t.get(.@"error").contrasting(), .bg = t.get(.@"error"), .style = .{ .bold = true }, .max = @divTrunc(r.x + r.w - x, 2) }) + 1;
     };
-    if (app.noticeText()) |n| {
-        x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = r.x + r.w - x - 40 });
-    }
+    // atalhos à direita só se couberem (janela estreita: lado a lado); o
+    // aviso tem prioridade sobre eles
     const hints = "^K canais  ^P comandos  F2 tema  F1 ajuda";
-    _ = g.textRight(r.x + r.w - 1, r.y, hints, .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+    const hw: i32 = @intCast(width.strWidth(hints));
+    if (app.noticeText()) |n| {
+        const room = r.x + r.w - x;
+        const reserve: i32 = if (room > hw + 30) hw + 2 else 0;
+        x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = room - reserve - 1 });
+    }
+    if (x + hw + 1 < r.x + r.w) _ = g.textRight(r.x + r.w - 1, r.y, hints, .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+}
+
+/// "⇄ fulano @2" para cada outra conta com menções (ou "⇄ 1" se só há
+/// contas sem novidade). Devolve a largura usada.
+fn drawOtherAccounts(app: *App, x0: i32, y: i32, bg: Color) i32 {
+    const accounts = @import("../accounts.zig");
+    if (accounts.count(app) < 2) return 0;
+    const g = &app.grid;
+    const t = &app.theme;
+    var x = x0;
+    var quiet: usize = 0;
+    for (app.contas) |maybe| if (maybe) |ct| {
+        if (ct == app.cur) continue;
+        const b = accounts.badge(ct);
+        if (b.mentions == 0 and !b.unread) {
+            quiet += 1;
+            continue;
+        }
+        x += g.text(x, y, "⇄ ", .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+        x += g.text(x, y, accounts.displayName(ct), .{ .fg = t.get(.secondary_foreground), .bg = bg, .max = 16 });
+        if (b.mentions > 0) {
+            const s = std.fmt.allocPrint(app.fa(), " @{d} ", .{b.mentions}) catch "";
+            x += 1 + g.text(x + 1, y, s, .{ .fg = t.get(.@"error").contrasting(), .bg = t.get(.@"error"), .style = .{ .bold = true } });
+        } else x += g.text(x, y, " •", .{ .fg = t.get(.accent), .bg = bg });
+        x += 1;
+    };
+    if (quiet > 0 and x == x0) x += g.text(x, y, std.fmt.allocPrint(app.fa(), "⇄ +{d}", .{quiet}) catch "", .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+    return x - x0;
 }
 
 // ================================================================ overlays
@@ -2196,6 +2243,7 @@ fn drawHelp(app: *App) void {
     const rows = [_][2][]const u8{
         .{ "Ctrl+K", "ir para canal/DM/servidor" },
         .{ "Ctrl+P", "paleta de comandos" },
+        .{ "Alt+A", "contas: trocar, adicionar, abrir noutra janela" },
         .{ "F2 / Ctrl+T", "editor de temas" },
         .{ "Alt+↑/↓", "canal anterior/próximo" },
         .{ "Alt+Shift+↑/↓", "servidor anterior/próximo" },

@@ -19,6 +19,8 @@ const moderation = @import("ui/moderation.zig");
 const VoiceVideoKind = @import("voice/session.zig").VideoKind;
 const fake_camera = @import("capture/fake.zig");
 const servermenu = @import("ui/servermenu.zig");
+const accounts = @import("accounts.zig");
+const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
 /// "sid" da prévia da própria tela (não é trilha do LiveKit)
 const self_preview_sid = "\x00eu";
@@ -70,12 +72,14 @@ pub const HitAction = union(enum) {
     participant: []const u8,
     /// botão da barra da call
     call_button: callview.Button,
+    /// nome da conta na barra de status: abre o seletor de contas
+    accounts: void,
     /// item do menu do participante
     menu_item: u8,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -88,6 +92,8 @@ pub const ConfirmAction = union(enum) {
     add_bot: struct { bot: []u8, server: []u8 },
     /// tema do Discover (índice na lista da aba Temas)
     install_theme: usize,
+    /// tirar uma conta extra deste toca (slot em accounts.zig)
+    remove_account: u8,
 };
 
 /// Arquivo pronto para enviar, esperando confirmação (bytes já lidos).
@@ -149,10 +155,11 @@ pub const App = struct {
     cfg: config.Config,
 
     store: Store,
-    worker: Worker,
+    /// workers da conta na tela (moram na `accounts.Conta`)
+    worker: *Worker,
     /// fila só para pedidos lentos (lista de membros: segundos em servidor
     /// grande), para não segurar histórico, envio etc. Cliente e token próprios.
-    bulk: Worker,
+    bulk: *Worker,
     bonfire: ?*Bonfire = null,
     events: Queue(*ev.Event),
 
@@ -291,6 +298,15 @@ pub const App = struct {
     screen_cancel: std.atomic.Value(bool) = .init(false),
     /// só no debug (TOCA_DEMO_VIDEO=1): transmissão falsa para testar a tela
     demo: ?*demovideo.Demo = null,
+    /// contas abertas (accounts.zig); `cur` é a da tela
+    contas: [accounts.max]?*accounts.Conta = @splat(null),
+    cur: *accounts.Conta = undefined,
+    /// a anterior (volta para ela ao desistir de adicionar uma conta)
+    prev: ?*accounts.Conta = null,
+    /// aplicando evento de uma conta que não está na tela (accounts.zig)
+    bg: bool = false,
+    /// seletor de contas: linha escolhida
+    acc_sel: u8 = 0,
 
     pub fn sink(self: *App) Sink {
         return .{ .ctx = self, .postFn = postEvent };
@@ -377,6 +393,7 @@ pub const App = struct {
             .store = .init(gpa),
             .worker = undefined,
             .bulk = undefined,
+            .cur = undefined,
             .events = .init(gpa, io),
             .login_fields = .{ .init(gpa), .init(gpa), .init(gpa), .init(gpa) },
             .input = .init(gpa),
@@ -396,19 +413,16 @@ pub const App = struct {
         self.media.ca_file = self.cfg.ca_file;
         self.applyOpacity();
 
-        self.worker.init(gpa, io, self.cfg.instance, self.sink());
-        self.worker.discover_url = self.cfg.discover_url;
-        self.worker.api.useEnvProxies(self.cfg_arena.allocator(), env);
-        if (self.cfg.ca_file) |ca| self.worker.api.addCaFile(ca) catch |err| {
-            std.log.warn("não consegui carregar ca_file {s}: {s}", .{ ca, @errorName(err) });
-        };
-        try self.worker.start();
-        self.bulk.init(gpa, io, self.cfg.instance, self.sink());
-        self.bulk.api.useEnvProxies(self.cfg_arena.allocator(), env);
-        if (self.cfg.ca_file) |ca| self.bulk.api.addCaFile(ca) catch {};
-        try self.bulk.start();
-        self.session = config.loadSession(gpa, io, &p);
+        // conta principal: o estado novo do App já é o dela; o `saved` dela
+        // fica como o "vazio" que circula nas trocas (accounts.exchange)
+        const main_acc = try accounts.create(self, 0, self.cfg.instance);
+        self.contas[0] = main_acc;
+        self.cur = main_acc;
+        self.worker = &main_acc.worker;
+        self.bulk = &main_acc.bulk;
+        self.session = config.loadSession(gpa, io, main_acc.dir);
         self.submitSimple(.{ .root_config = {} });
+        accounts.loadExtras(self);
         c.SDL_StartTextInput();
         return self;
     }
@@ -419,38 +433,26 @@ pub const App = struct {
         self.leaveVoice();
         if (self.screen_thread) |t| t.join(); // leaveVoice já pediu para desistir
         self.screen_thread = null;
-        if (self.bonfire) |b| {
-            b.shutdown();
-            g.destroy(b);
-        }
-        self.worker.shutdown();
-        self.bulk.shutdown();
+        self.saveState();
+        // para todas as contas (Bonfire, workers) e libera os stores
+        accounts.destroyAll(self);
         self.media.deinit(); // antes do renderer: destrói texturas
         while (self.events.tryPop()) |e| e.destroy(g);
         self.events.deinit();
-        self.saveState();
-        self.store.deinit();
         self.library.deinit();
         self.undo.deinit(g);
         self.font.deinit();
         self.grid.deinit();
         self.frame.deinit();
         self.hits.deinit(g);
-        for (&self.login_fields) |*f| f.deinit();
-        self.input.deinit();
         self.overlay_input.deinit();
         self.clearLinks();
         self.links.deinit(g);
-        if (self.session) |*s| s.deinit();
-        inline for (.{ "sel_channel", "reply_to", "editing", "typing_channel", "last_ack", "login_ticket", "root_ws", "autumn_url", "voice_channel", "voice_error", "voice_error_channel" }) |f| {
+        // o estado por conta já foi liberado em accounts.destroyAll; o que
+        // ficou no App é o "vazio" (não tem nada alocado)
+        inline for (.{ "voice_channel", "voice_error", "voice_error_channel" }) |f| {
             if (@field(self, f)) |x| g.free(x);
         }
-        self.freeVoiceNodes();
-        self.voice_nodes.deinit(g);
-        var wit = self.members_wanted.iterator();
-        while (wit.next()) |e| g.free(e.key_ptr.*);
-        self.members_wanted.deinit(g);
-        self.clearProfile();
         for (&self.disc_data) |*d| if (d.*) |e| {
             e.destroy(g);
             d.* = null;
@@ -459,10 +461,6 @@ pub const App = struct {
             g.free(x);
             d.* = null;
         };
-        if (self.pending_server) |x| g.free(x);
-        var it = self.members_requested.iterator();
-        while (it.next()) |e| g.free(e.key_ptr.*);
-        self.members_requested.deinit(g);
         self.clearSpeaking();
         self.voice_speaking.deinit(g);
         self.voice_videos.deinit(g); // esvaziado em leaveVoice
@@ -477,7 +475,18 @@ pub const App = struct {
     fn saveState(self: *App) void {
         config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch |e| std.log.warn("salvar tema: {s}", .{@errorName(e)});
         const a = self.cfg_arena.allocator();
-        if (self.sel_channel) |ch| self.cfg.last_channel = a.dupe(u8, ch) catch null;
+        // último canal de cada conta: a principal no config.json, as outras no conta.json
+        for (self.contas) |maybe| if (maybe) |ct| {
+            const sel = if (ct == self.cur) self.sel_channel else ct.saved.sel_channel;
+            const ch = sel orelse continue;
+            if (ct.slot == 0) {
+                self.cfg.last_channel = a.dupe(u8, ch) catch null;
+            } else {
+                if (ct.last_channel) |x| self.gpa.free(x);
+                ct.last_channel = self.gpa.dupe(u8, ch) catch null;
+                accounts.saveArquivo(self, ct);
+            }
+        };
         config.save(self.gpa, self.io, &self.paths, self.cfg) catch |e| std.log.warn("salvar config: {s}", .{@errorName(e)});
     }
 
@@ -576,8 +585,15 @@ pub const App = struct {
     }
 
     pub fn setNotice(self: *App, comptime fmt: []const u8, args: anytype, err: bool) void {
-        const s = std.fmt.bufPrint(&self.notice.text, fmt, args) catch self.notice.text[0..0];
-        self.notice.len = s.len;
+        // aviso de uma conta fora da tela: diz de qual
+        var pre: usize = 0;
+        if (self.bg) {
+            const who = if (self.store.me()) |u| u.username else "outra conta";
+            const p = std.fmt.bufPrint(&self.notice.text, "[{s}] ", .{who[0..@min(who.len, 40)]}) catch self.notice.text[0..0];
+            pre = p.len;
+        }
+        const s = std.fmt.bufPrint(self.notice.text[pre..], fmt, args) catch self.notice.text[pre..pre];
+        self.notice.len = pre + s.len;
         self.notice.err = err;
         self.notice.at = sys.monoMs();
         self.dirty = true;
@@ -847,6 +863,15 @@ pub const App = struct {
 
     /// Devolve true se o app ficou com o evento (não destruir).
     fn applyEvent(self: *App, e: *ev.Event) bool {
+        // evento de uma conta que não está na tela (o Discover é da janela)
+        if (e.conta) |slot| if (slot != self.cur.slot) switch (e.kind) {
+            .discover_data, .discover_failed => {},
+            else => {
+                const ct = (if (slot < accounts.max) self.contas[slot] else null) orelse return false;
+                accounts.applyBackground(self, ct, e);
+                return false;
+            },
+        };
         switch (e.kind) {
             .discover_data => |d| {
                 const i = @backingInt(d.kind);
@@ -867,8 +892,14 @@ pub const App = struct {
         return false;
     }
 
-    fn applyEventInner(self: *App, e: *ev.Event) void {
+    pub fn applyEventInner(self: *App, e: *ev.Event) void {
         const now = sys.nowMs();
+        // conta fora da tela: só o que é dela (nada de call, diálogos ou
+        // coisas que a pessoa pediu na outra conta e já deixou para trás)
+        if (self.bg) switch (e.kind) {
+            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .bans_data, .invites_data, .profile, .screen_source => return,
+            else => {},
+        };
         switch (e.kind) {
             .root_config => |rc| {
                 if (self.root_ws) |x| self.gpa.free(x);
@@ -887,7 +918,8 @@ pub const App = struct {
                         self.gpa.free(url);
                     };
                 };
-                if (self.autumn_url) |u| self.media.start(self.sink(), u);
+                // a mídia é da janela: segue o Autumn da conta na tela
+                if (!self.bg) if (self.autumn_url) |u| self.media.useAutumn(self.sink(), u);
                 if (self.autumn_url) |u| {
                     const j = self.worker.newJob() catch return;
                     j.kind = .{ .set_autumn = j.alloc().dupe(u8, u) catch return };
@@ -901,14 +933,17 @@ pub const App = struct {
             },
             .login_ok => |s| {
                 self.login_busy = false;
-                config.saveSession(self.gpa, self.io, &self.paths, s) catch |err| {
+                config.saveSession(self.gpa, self.io, self.cur.dir, s) catch |err| {
                     self.setNotice("não consegui salvar a sessão: {s}", .{@errorName(err)}, true);
                 };
+                accounts.saveArquivo(self, self.cur);
                 if (self.session) |*old| old.deinit();
-                self.session = config.loadSession(self.gpa, self.io, &self.paths);
+                self.session = config.loadSession(self.gpa, self.io, self.cur.dir);
                 for (self.login_fields[2..]) |*f| f.wipe();
-                const a = self.cfg_arena.allocator();
-                self.cfg.email = a.dupe(u8, self.login_fields[1].slice()) catch null;
+                if (self.cur.slot == 0) {
+                    const a = self.cfg_arena.allocator();
+                    self.cfg.email = a.dupe(u8, self.login_fields[1].slice()) catch null;
+                }
                 self.startSession(s.token, s.user_id);
             },
             .login_mfa => |m| {
@@ -945,7 +980,7 @@ pub const App = struct {
             },
             .history => |h| {
                 self.store.apply(&e.kind, now) catch {};
-                if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel) and h.before == null) self.ack();
+                if (!self.bg) if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel) and h.before == null) self.ack();
             },
             .message => |m| {
                 const mentioned = blk: {
@@ -953,7 +988,8 @@ pub const App = struct {
                     break :blk false;
                 };
                 self.store.apply(&e.kind, now) catch {};
-                const here = if (self.sel_channel) |ch| std.mem.eql(u8, ch, m.channel) else false;
+                // conta fora da tela: nada está "aqui" (não marca como lido)
+                const here = !self.bg and if (self.sel_channel) |ch| std.mem.eql(u8, ch, m.channel) else false;
                 if (here and self.focused_window) self.ack();
                 if (mentioned and (!here or !self.focused_window) and self.cfg.flash_on_mention) {
                     _ = c.SDL_FlashWindow(self.window, c.SDL_FLASH_UNTIL_FOCUSED);
@@ -1068,7 +1104,7 @@ pub const App = struct {
                     _ = c.SDL_SetClipboardText(&zb);
                 }
                 // no stoat.chat o link curto é stt.gg/CÓDIGO
-                if (std.mem.find(u8, self.cfg.instance, "stoat.chat") != null)
+                if (std.mem.find(u8, self.cur.instance, "stoat.chat") != null)
                     self.setNotice("convite criado e copiado: stt.gg/{s}", .{code}, false)
                 else
                     self.setNotice("convite criado e copiado: {s}", .{code}, false);
@@ -1132,7 +1168,7 @@ pub const App = struct {
             return;
         };
         if (gone(self, sel)) {
-            if (self.watching_self or self.watching != null) self.stopWatching();
+            if (!self.bg and (self.watching_self or self.watching != null)) self.stopWatching();
             self.focus = .servers;
             self.selectServer(null);
             // sem DMs para abrir: não deixa o canal órfão na tela
@@ -1154,7 +1190,7 @@ pub const App = struct {
 
     fn startSession(self: *App, token: []const u8, user_id: []const u8) void {
         self.store.setSelf(user_id) catch {};
-        for ([_]*Worker{ &self.worker, &self.bulk }) |w| {
+        for ([_]*Worker{ self.worker, self.bulk }) |w| {
             const j = w.newJob() catch return;
             j.kind = .{ .set_token = j.alloc().dupe(u8, token) catch return };
             w.submit(j);
@@ -1166,7 +1202,7 @@ pub const App = struct {
         }
         const ws = self.root_ws orelse return;
         const b = self.gpa.create(Bonfire) catch return;
-        b.init(self.gpa, self.io, self.sink()) catch {
+        b.init(self.gpa, self.io, self.cur.sink()) catch {
             self.gpa.destroy(b);
             return;
         };
@@ -1179,13 +1215,13 @@ pub const App = struct {
     }
 
     fn logoutLocal(self: *App) void {
-        self.leaveVoice();
+        if (!self.bg) self.leaveVoice();
         if (self.bonfire) |b| {
             b.shutdown();
             self.gpa.destroy(b);
             self.bonfire = null;
         }
-        config.deleteSession(self.io, &self.paths);
+        config.deleteSession(self.io, self.cur.dir);
         if (self.session) |*s| s.deinit();
         self.session = null;
         self.submitSimple(.{ .set_token = null });
@@ -1277,19 +1313,56 @@ pub const App = struct {
         if (self.focus == .voice_panel and ch.kind() != .voice) self.focus = .input;
         if (ch.hasChat()) {
             const cm = self.store.channelMessages(id) catch return;
-            if (!cm.loaded) self.requestHistory(id, null) else self.ack();
+            if (!cm.loaded) self.requestHistory(id, null) else if (!self.bg) self.ack();
         }
-        c.SDL_SetWindowTitle(self.window, self.titleZ());
+        if (!self.bg) c.SDL_SetWindowTitle(self.window, self.titleZ());
         self.dirty = true;
     }
 
     fn titleZ(self: *App) [*:0]const u8 {
-        const ch = self.currentChannel() orelse return "toca";
-        const b = self.fa().allocSentinel(u8, 0, 0) catch return "toca";
-        _ = b;
+        // com mais de uma conta, o título diz qual (janelas lado a lado)
+        const who: ?[]const u8 = if (accounts.count(self) > 1) (if (self.store.me()) |u| u.username else null) else null;
+        const ch = self.currentChannel() orelse {
+            const w = who orelse return "toca";
+            const s = std.fmt.allocPrintSentinel(self.fa(), "toca — {s}", .{w}, 0) catch return "toca";
+            return s.ptr;
+        };
         const name = self.store.channelName(ch);
-        const s = std.fmt.allocPrintSentinel(self.fa(), "toca — {s}", .{name}, 0) catch return "toca";
+        const s = (if (who) |w|
+            std.fmt.allocPrintSentinel(self.fa(), "toca — {s} — {s}", .{ name, w }, 0)
+        else
+            std.fmt.allocPrintSentinel(self.fa(), "toca — {s}", .{name}, 0)) catch return "toca";
         return s.ptr;
+    }
+
+    // ================================================================ contas
+
+    /// `toca --conta N`: começa na conta N (se ela existe).
+    pub fn startOnAccount(self: *App, slot: u8) void {
+        const ct = (if (slot < accounts.max) self.contas[slot] else null) orelse {
+            return self.setNotice("a conta {d} não existe (Alt+A lista as contas)", .{slot}, true);
+        };
+        accounts.switchTo(self, ct);
+    }
+
+    /// Antes de trocar de conta: a call, a transmissão assistida e os
+    /// diálogos são da conta que sai.
+    pub fn beforeAccountSwitch(self: *App) void {
+        if (self.voice != null or self.voice_channel != null) {
+            self.leaveVoice();
+            self.setNotice("saí da call: ela era da outra conta", .{}, false);
+        }
+        if (self.watching_self or self.watching != null) self.stopWatching();
+        self.closeOverlay();
+        self.dropStaged();
+        self.stopTyping();
+    }
+
+    pub fn afterAccountSwitch(self: *App) void {
+        if (self.autumn_url) |u| self.media.useAutumn(self.sink(), u);
+        if (self.screen == .main) self.ack();
+        c.SDL_SetWindowTitle(self.window, self.titleZ());
+        self.dirty = true;
     }
 
     /// Lista "plana" de canais navegáveis do contexto atual.
@@ -2422,6 +2495,11 @@ pub const App = struct {
                 self.submitSimple(.{ .logout = {} });
                 self.logoutLocal();
             },
+            .remove_account => |slot| {
+                self.closeOverlay();
+                if (slot < accounts.max) if (self.contas[slot]) |ct| accounts.remove(self, ct);
+                return;
+            },
             .delete_preset => |i| {
                 self.library.delete(i) catch |err| self.setNotice("não apagou: {s}", .{@errorName(err)}, true);
                 self.closeOverlay();
@@ -2552,6 +2630,11 @@ pub const App = struct {
             if (h != null and h.? == .menu_item) return servermenu.click(self, h.?.menu_item);
             return self.closeOverlay();
         }
+        if (self.overlay == .accounts) {
+            const h = self.hitAt(cell.x, cell.y);
+            if (h != null and h.? == .menu_item) return accounts_view.click(self, h.?.menu_item);
+            return self.closeOverlay();
+        }
         if (self.overlay == .server_settings) {
             const h = self.hitAt(cell.x, cell.y) orelse return;
             if (h == .list_item) serversettings.click(self, h.list_item);
@@ -2624,6 +2707,7 @@ pub const App = struct {
                 self.openProfile(dup);
             },
             .call_button => |b| callview.press(self, b),
+            .accounts => accounts_view.open(self),
             .menu_item => {},
         }
     }
@@ -2673,6 +2757,14 @@ pub const App = struct {
             self.running = false;
             self.quit_reason = "Ctrl+Q";
             return;
+        }
+        // Alt+A: contas (no boot/login, sem a lista por cima, só alterna)
+        if (alt and !ctrl and key == c.SDLK_a) {
+            if (self.screen == .main and self.overlay != .accounts) {
+                self.closeOverlay();
+                return accounts_view.open(self);
+            }
+            if (self.screen != .main) return accounts.cycle(self);
         }
         switch (self.screen) {
             .boot => return,
@@ -2806,6 +2898,7 @@ pub const App = struct {
                 .user_menu => callview.onText(self, txt),
                 .moderate => moderation.onText(self, txt),
                 .server_settings => serversettings.onText(self, txt),
+                .accounts => accounts_view.onText(self, txt),
                 else => {},
             }
             return;
@@ -2933,6 +3026,10 @@ pub const App = struct {
                 self.login_fields[3].wipe();
                 self.login_sel = 2;
                 self.login_error_len = 0;
+            } else if (self.cur.slot != 0 and self.session == null and !self.login_busy) {
+                // desistiu de adicionar a conta
+                accounts.remove(self, self.cur);
+                self.setNotice("desisti de adicionar a conta", .{}, false);
             },
             else => if (ctrl and key == c.SDLK_v) self.paste(f) else if (ctrl and key == c.SDLK_u) f.killToStart(),
         }
@@ -2941,13 +3038,13 @@ pub const App = struct {
     fn submitLogin(self: *App) void {
         if (self.login_busy) return;
         const instance = std.mem.trim(u8, self.login_fields[0].slice(), " ");
-        if (!std.mem.eql(u8, instance, std.mem.trimEnd(u8, self.cfg.instance, "/"))) {
-            // trocar de instância exige reiniciar (a URL vai no construtor do cliente)
-            const a = self.cfg_arena.allocator();
-            self.cfg.instance = a.dupe(u8, instance) catch return;
-            config.save(self.gpa, self.io, &self.paths, self.cfg) catch {};
-            self.setLoginError("instância salva — reinicie o toca para usar a nova URL");
-            return;
+        if (!std.mem.eql(u8, instance, std.mem.trimEnd(u8, self.cur.instance, "/"))) {
+            // outra instância: os clientes HTTP da conta são recriados para ela
+            if (instance.len == 0 or instance.len > 512) return self.setLoginError("URL da instância inválida");
+            accounts.setInstance(self, self.cur, instance) catch |err| {
+                var eb: [96]u8 = undefined;
+                return self.setLoginError(std.fmt.bufPrint(&eb, "não troquei de instância: {s}", .{@errorName(err)}) catch "erro");
+            };
         }
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
@@ -2997,6 +3094,7 @@ pub const App = struct {
             .moderate => moderation.onKey(self, key, ctrl),
             .server_menu => servermenu.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
+            .accounts => accounts_view.onKey(self, key),
             .prompt => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
                 c.SDLK_TAB => if (self.prompt != null and self.prompt.? == .attach_file) self.completeAttachPath(),
@@ -3030,6 +3128,8 @@ pub const App = struct {
     pub const Command = enum {
         theme_editor,
         audio_settings,
+        accounts,
+        add_account,
         toggle_members,
         toggle_servers,
         density,
@@ -3078,6 +3178,8 @@ pub const App = struct {
                 .mark_read => "Marcar canal como lido",
                 .help => "Atalhos de teclado",
                 .logout => "Sair da conta (logout)",
+                .accounts => "Contas: trocar ou abrir noutra janela (Alt+A)",
+                .add_account => "Adicionar outra conta",
                 .quit => "Fechar o toca",
             };
         }
@@ -3111,6 +3213,8 @@ pub const App = struct {
             },
             .mark_read => self.ack(),
             .help => self.openOverlay(.help),
+            .accounts => accounts_view.open(self),
+            .add_account => accounts.add(self),
             .logout => self.openConfirm(.{ .logout = {} }, "Sair da conta? A sessão salva será apagada.", .{}),
             .quit => {
                 self.running = false;
