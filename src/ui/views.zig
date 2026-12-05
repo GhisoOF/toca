@@ -48,6 +48,9 @@ pub fn draw(app: *App) void {
         .profile => drawProfile(app),
         .audio => @import("audio_settings.zig").draw(app),
         .user_menu => @import("callview.zig").draw(app),
+        .moderate => @import("moderation.zig").draw(app),
+        .server_menu => @import("servermenu.zig").draw(app),
+        .server_settings => @import("serversettings.zig").draw(app),
         .discover => {
             var area = app.grid.bounds();
             if (app.theme.layout.statusbar) _ = area.takeBottom(1);

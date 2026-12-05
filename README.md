@@ -74,6 +74,14 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cargo acima do da pessoa; nunca no dono nem em si): castigar (60 s a 1 semana) ou tirar
   o castigo, expulsar, banir (motivo opcional e apagar as mensagens da última hora até 7
   dias). Quem é expulso/banido sai da call e volta para as mensagens diretas, com aviso
+- **menu do servidor** (botão direito no ícone do servidor), como o do cliente oficial,
+  só com o que você pode usar: marcar como lido, criar convite (copiado para a área de
+  transferência), configurações, copiar ID e **sair do servidor** (com "não avisar os
+  outros"; o dono não sai — no Stoat ele só pode apagar o servidor)
+- **configurações do servidor**: visão geral (nome, dono, membros, descrição e o que você
+  pode fazer), **convites** (quem criou, canal, usos; `Enter` duas vezes revoga, `c` copia
+  o código — precisa de "Gerenciar servidor") e **banimentos** (com o motivo; `Enter` duas
+  vezes desbane — precisa de "Banir membros")
 - **assistir transmissões de tela**: o cartão de quem transmite mostra "▶ transmitindo";
   no menu dela, "Assistir transmissão" (precisa estar na call). O vídeo aparece na tela
   da call, em cima dos cartões, com nome, resolução e fps; `F` alterna tela cheia (some
@@ -287,6 +295,25 @@ toca --members-check [servidor]         # baixa a lista de membros (padrão: ser
 toca --video-check                      # decodifica vídeo VP8 de teste no processo isolado e mede o tempo
 toca --screen-check                     # captura a tela (portal no Wayland, XShm no X11) e codifica 720p30 por 5 s
 ```
+
+### Stoat de verdade, local (sem tocar no stoat.chat)
+
+Para testar de ponta a ponta (voz, transmissão, moderação, menu do servidor) com várias
+contas, sobe-se o [self-hosted](https://github.com/stoatchat/self-hosted) oficial em Docker
+**só em localhost** (o toca aceita `http`/`ws` apenas para localhost):
+
+- compose do self-hosted sem `web`/`pushd`/`gifbox`, portas presas a `127.0.0.1`
+  (Caddy em `:8880`, LiveKit `7881` e `50000-50100/udp`), `restart: on-failure` (não sobe
+  sozinho no boot); `Revolt.toml` com hosts `http://localhost:8880/…` e
+  `ws://localhost:8880/{ws,livekit}`; `livekit.yml` com `node_ip: 127.0.0.1`
+- `python3 tests/stoat_local.py setup` cria as contas `dono`, `mod` (cargo Moderação com
+  expulsar/banir/castigar), `alvo` e `visita`, o servidor "Toca Local" (texto, voz, cargo,
+  convite) e um servidor da `visita` (para testar "Sair"); cada conta ganha um HOME de teste
+  já logado: `HOME=~/stoat-local/toca/home-dono XDG_CONFIG_HOME= XDG_DATA_HOME= toca`
+- `python3 tests/stoat_local.py readmitir alvo` desbane e põe a conta de volta
+- dois tocas em Xvfb diferentes (`:99`, `:98`) com `SDL_AUDIODRIVER=dummy` fazem call,
+  transmissão e moderação entre si; `toca --voice-check "Sala de voz"` com o HOME de uma
+  conta usa tom sintético (não abre o áudio do PC)
 
 ## Testar a voz (sem servidor próprio)
 

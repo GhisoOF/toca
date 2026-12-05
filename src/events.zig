@@ -69,6 +69,11 @@ pub const Kind = union(enum) {
     member_update: struct { id: model.MemberId, data: PartialMember, clear: []const []const u8 },
     member_join: model.MemberId,
     /// `reason`: "Leave", "Kick" ou "Ban" (vazio em servidores antigos)
+    /// configurações do servidor (ui/serversettings.zig)
+    bans_data: struct { server: []const u8, data: model.BanList },
+    invites_data: struct { server: []const u8, data: []const model.ServerInvite },
+    /// convite criado pelo menu do servidor (a área de transferência é na thread principal)
+    invite_created: []const u8,
     member_leave: struct { server: []const u8, user: []const u8, reason: []const u8 = "" },
     role_update: struct { server: []const u8, role_id: []const u8, data: PartialRole },
     role_delete: struct { server: []const u8, role_id: []const u8 },

@@ -16,6 +16,8 @@ const model = @import("net/model.zig");
 const deep = @import("util/deep.zig");
 const demovideo = @import("ui/demovideo.zig");
 const moderation = @import("ui/moderation.zig");
+const servermenu = @import("ui/servermenu.zig");
+const serversettings = @import("ui/serversettings.zig");
 /// "sid" da prévia da própria tela (não é trilha do LiveKit)
 const self_preview_sid = "\x00eu";
 const capture = @import("capture/capture.zig");
@@ -71,7 +73,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -270,6 +272,9 @@ pub const App = struct {
     /// assistindo a prévia da própria transmissão (watching fica null)
     /// diálogo de moderação / sair do servidor (ui/moderation.zig)
     moder: moderation.State = .{},
+    /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
+    smenu: servermenu.Menu = .{},
+    sset: serversettings.State = .{},
     watching_self: bool = false,
     /// vídeo ocupando o chat inteiro (f na tela da call)
     video_full: bool = false,
@@ -406,6 +411,7 @@ pub const App = struct {
 
     pub fn destroy(self: *App) void {
         const g = self.gpa;
+        self.sset.deinit();
         self.leaveVoice();
         if (self.screen_thread) |t| t.join(); // leaveVoice já pediu para desistir
         self.screen_thread = null;
@@ -1048,12 +1054,58 @@ pub const App = struct {
                     }
                 }
             },
+            .bans_data => |d| serversettings.onBans(self, d.server, d.data),
+            .invites_data => |d| serversettings.onInvites(self, d.server, d.data),
+            .invite_created => |code| {
+                var zb: [64]u8 = undefined;
+                if (code.len < zb.len) {
+                    @memcpy(zb[0..code.len], code);
+                    zb[code.len] = 0;
+                    _ = c.SDL_SetClipboardText(&zb);
+                }
+                // no stoat.chat o link curto é stt.gg/CÓDIGO
+                if (std.mem.find(u8, self.cfg.instance, "stoat.chat") != null)
+                    self.setNotice("convite criado e copiado: stt.gg/{s}", .{code}, false)
+                else
+                    self.setNotice("convite criado e copiado: {s}", .{code}, false);
+            },
             .server_delete, .server_create => {
                 self.store.apply(&e.kind, now) catch {};
                 self.fixServerSelection();
             },
             else => self.store.apply(&e.kind, now) catch {},
         }
+    }
+
+    /// Menu do servidor: marca todos os canais como lidos (local + PUT ack).
+    pub fn markServerRead(self: *App, server_id: []const u8) void {
+        const sv = self.store.server(server_id) orelse return;
+        for (sv.channels) |cid| if (self.store.channels.get(cid)) |ch| {
+            if (ch.last_message_id) |last| self.store.markRead(cid, last) catch {};
+        };
+        const j = self.worker.newJob() catch return;
+        j.kind = .{ .ack_server = j.alloc().dupe(u8, server_id) catch return };
+        self.worker.submit(j);
+        self.setNotice("servidor marcado como lido", .{}, false);
+    }
+
+    /// Menu do servidor: convite para o primeiro canal de texto (como o for-web).
+    pub fn createServerInvite(self: *App, server_id: []const u8) void {
+        const sv = self.store.server(server_id) orelse return;
+        var tmp = std.heap.ArenaAllocator.init(self.gpa);
+        defer tmp.deinit();
+        const rows = self.store.serverChannelRows(tmp.allocator(), sv) catch return;
+        for (rows) |r| switch (r) {
+            .channel => |ch| if (ch.kind() == .text) {
+                const j = self.worker.newJob() catch return;
+                j.kind = .{ .create_invite = j.alloc().dupe(u8, ch._id) catch return };
+                self.worker.submit(j);
+                self.setNotice("criando convite para #{s}…", .{self.store.channelName(ch)}, false);
+                return;
+            },
+            else => {},
+        };
+        self.setNotice("o servidor não tem canal de texto para o convite", .{}, true);
     }
 
     /// A lista de servidores mudou (saí, fui expulso/banido, servidor apagado
@@ -2450,9 +2502,23 @@ pub const App = struct {
             if (h != null and h.? == .menu_item) return callview.click(self, h.?.menu_item, cell.x);
             return self.closeOverlay();
         }
+        if (self.overlay == .server_menu) {
+            const h = self.hitAt(cell.x, cell.y);
+            if (h != null and h.? == .menu_item) return servermenu.click(self, h.?.menu_item);
+            return self.closeOverlay();
+        }
+        if (self.overlay == .server_settings) {
+            const h = self.hitAt(cell.x, cell.y) orelse return;
+            if (h == .list_item) serversettings.click(self, h.list_item);
+            return;
+        }
         const hit = self.hitAt(cell.x, cell.y) orelse return;
         switch (hit) {
             .server => |s| {
+                // botão direito no ícone: menu do servidor (como no for-web)
+                if (right) if (s) |i| if (i < self.store.servers.items.len) {
+                    return servermenu.open(self, self.store.servers.items[i]._id, cell.x + 1, cell.y);
+                };
                 self.focus = .servers;
                 self.selectServer(s);
             },
@@ -2693,6 +2759,7 @@ pub const App = struct {
                 .help => self.closeOverlay(),
                 .user_menu => callview.onText(self, txt),
                 .moderate => moderation.onText(self, txt),
+                .server_settings => serversettings.onText(self, txt),
                 else => {},
             }
             return;
@@ -2882,6 +2949,8 @@ pub const App = struct {
             .audio => audio_settings.onKey(self, key),
             .user_menu => callview.onKey(self, key),
             .moderate => moderation.onKey(self, key, ctrl),
+            .server_menu => servermenu.onKey(self, key),
+            .server_settings => serversettings.onKey(self, key),
             .prompt => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
                 c.SDLK_TAB => if (self.prompt != null and self.prompt.? == .attach_file) self.completeAttachPath(),

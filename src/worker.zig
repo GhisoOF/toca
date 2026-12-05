@@ -41,6 +41,9 @@ pub const Job = struct {
         /// moderação (o resultado volta como aviso; o estado chega pelo Bonfire)
         moderate: struct { op: ModOp, server: []const u8, user: []const u8, name: []const u8 = "", reason: ?[]const u8 = null, seconds: u32 = 0 },
         leave_server: struct { server: []const u8, name: []const u8 = "", silent: bool },
+        server_admin: struct { op: AdminOp, server: []const u8, arg: []const u8 = "" },
+        ack_server: []const u8,
+        create_invite: []const u8,
         set_token: ?[]u8,
         set_autumn: []const u8,
     };
@@ -51,6 +54,7 @@ pub const Job = struct {
 };
 
 pub const ModOp = enum { kick, ban, timeout, untimeout };
+pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
 
 /// Erro do servidor numa ação de moderação, em português.
 fn modError(err: anyerror) []const u8 {
@@ -237,6 +241,46 @@ pub const Worker = struct {
                 };
                 self.notice(std.fmt.allocPrint(a, "{s}: {s}", .{ m.name, done }) catch done, "", false);
                 return;
+            },
+            .server_admin => |x| {
+                switch (x.op) {
+                    .unban => api.unban(a, x.server, x.arg) catch |err| {
+                        self.notice("não deu para desbanir", modError(err), true);
+                        return;
+                    },
+                    .revoke_invite => api.deleteInvite(a, x.arg) catch |err| {
+                        self.notice("não deu para revogar o convite", modError(err), true);
+                        return;
+                    },
+                    else => {},
+                }
+                if (x.op == .unban) self.notice("desbanido(a): pode voltar com um convite", "", false);
+                if (x.op == .revoke_invite) self.notice("convite revogado", "", false);
+                // depois de mudar, devolve a lista atualizada
+                if (x.op == .fetch_bans or x.op == .unban) {
+                    const list = api.fetchBans(a, x.server) catch |err| {
+                        self.notice("banimentos", modError(err), true);
+                        return;
+                    };
+                    e.kind = .{ .bans_data = .{ .server = try a.dupe(u8, x.server), .data = list } };
+                } else {
+                    const list = api.fetchInvites(a, x.server) catch |err| {
+                        self.notice("convites", modError(err), true);
+                        return;
+                    };
+                    e.kind = .{ .invites_data = .{ .server = try a.dupe(u8, x.server), .data = list } };
+                }
+            },
+            .ack_server => |sid| {
+                api.ackServer(a, sid) catch |err| self.notice("marcar como lido", modError(err), true);
+                return;
+            },
+            .create_invite => |ch| {
+                const code = api.createInvite(a, ch) catch |err| {
+                    self.notice("não deu para criar o convite", modError(err), true);
+                    return;
+                };
+                e.kind = .{ .invite_created = try a.dupe(u8, code) };
             },
             .leave_server => |l| {
                 api.leaveServer(a, l.server, l.silent) catch |err| {
