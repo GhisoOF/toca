@@ -31,6 +31,7 @@ pub fn build(b: *std.Build) void {
     exe_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
     // PipeWire da transmissão no Wayland (macros SPA: em C)
     exe_mod.addCSourceFile(.{ .file = b.path("src/capture/pw_shim.c"), .flags = &.{ "-std=c11", "-D_GNU_SOURCE" } });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/capture/v4l2_shim.c"), .flags = &.{ "-std=c11", "-D_GNU_SOURCE" } });
 
     const opts = b.addOptions();
     opts.addOption(bool, "lean_alloc", b.option(bool, "lean-alloc", "usa malloc da libc em vez do allocator seguro do std (menos RAM)") orelse false);
@@ -78,6 +79,7 @@ pub fn build(b: *std.Build) void {
     vloop_mod.linkSystemLibrary("datachannel", .{ .use_pkg_config = .no });
     // PipeWire da transmissão no Wayland (macros SPA: em C)
     vloop_mod.addCSourceFile(.{ .file = b.path("src/capture/pw_shim.c"), .flags = &.{ "-std=c11", "-D_GNU_SOURCE" } });
+    vloop_mod.addCSourceFile(.{ .file = b.path("src/capture/v4l2_shim.c"), .flags = &.{ "-std=c11", "-D_GNU_SOURCE" } });
     voice_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "video-loopback", .root_module = vloop_mod }), .{}).step);
     const pc_mod = b.createModule(.{ .root_source_file = b.path("tests/proto_check.zig"), .target = target, .optimize = optimize, .link_libc = true });
     pc_mod.addImport("toca", lib_mod);
@@ -99,6 +101,7 @@ pub fn build(b: *std.Build) void {
     test_mod.addImport("c", c_mod);
     for (libs) |l| test_mod.linkSystemLibrary(l, .{});
     test_mod.addCSourceFile(.{ .file = b.path("src/capture/pw_shim.c"), .flags = &.{ "-std=c11", "-D_GNU_SOURCE" } });
+    test_mod.addCSourceFile(.{ .file = b.path("src/capture/v4l2_shim.c"), .flags = &.{ "-std=c11", "-D_GNU_SOURCE" } });
     const tests = b.addTest(.{ .root_module = test_mod });
     b.step("test", "Testes unitários").dependOn(&b.addRunArtifact(tests).step);
 }

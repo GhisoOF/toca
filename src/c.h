@@ -37,3 +37,8 @@ struct toca_pw *toca_pw_open(int fd, uint32_t node_id);
 int toca_pw_grab(struct toca_pw *p, uint8_t *dst, size_t cap, size_t *need, uint32_t *w, uint32_t *h, uint32_t *stride, int *rgb);
 size_t toca_pw_frame_size(struct toca_pw *p);
 void toca_pw_close(struct toca_pw *p);
+/* webcam: V4L2 (capture/v4l2_shim.c) */
+struct toca_v4l2;
+struct toca_v4l2 *toca_v4l2_open(const char *dev, uint32_t want_w, uint32_t want_h, uint32_t fps, uint32_t *w, uint32_t *h, int *mjpeg);
+int toca_v4l2_grab(struct toca_v4l2 *p, uint8_t *dst, size_t cap, size_t *len);
+void toca_v4l2_close(struct toca_v4l2 *p);

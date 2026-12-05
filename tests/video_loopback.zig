@@ -152,7 +152,7 @@ fn onPli(_: c_int, _: ?*anyopaque) callconv(.c) void {
 /// Transmite a tela do X11 por ~3 s pelo Publisher e confere o lado B.
 fn screenTest(gpa: std.mem.Allocator, tr: c_int) !void {
     const src = toca.x11.X11.open(gpa) catch |e| return fail("captura X11: {s} (DISPLAY certo? Xvfb com MIT-SHM?)", .{@errorName(e)});
-    const p = try toca.screen.Publisher.create(gpa, src);
+    const p = try toca.screen.Publisher.create(gpa, src, false);
     g_pub = p;
     p.tr.store(tr, .release);
     p.preview_on.store(true, .release);

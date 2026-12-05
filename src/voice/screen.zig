@@ -21,6 +21,8 @@ pub const fps = 30;
 const repeat_us = 1_000_000;
 /// ScreenSharePresets.h720fps30 do livekit-client
 pub const kbps = 2000;
+/// VideoPresets.h720 do livekit-client (câmera)
+pub const camera_kbps = 1700;
 
 /// Tamanho codificado: cabe em 1280×720, mesma proporção, par, sem aumentar.
 pub fn fit(sw: u32, sh: u32) [2]u16 {
@@ -57,10 +59,12 @@ pub const Publisher = struct {
     /// prévia para a própria tela da call (só copia quando o app liga)
     preview: video.Preview = .{},
     preview_on: std.atomic.Value(bool) = .init(false),
+    /// fonte é a câmera: codificação normal (não a de conteúdo de tela)
+    camera: bool = false,
 
-    pub fn create(gpa: std.mem.Allocator, src: capture.Source) !*Publisher {
+    pub fn create(gpa: std.mem.Allocator, src: capture.Source, camera: bool) !*Publisher {
         const p = try gpa.create(Publisher);
-        p.* = .{ .gpa = gpa, .src = src };
+        p.* = .{ .gpa = gpa, .src = src, .camera = camera };
         p.thread = std.Thread.spawn(.{}, run, .{p}) catch |e| {
             gpa.destroy(p);
             return e;
@@ -100,7 +104,7 @@ pub const Publisher = struct {
         const a = p.gpa;
         var frame: capture.Owned = .{};
         defer frame.deinit(a);
-        var enc: vp8.Encoder = .{ .w = 0, .h = 0, .threads = 4, .screen = true };
+        var enc: vp8.Encoder = .{ .w = 0, .h = 0, .threads = 4, .screen = !p.camera };
         var have_enc = false;
         defer if (have_enc) enc.deinit();
         var out: std.ArrayList(u8) = .empty;
@@ -136,7 +140,7 @@ pub const Publisher = struct {
             }
             if (got and frame.w != 0 and !have_enc) {
                 const wh = fit(frame.w, frame.h);
-                try enc.init(wh[0], wh[1], fps, kbps);
+                try enc.init(wh[0], wh[1], fps, if (p.camera) camera_kbps else kbps);
                 have_enc = true;
                 p.enc_w.store(wh[0], .release);
                 p.enc_h.store(wh[1], .release);
@@ -219,16 +223,21 @@ test "tamanho codificado da tela" {
     try std.testing.expectEqual([2]u16{ 1152, 720 }, fit(1280, 800));
 }
 
-/// `toca --screen-check`: abre a captura da sessão (portal ou X11), codifica
-/// 720p30 por 5 s sem mandar para lugar nenhum e mostra o resultado.
-pub fn selfCheck(gpa: std.mem.Allocator, wayland: bool) !void {
-    std.debug.print("· captura: {s}{s}\n", .{ if (wayland) "Wayland (portal ScreenCast + PipeWire)" else "X11 (MIT-SHM)", if (wayland) " — escolha a tela ou janela no seletor" else "" });
-    const src = capture.open(gpa, wayland, null) catch |e| {
+/// `toca --screen-check` / `--camera-check`: abre a captura da sessão (portal
+/// ou X11) ou a webcam, codifica 720p30 por 5 s sem mandar para lugar nenhum
+/// e mostra o resultado.
+pub fn selfCheck(gpa: std.mem.Allocator, wayland: bool, camera: bool) !void {
+    if (camera) {
+        std.debug.print("· captura: webcam (V4L2, /dev/video*)\n", .{});
+    } else {
+        std.debug.print("· captura: {s}{s}\n", .{ if (wayland) "Wayland (portal ScreenCast + PipeWire)" else "X11 (MIT-SHM)", if (wayland) " — escolha a tela ou janela no seletor" else "" });
+    }
+    const src = (if (camera) @import("../capture/camera.zig").Camera.open(gpa, null) else capture.open(gpa, wayland, null)) catch |e| {
         std.debug.print("✗ não abriu a captura: {s}\n", .{@errorName(e)});
         return e;
     };
     std.debug.print("✓ captura aberta ({s})\n", .{src.name});
-    const p = try Publisher.create(gpa, src);
+    const p = try Publisher.create(gpa, src, camera);
     defer p.destroy();
     // sem trilha: o publicador codifica e descarta; conta pelos quadros-chave pedidos
     var ts: std.c.timespec = .{ .sec = 5, .nsec = 0 };
@@ -241,5 +250,5 @@ pub fn selfCheck(gpa: std.mem.Allocator, wayland: bool) !void {
     }
     const cap = p.captured.load(.monotonic);
     std.debug.print("✓ codificando {d}×{d}: {d} quadros em 5 s, {d} KB\n", .{ w, h, p.encoded.load(.monotonic), p.enc_bytes.load(.monotonic) / 1024 });
-    std.debug.print("· {d} quadros novos da captura (~{d} fps){s}\n", .{ cap, cap / 5, if (wayland and cap < 100) " — o compositor só manda quando a tela muda; mexa em algo (ou rode um vídeo) para ver os 30 fps" else "" });
+    std.debug.print("· {d} quadros novos da captura (~{d} fps){s}\n", .{ cap, cap / 5, if (wayland and !camera and cap < 100) " — o compositor só manda quando a tela muda; mexa em algo (ou rode um vídeo) para ver os 30 fps" else "" });
 }

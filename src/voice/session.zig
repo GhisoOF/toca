@@ -511,7 +511,7 @@ pub const Session = struct {
             src.deinit();
             return error.AlreadySharing;
         }
-        const p = try screen_mod.Publisher.create(self.gpa, src);
+        const p = try screen_mod.Publisher.create(self.gpa, src, false);
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
         self.screen = p;
         self.screen_state = .sizing;
