@@ -204,6 +204,7 @@ pub const Session = struct {
     screen_mid_len: usize = 0,
     screen_n: u32 = 0,
     screen_tr: c_int = -1,
+    sizing_ticks: u32 = 0,
 
     /// transmissões assistidas: o app cria/destrói (thread principal); as
     /// threads da libdatachannel procuram por trilha com `vlock`
@@ -560,7 +561,11 @@ pub const Session = struct {
                 const p = self.screen orelse return;
                 const w = p.enc_w.load(.acquire);
                 const h = p.enc_h.load(.acquire);
-                if (w == 0 or !self.published.load(.acquire)) return; // espera o 1º quadro e o microfone
+                if (w == 0 or !self.published.load(.acquire)) { // espera o 1º quadro e o microfone
+                    self.sizing_ticks +%= 1;
+                    if (self.sizing_ticks % 40 == 0) log.debug("tela: esperando (quadro {d}×{d}, microfone publicado: {})", .{ w, h, self.published.load(.acquire) });
+                    return;
+                }
                 self.announceScreen(p, w, h) catch |e| {
                     log.warn("não deu para publicar a tela: {s}", .{@errorName(e)});
                     p.failed.store(true, .release);
@@ -1100,6 +1105,7 @@ pub const Session = struct {
 
     /// Lista de vídeos de alguém para o app (e para o --voice-check).
     fn postVideos(self: *Session, identity: []const u8, tracks: []const model.VideoTrack) void {
+        if (tracks.len == 0) log.debug("vídeo de {s}: nenhum", .{identity});
         for (tracks) |t| log.debug("vídeo de {s}: {s} {s} {d}×{d}{s}{s}", .{ identity, t.sid, @tagName(t.source), t.width, t.height, if (t.muted) " (pausado)" else "", if (t.vp8) "" else " (codec sem suporte)" });
         self.last_video_count.store(@intCast(@min(tracks.len, 255)), .release);
         if (tracks.len > 0) {

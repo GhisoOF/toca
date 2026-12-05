@@ -165,7 +165,7 @@ pub const Ws = struct {
         const w = self.conn.writer();
         var hdr: [14]u8 = undefined;
         var n: usize = 2;
-        hdr[0] = 0x80 | @as(u8, @intFromEnum(op));
+        hdr[0] = 0x80 | @as(u8, @backingInt(op));
         if (data.len < 126) {
             hdr[1] = 0x80 | @as(u8, @intCast(data.len));
         } else if (data.len <= 0xffff) {
@@ -199,8 +199,9 @@ pub const Ws = struct {
         data: []const u8,
     };
 
-    /// Lê a próxima mensagem completa (texto ou binária). Responde pings
-    /// automaticamente. Bloqueia até chegar uma mensagem.
+    /// Lê a próxima mensagem completa (texto ou binária) ou um frame de
+    /// controle (ping/pong, `data` vazio; o ping já foi respondido). Bloqueia
+    /// só até o próximo frame — quem chama ignora o que não for dado.
     pub fn read(self: *Ws) !Message {
         const r = self.conn.reader();
         self.assembling.clearRetainingCapacity();
@@ -210,7 +211,7 @@ pub const Ws = struct {
             const b1 = try r.takeByte();
             const fin = (b0 & 0x80) != 0;
             if ((b0 & 0x70) != 0) return error.ProtocolError; // sem extensões
-            const op: Opcode = @enumFromInt(@as(u4, @intCast(b0 & 0x0f)));
+            const op: Opcode = @fromBackingInt(@intCast(@as(u4, @intCast(b0 & 0x0f))));
             if ((b1 & 0x80) != 0) return error.ProtocolError; // servidor não mascara
             var len: u64 = b1 & 0x7f;
             if (len == 126) {
@@ -232,6 +233,11 @@ pub const Ws = struct {
                         },
                         else => {},
                     }
+                    // Fora de uma mensagem fragmentada, devolve a vez: quem
+                    // chamou volta ao poll. Antes, um ping do servidor fazia o
+                    // read ficar bloqueado até a próxima mensagem de dados — a
+                    // voz parava de mandar pings/fila e não via o Alt+T.
+                    if (!have_start) return .{ .op = op, .data = &.{} };
                     continue;
                 },
                 .text, .binary => {
