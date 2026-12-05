@@ -467,43 +467,67 @@ fn drawAvatar(app: *App, x: i32, y: i32, uid: []const u8, sid: ?[]const u8, name
 fn drawBar(app: *App, r: Rect, here: bool) void {
     const g = &app.grid;
     const t = &app.theme;
-    const Btn = struct { b: Button, txt: []const u8, fg: Color, on: bool = false };
+    // `txt`: "Texto · Atalho"; `icon`: palavra curta quando nem o texto cabe;
+    // `extra`: tem atalho fácil e some primeiro se faltar espaço
+    const Btn = struct { b: Button, txt: []const u8, icon: []const u8, fg: Color, on: bool = false, extra: bool = false };
     var list: [10]Btn = undefined;
     var n: usize = 0;
     if (app.watchingAny()) {
-        list[n] = .{ .b = .stop_watch, .txt = " ■ Parar · X ", .fg = t.get(.accent) };
-        list[n + 1] = .{ .b = .full, .txt = " Tela cheia · F ", .fg = t.get(.accent) };
+        list[n] = .{ .b = .stop_watch, .txt = "■ Parar · X", .icon = "■ Parar", .fg = t.get(.accent) };
+        list[n + 1] = .{ .b = .full, .txt = "Tela cheia · F", .icon = "Cheia", .fg = t.get(.accent), .extra = true };
         n += 2;
     }
     if (here) {
-        list[n] = .{ .b = .mic, .txt = if (app.voice_muted) " × Desmutar · Ctrl+M " else " ◉ Mutar · Ctrl+M ", .fg = if (app.voice_muted) t.get(.@"error") else t.get(.foreground), .on = app.voice_muted };
-        list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) " Ouvir · Alt+D " else " Ensurdecer · Alt+D ", .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
+        list[n] = .{ .b = .mic, .txt = if (app.voice_muted) "× Desmutar · Ctrl+M" else "◉ Mutar · Ctrl+M", .icon = if (app.voice_muted) "× Mic" else "◉ Mic", .fg = if (app.voice_muted) t.get(.@"error") else t.get(.foreground), .on = app.voice_muted };
+        list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) "Ouvir · Alt+D" else "Ensurdecer · Alt+D", .icon = if (app.voice_deafened) "Ouvir" else "Surdo", .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
         const sharing = app.sharingScreen();
-        list[n + 2] = .{ .b = .share, .txt = if (sharing) " ■ Parar tela · Alt+T " else if (app.screenOpening()) " Escolhendo… " else " ▣ Transmitir tela · Alt+T ", .fg = t.get(.accent), .on = sharing };
+        list[n + 2] = .{ .b = .share, .txt = if (sharing) "■ Parar tela · Alt+T" else if (app.screenOpening()) "Escolhendo…" else "▣ Transmitir tela · Alt+T", .icon = if (sharing) "■ Tela" else "▣ Tela", .fg = t.get(.accent), .on = sharing };
         n += 3;
         // transmitindo: liga/desliga a prévia (lembrada no config.json)
         if (sharing) {
-            list[n] = .{ .b = .preview, .txt = if (app.cfg.screen_preview) " Prévia: ligada · P " else " Prévia: desligada · P ", .fg = t.get(.secondary_foreground), .on = app.cfg.screen_preview };
+            list[n] = .{ .b = .preview, .txt = if (app.cfg.screen_preview) "Prévia: ligada · P" else "Prévia: desligada · P", .icon = "Prévia", .fg = t.get(.secondary_foreground), .on = app.cfg.screen_preview };
             n += 1;
         }
     }
-    list[n] = .{ .b = .audio, .txt = " Áudio · F3 ", .fg = t.get(.foreground) };
+    list[n] = .{ .b = .audio, .txt = "Áudio · F3", .icon = "Áudio", .fg = t.get(.foreground), .extra = true };
     n += 1;
     list[n] = if (here)
-        .{ .b = .leave, .txt = " Sair · Alt+L ", .fg = t.get(.@"error") }
+        .{ .b = .leave, .txt = "Sair · Alt+L", .icon = "Sair", .fg = t.get(.@"error") }
     else
-        .{ .b = .join, .txt = " Entrar · Alt+J ", .fg = t.get(.success) };
+        .{ .b = .join, .txt = "Entrar · Alt+J", .icon = "Entrar", .fg = t.get(.success) };
     n += 1;
-    list[n] = .{ .b = .chat, .txt = " Chat · Tab ", .fg = t.get(.secondary_foreground) };
+    list[n] = .{ .b = .chat, .txt = "Chat · Tab", .icon = "Chat", .fg = t.get(.secondary_foreground), .extra = true };
     n += 1;
+    // o maior nível em que todos cabem: 0 completo, 1 sem atalho, 2 palavra
+    // curta, 3 palavra curta sem os botões `extra` (Chat/Áudio/Tela cheia)
+    const pick = struct {
+        fn f(b: Btn, level: u2) ?[]const u8 {
+            return switch (level) {
+                0 => b.txt,
+                1 => if (std.mem.find(u8, b.txt, " · ")) |i| b.txt[0..i] else b.txt,
+                2 => b.icon,
+                3 => if (b.extra) null else b.icon,
+            };
+        }
+    }.f;
+    var level: u2 = 0;
     var total: i32 = 0;
-    for (list[0..n]) |b| total += @as(i32, @intCast(width.strWidth(b.txt))) + 1;
+    while (true) : (level += 1) {
+        total = 0;
+        for (list[0..n]) |b| if (pick(b, level)) |l| {
+            total += @as(i32, @intCast(width.strWidth(l))) + 3;
+        };
+        if (total <= r.w or level == 3) break;
+    }
     var x = r.x + @max(0, @divTrunc(r.w - total, 2));
+    const a = app.fa();
     for (list[0..n]) |b| {
-        const w: i32 = @intCast(width.strWidth(b.txt));
+        const l = pick(b, level) orelse continue;
+        const txt = std.fmt.allocPrint(a, " {s} ", .{l}) catch continue;
+        const w: i32 = @intCast(width.strWidth(txt));
         if (x + w > r.x + r.w) break;
         const bg = if (b.on) b.fg else t.get(.block);
-        _ = g.text(x, r.y, b.txt, .{ .fg = if (b.on) bg.contrasting() else b.fg, .bg = bg, .style = .{ .bold = true } });
+        _ = g.text(x, r.y, txt, .{ .fg = if (b.on) bg.contrasting() else b.fg, .bg = bg, .style = .{ .bold = true } });
         app.addHit(.{ .x = x, .y = r.y, .w = w, .h = 1 }, .{ .call_button = b.b });
         x += w + 1;
     }
