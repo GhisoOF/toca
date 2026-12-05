@@ -16,6 +16,8 @@ const model = @import("net/model.zig");
 const deep = @import("util/deep.zig");
 const demovideo = @import("ui/demovideo.zig");
 const moderation = @import("ui/moderation.zig");
+const VoiceVideoKind = @import("voice/session.zig").VideoKind;
+const fake_camera = @import("capture/fake.zig");
 const servermenu = @import("ui/servermenu.zig");
 const serversettings = @import("ui/serversettings.zig");
 /// "sid" da prévia da própria tela (não é trilha do LiveKit)
@@ -269,13 +271,15 @@ pub const App = struct {
     /// transmissão assistida agora (sid da trilha) e de quem é
     watching: ?[]u8 = null,
     watching_user: ?[]u8 = null,
-    /// assistindo a prévia da própria transmissão (watching fica null)
     /// diálogo de moderação / sair do servidor (ui/moderation.zig)
     moder: moderation.State = .{},
     /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
     smenu: servermenu.Menu = .{},
     sset: serversettings.State = .{},
+    /// assistindo a prévia da própria transmissão (watching fica null)
     watching_self: bool = false,
+    /// de qual vídeo é a prévia própria (tela tem prioridade)
+    self_kind: VoiceVideoKind = .screen,
     /// vídeo ocupando o chat inteiro (f na tela da call)
     video_full: bool = false,
     /// quadros por segundo mostrados (medido a cada ~1 s)
@@ -1892,10 +1896,10 @@ pub const App = struct {
     /// Vídeo que dá para assistir de alguém (tela antes da câmera).
     pub fn userVideo(self: *App, uid: []const u8) ?model.VideoTrack {
         if (self.demoVideoOf(uid)) |t| return t;
-        if (self.sharingScreen() and std.mem.eql(u8, uid, self.store.self_id)) {
-            const st = self.voice.?.screenStats().?;
-            return .{ .sid = self_preview_sid, .width = st.w, .height = st.h };
-        }
+        if (std.mem.eql(u8, uid, self.store.self_id)) if (self.myVideoKind()) |k| {
+            const st = self.voice.?.videoStats(k).?;
+            return .{ .sid = self_preview_sid, .width = st.w, .height = st.h, .source = if (k == .camera) .camera else .screen };
+        };
         const ts = self.voice_videos.get(uid) orelse return null;
         var best: ?model.VideoTrack = null;
         for (ts) |t| {
@@ -1933,11 +1937,21 @@ pub const App = struct {
     }
 
     /// Prévia da própria tela (o mesmo quadro que vai para a call).
+    /// O vídeo meu que dá para mostrar: tela antes da câmera.
+    pub fn myVideoKind(self: *App) ?VoiceVideoKind {
+        const v = self.voice orelse return null;
+        if (v.videoOn(.screen)) return .screen;
+        if (v.videoOn(.camera)) return .camera;
+        return null;
+    }
+
     fn watchSelf(self: *App) void {
-        if (self.watching_self) return;
         const v = self.voice orelse return;
+        const kind = self.myVideoKind() orelse return;
+        if (self.watching_self and self.self_kind == kind) return;
         self.stopWatching();
-        _ = v.screenPreview(true) orelse return;
+        _ = v.videoPreview(kind, true) orelse return;
+        self.self_kind = kind;
         self.watching_self = true;
         self.watching_user = self.gpa.dupe(u8, self.store.self_id) catch null;
         self.video_fps = 0;
@@ -1951,7 +1965,7 @@ pub const App = struct {
         self.cfg.screen_preview = !self.cfg.screen_preview;
         self.saveConfig();
         if (self.cfg.screen_preview) {
-            if (self.sharingScreen() and self.watching == null) self.watchSelf();
+            if (self.myVideoKind() != null and self.watching == null) self.watchSelf();
         } else if (self.watching_self) self.stopWatching();
         self.setNotice("prévia da transmissão {s}", .{if (self.cfg.screen_preview) "ligada" else "desligada"}, false);
     }
@@ -1982,7 +1996,7 @@ pub const App = struct {
     pub fn stopWatching(self: *App) void {
         if (self.watching_self) {
             self.watching_self = false;
-            if (self.voice) |v| _ = v.screenPreview(false);
+            if (self.voice) |v| _ = v.videoPreview(self.self_kind, false);
         }
         if (self.demo) |d| {
             d.destroy(self.gpa);
@@ -2016,7 +2030,7 @@ pub const App = struct {
     pub fn toggleScreenShare(self: *App) void {
         const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para transmitir a tela", .{}, true);
         if (v.sharingScreen()) {
-            if (self.watching_self) self.stopWatching();
+            if (self.watching_self and self.self_kind == .screen) self.stopWatching();
             v.stopScreen();
             return self.setNotice("parou de transmitir a tela", .{}, false);
         }
@@ -2067,11 +2081,42 @@ pub const App = struct {
     /// A captura acabou sozinha (o compositor parou de compartilhar, etc.).
     fn checkScreen(self: *App) void {
         const v = self.voice orelse return;
-        const st = v.screenStats() orelse return;
-        if (!st.failed) return;
-        if (self.watching_self) self.stopWatching();
-        v.stopScreen();
-        self.setNotice("a transmissão da tela parou", .{}, true);
+        for ([_]VoiceVideoKind{ .screen, .camera }) |k| {
+            const st = v.videoStats(k) orelse continue;
+            if (!st.failed) continue;
+            if (self.watching_self and self.self_kind == k) self.stopWatching();
+            v.stopVideo(k);
+            self.setNotice("{s}", .{if (k == .camera) "a câmera parou (desconectada ou em uso?)" else "a transmissão da tela parou"}, true);
+        }
+    }
+
+    pub fn cameraOn(self: *App) bool {
+        const v = self.voice orelse return false;
+        return v.videoOn(.camera);
+    }
+
+    /// Alt+C / botão: liga ou desliga a câmera (720p30, V4L2).
+    pub fn toggleCamera(self: *App) void {
+        const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para ligar a câmera", .{}, true);
+        if (v.videoOn(.camera)) {
+            if (self.watching_self and self.self_kind == .camera) self.stopWatching();
+            v.stopVideo(.camera);
+            return self.setNotice("câmera desligada", .{}, false);
+        }
+        if (!self.voice_connected) return self.setNotice("espere a call conectar", .{}, false);
+        // abrir a câmera é rápido (ioctl): na thread principal mesmo
+        const src = (if (fake_camera.enabled and self.env.get("TOCA_FAKE_CAMERA") != null)
+            fake_camera.Fake.open(self.gpa)
+        else
+            @import("capture/camera.zig").Camera.open(self.gpa, null)) catch |e| return self.setNotice("não deu para abrir a câmera: {s}", .{switch (e) {
+            error.NoCamera => "nenhuma câmera em /dev/video* (ou está em uso)",
+            else => @errorName(e),
+        }}, true);
+        const sname = src.name;
+        v.startVideo(.camera, src) catch |e| return self.setNotice("não deu para ligar a câmera: {s}", .{@errorName(e)}, true);
+        self.setNotice("câmera ligada ({s}) — Alt+C para desligar", .{sname}, false);
+        // prévia (se ligada e se não estiver vendo outra coisa)
+        if (self.cfg.screen_preview and self.watching == null and !self.watching_self) self.watchSelf();
     }
 
     pub fn toggleVideoFull(self: *App) void {
@@ -2092,7 +2137,7 @@ pub const App = struct {
         const before = self.media.video_seen;
         if (self.watching_self) {
             const v = self.voice orelse return;
-            self.media.updateVideo(v.screenPreview(true) orelse return);
+            self.media.updateVideo(v.videoPreview(self.self_kind, true) orelse return);
         } else {
             const st = self.watchingStream() orelse return;
             self.media.updateVideo(st);
@@ -2660,6 +2705,7 @@ pub const App = struct {
             c.SDLK_m => return self.toggleMute(),
             c.SDLK_d => return self.toggleDeafen(),
             c.SDLK_t => return self.toggleScreenShare(),
+            c.SDLK_c => return self.toggleCamera(),
             c.SDLK_l => return self.leaveVoice(),
             c.SDLK_j => return self.joinVoiceHere(),
             c.SDLK_s => {
@@ -2776,7 +2822,7 @@ pub const App = struct {
         if (self.focus == .voice_panel) switch (txt[0]) {
             'f', 'F' => return self.toggleVideoFull(),
             'x', 'X' => return self.stopWatching(),
-            'p', 'P' => if (self.sharingScreen()) return self.toggleScreenPreview(),
+            'p', 'P' => if (self.myVideoKind() != null) return self.toggleScreenPreview(),
             '+', '=' => return self.voicePanelVolume(.up),
             '-' => return self.voicePanelVolume(.down),
             '0' => return self.voicePanelVolume(.mute),

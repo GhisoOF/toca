@@ -87,6 +87,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   da call, em cima dos cartões, com nome, resolução e fps; `F` alterna tela cheia (some
   com as colunas), `X` para. Só VP8 por enquanto (o padrão do cliente oficial); o toca
   pede a camada de maior qualidade (até 1080p) e decodifica num processo isolado
+- **câmera** (`Alt+C` ou "◉ Câmera" na tela da call): webcam V4L2 em 720p30 (MJPEG; sem
+  MJPEG, YUYV 640×480), VP8 a 1,7 Mbps como o preset h720 do livekit-client; pode ficar
+  ligada junto com a tela. A prévia aparece como a da tela (`P` desliga). `toca
+  --camera-check` testa a captura sem entrar em call
 - **transmitir a tela** (`Alt+T` ou "▣ Transmitir tela" na tela da call): 720p30 VP8
   (como o preset do cliente oficial), sem aumentar telas menores. No Wayland pelo portal
   ScreenCast + PipeWire (o compositor mostra o seletor), no X11 com MIT-SHM. `Alt+T` de
@@ -218,6 +222,7 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |
 | tela da call: `←→↑↓` `Enter` `+` `-` `0` `Esc` | escolher, menu, volume, silenciar, voltar ao chat |
 | tela da call assistindo: `F`, `X` | tela cheia do vídeo, parar de assistir |
+| `Alt+C` | liga/desliga a câmera (na call) |
 | tela da call transmitindo: `P` | liga/desliga a prévia da sua tela (lembrada no `config.json`) |
 | botão direito num participante ou membro | menu (volume, silenciar, perfil, mensagem, mencionar, copiar ID; castigar/expulsar/banir com permissão) |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |

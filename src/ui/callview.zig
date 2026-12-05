@@ -18,7 +18,7 @@ const Color = @import("../theme/color.zig").Color;
 const Rect = grid_mod.Rect;
 
 /// Botões da barra da call.
-pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full, share, preview };
+pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full, share, camera, preview };
 
 // ================================================================ menu
 
@@ -430,6 +430,7 @@ fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, cho
     const st: []const u8, const col: Color = if (me and app.inVoiceHere()) blk: {
         if (app.voice_deafened) break :blk .{ "ensurdecido", t.get(.@"error") };
         if (app.sharingScreen()) break :blk .{ if (app.watching_self) "▶ transmitindo · prévia" else "▶ transmitindo · Enter", t.get(.accent) };
+        if (app.cameraOn()) break :blk .{ if (app.watching_self) "◉ câmera · prévia" else "◉ câmera · Enter", t.get(.accent) };
         if (app.voice_muted) break :blk .{ "mudo", t.get(.@"error") };
         break :blk .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
     } else if (vol == 0)
@@ -460,7 +461,8 @@ fn drawVideo(app: *App, r: Rect, sid: ?[]const u8) void {
     const uid = app.watching_user orelse "";
     const name = app.store.displayName(uid, sid);
     const who = if (app.watching_self) "você (prévia do que os outros veem)" else name[0..@min(name.len, 64)];
-    const info = std.fmt.allocPrint(a, "▶ {s} · tela · {d}×{d} · {d} fps", .{ who, app.media.video_w, app.media.video_h, app.video_fps }) catch "";
+    const cam = if (app.watching_self) app.self_kind == .camera else if (app.userVideo(uid)) |vt| vt.source == .camera else false;
+    const info = std.fmt.allocPrint(a, "▶ {s} · {s} · {d}×{d} · {d} fps", .{ who, if (cam) "câmera" else "tela", app.media.video_w, app.media.video_h, app.video_fps }) catch "";
     const hint = if (app.video_full) "F sai da tela cheia · X para" else "F tela cheia · X para";
     const hw: i32 = @intCast(width.strWidth(hint));
     _ = g.text(r.x, r.y, info, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = r.w - hw - 2 });
@@ -509,7 +511,7 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     // `txt`: "Texto · Atalho"; `icon`: palavra curta quando nem o texto cabe;
     // `extra`: tem atalho fácil e some primeiro se faltar espaço
     const Btn = struct { b: Button, txt: []const u8, icon: []const u8, fg: Color, on: bool = false, extra: bool = false };
-    var list: [10]Btn = undefined;
+    var list: [11]Btn = undefined;
     var n: usize = 0;
     if (app.watchingAny()) {
         list[n] = .{ .b = .stop_watch, .txt = "■ Parar · X", .icon = "■ Parar", .fg = t.get(.accent) };
@@ -521,9 +523,11 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
         list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) "Ouvir · Alt+D" else "Ensurdecer · Alt+D", .icon = if (app.voice_deafened) "Ouvir" else "Surdo", .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
         const sharing = app.sharingScreen();
         list[n + 2] = .{ .b = .share, .txt = if (sharing) "■ Parar tela · Alt+T" else if (app.screenOpening()) "Escolhendo…" else "▣ Transmitir tela · Alt+T", .icon = if (sharing) "■ Tela" else "▣ Tela", .fg = t.get(.accent), .on = sharing };
-        n += 3;
+        const cam = app.cameraOn();
+        list[n + 3] = .{ .b = .camera, .txt = if (cam) "■ Câmera · Alt+C" else "◉ Câmera · Alt+C", .icon = if (cam) "■ Câm" else "Câm", .fg = t.get(.accent), .on = cam };
+        n += 4;
         // transmitindo: liga/desliga a prévia (lembrada no config.json)
-        if (sharing) {
+        if (sharing or cam) {
             list[n] = .{ .b = .preview, .txt = if (app.cfg.screen_preview) "Prévia: ligada · P" else "Prévia: desligada · P", .icon = "Prévia", .fg = t.get(.secondary_foreground), .on = app.cfg.screen_preview };
             n += 1;
         }
@@ -585,6 +589,7 @@ pub fn press(app: *App, b: Button) void {
         .stop_watch => app.stopWatching(),
         .full => app.toggleVideoFull(),
         .share => app.toggleScreenShare(),
+        .camera => app.toggleCamera(),
         .preview => app.toggleScreenPreview(),
     }
 }
