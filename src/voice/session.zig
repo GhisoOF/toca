@@ -73,20 +73,20 @@ pub const msg = struct {
         try add.uint(8, 2); // MICROPHONE
         return wrap(a, 4, &add);
     }
-    /// AddTrackRequest de vídeo da tela: uma camada só (HIGH), VP8.
-    pub fn addScreenTrack(a: std.mem.Allocator, cid: []const u8, w: u32, h: u32) ![]const u8 {
+    /// AddTrackRequest de vídeo (tela ou câmera): uma camada só (HIGH), VP8.
+    pub fn addVideoTrack(a: std.mem.Allocator, cid: []const u8, w: u32, h: u32, kind: VideoKind) ![]const u8 {
         var add = proto.Writer.init(a);
         try add.string(1, cid);
-        try add.string(2, "screen");
+        try add.string(2, kind.trackName());
         try add.uint(3, 1); // VIDEO
         try add.uint(4, w);
         try add.uint(5, h);
-        try add.uint(8, 3); // SCREEN_SHARE
+        try add.uint(8, kind.source());
         var layer = proto.Writer.init(a);
         try layer.uint(1, 2); // HIGH
         try layer.uint(2, w);
         try layer.uint(3, h);
-        try layer.uint(4, screen_mod.kbps * 1000);
+        try layer.uint(4, kind.kbps() * 1000);
         try add.message(9, &layer);
         var codec = proto.Writer.init(a);
         try codec.string(1, "vp8");
@@ -136,6 +136,36 @@ pub const msg = struct {
         try p.int(1, now);
         return .{ req.slice(), try wrap(a, 16, &p) };
     }
+};
+
+/// Vídeo que o toca publica.
+pub const VideoKind = enum(u1) {
+    screen,
+    camera,
+
+    pub fn trackName(k: VideoKind) [:0]const u8 {
+        return if (k == .camera) "camera" else "screen";
+    }
+    /// TrackSource do LiveKit: CAMERA = 1, SCREEN_SHARE = 3
+    pub fn source(k: VideoKind) u64 {
+        return if (k == .camera) 1 else 3;
+    }
+    pub fn kbps(k: VideoKind) u32 {
+        return if (k == .camera) screen_mod.camera_kbps else screen_mod.kbps;
+    }
+};
+
+const VideoSlot = struct {
+    publisher: ?*screen_mod.Publisher = null,
+    state: enum { idle, sizing, announced, published, stopping } = .idle,
+    cid: [32]u8 = undefined,
+    cid_len: usize = 0,
+    sid: [64]u8 = undefined,
+    sid_len: usize = 0,
+    mid: [8]u8 = undefined,
+    mid_len: usize = 0,
+    tr: c_int = -1,
+    sizing_ticks: u32 = 0,
 };
 
 pub const Session = struct {
@@ -194,17 +224,10 @@ pub const Session = struct {
     /// transmissão da nossa tela (thread principal cria/para; a sinalização
     /// anuncia/renegocia; o PLI vem das threads da libdatachannel) — `slock`
     slock: std.atomic.Mutex = .unlocked,
-    screen: ?*screen_mod.Publisher = null,
-    screen_state: enum { idle, sizing, announced, published, stopping } = .idle,
-    screen_cid: [24]u8 = undefined,
-    screen_cid_len: usize = 0,
-    screen_sid: [64]u8 = undefined,
-    screen_sid_len: usize = 0,
-    screen_mid: [8]u8 = undefined,
-    screen_mid_len: usize = 0,
-    screen_n: u32 = 0,
-    screen_tr: c_int = -1,
-    sizing_ticks: u32 = 0,
+    /// vídeo que publicamos: tela e câmera, cada um com a sua trilha
+    slots: [2]VideoSlot = .{ .{}, .{} },
+    /// contador de mids de vídeo ("v1", "v2"…; nunca reaproveita)
+    video_n: u32 = 0,
 
     /// transmissões assistidas: o app cria/destrói (thread principal); as
     /// threads da libdatachannel procuram por trilha com `vlock`
@@ -266,8 +289,10 @@ pub const Session = struct {
             if (fd >= 0) _ = std.c.shutdown(fd, std.c.SHUT.RDWR);
         }
         if (self.thread) |t| t.join();
-        if (self.screen) |p| p.destroy();
-        self.screen = null;
+        for (&self.slots) |*sl| {
+            if (sl.publisher) |p| p.destroy();
+            sl.publisher = null;
+        }
         // PeerConnections primeiro: ao fechar, a libdatachannel ainda chama
         // callbacks (trilha fechada, quadros) que usam `self.audio`.
         if (self.pub_pc >= 0) _ = c.rtcDeletePeerConnection(self.pub_pc);
@@ -503,95 +528,122 @@ pub const Session = struct {
     // ------------------------------------------------------------ transmitir a tela
 
     /// Thread principal: começa a capturar; a trilha é anunciada quando o
-    /// 1º quadro definir o tamanho (screenTick). Fica dona de `src`.
-    pub fn startScreen(self: *Session, src: capture.Source) !void {
+    /// 1º quadro definir o tamanho (videoTick). Fica dona de `src`.
+    pub fn startVideo(self: *Session, kind: VideoKind, src: capture.Source) !void {
+        const sl = &self.slots[@backingInt(kind)];
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
-        const busy = self.screen != null or self.screen_state != .idle;
+        const busy = sl.publisher != null or sl.state != .idle;
         self.slock.unlock();
         if (busy) {
             src.deinit();
             return error.AlreadySharing;
         }
-        const p = try screen_mod.Publisher.create(self.gpa, src, false);
+        const p = try screen_mod.Publisher.create(self.gpa, src, kind == .camera);
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
-        self.screen = p;
-        self.screen_state = .sizing;
+        sl.publisher = p;
+        sl.state = .sizing;
         self.slock.unlock();
         self.waker.wake();
     }
 
     /// Thread principal: para de capturar; a sinalização tira a trilha.
-    pub fn stopScreen(self: *Session) void {
+    pub fn stopVideo(self: *Session, kind: VideoKind) void {
+        const sl = &self.slots[@backingInt(kind)];
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
-        const p = self.screen;
-        self.screen = null;
-        if (self.screen_state != .idle) self.screen_state = .stopping;
+        const p = sl.publisher;
+        sl.publisher = null;
+        if (sl.state != .idle) sl.state = .stopping;
         self.slock.unlock();
         if (p) |x| x.destroy();
         self.waker.wake();
     }
 
-    pub fn sharingScreen(self: *Session) bool {
-        return self.screen != null;
+    pub fn videoOn(self: *Session, kind: VideoKind) bool {
+        return self.slots[@backingInt(kind)].publisher != null;
     }
 
-    /// Prévia da própria tela (thread principal; vale até `stopScreen`).
-    pub fn screenPreview(self: *Session, on: bool) ?*video_mod.Preview {
-        const p = self.screen orelse return null;
+    /// Prévia do próprio vídeo (thread principal; vale até `stopVideo`).
+    pub fn videoPreview(self: *Session, kind: VideoKind, on: bool) ?*video_mod.Preview {
+        const p = self.slots[@backingInt(kind)].publisher orelse return null;
         p.preview_on.store(on, .release);
         return &p.preview;
     }
 
+    pub const VideoStats = struct { w: u16, h: u16, sent: u32, published: bool, failed: bool };
+
     /// Estatística para a UI (thread principal).
-    pub fn screenStats(self: *Session) ?struct { w: u16, h: u16, sent: u32, published: bool, failed: bool } {
-        const p = self.screen orelse return null;
-        return .{ .w = p.enc_w.load(.acquire), .h = p.enc_h.load(.acquire), .sent = p.sent.load(.monotonic), .published = self.screen_state == .published, .failed = p.failed.load(.acquire) };
+    pub fn videoStats(self: *Session, kind: VideoKind) ?VideoStats {
+        const sl = &self.slots[@backingInt(kind)];
+        const p = sl.publisher orelse return null;
+        return .{ .w = p.enc_w.load(.acquire), .h = p.enc_h.load(.acquire), .sent = p.sent.load(.monotonic), .published = sl.state == .published, .failed = p.failed.load(.acquire) };
     }
 
-    fn isScreenCid(self: *Session, cid: []const u8) bool {
-        return self.screen_cid_len > 0 and std.mem.eql(u8, cid, self.screen_cid[0..self.screen_cid_len]);
+    // atalhos da tela (nomes de antes, usados pelo app)
+    pub fn startScreen(self: *Session, src: capture.Source) !void {
+        return self.startVideo(.screen, src);
+    }
+    pub fn stopScreen(self: *Session) void {
+        self.stopVideo(.screen);
+    }
+    pub fn sharingScreen(self: *Session) bool {
+        return self.videoOn(.screen);
+    }
+    pub fn screenPreview(self: *Session, on: bool) ?*video_mod.Preview {
+        return self.videoPreview(.screen, on);
+    }
+    pub fn screenStats(self: *Session) ?VideoStats {
+        return self.videoStats(.screen);
+    }
+
+    fn slotByCid(self: *Session, cid: []const u8) ?VideoKind {
+        for (&self.slots, 0..) |*sl, i| if (sl.cid_len > 0 and std.mem.eql(u8, cid, sl.cid[0..sl.cid_len])) return @fromBackingInt(@intCast(i));
+        return null;
     }
 
     /// Thread de sinalização, a cada volta do laço.
-    fn screenTick(self: *Session) void {
+    fn videoTick(self: *Session) void {
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
         defer self.slock.unlock();
-        switch (self.screen_state) {
-            .sizing => {
-                const p = self.screen orelse return;
-                const w = p.enc_w.load(.acquire);
-                const h = p.enc_h.load(.acquire);
-                if (w == 0 or !self.published.load(.acquire)) { // espera o 1º quadro e o microfone
-                    self.sizing_ticks +%= 1;
-                    if (self.sizing_ticks % 40 == 0) log.debug("tela: esperando (quadro {d}×{d}, microfone publicado: {})", .{ w, h, self.published.load(.acquire) });
-                    return;
-                }
-                self.announceScreen(p, w, h) catch |e| {
-                    log.warn("não deu para publicar a tela: {s}", .{@errorName(e)});
-                    p.failed.store(true, .release);
-                    self.screen_state = .idle;
-                };
-            },
-            .stopping => {
-                self.retireScreen();
-                self.screen_state = .idle;
-            },
-            else => {},
+        for (&self.slots, 0..) |*sl, i| {
+            const kind: VideoKind = @fromBackingInt(@intCast(i));
+            switch (sl.state) {
+                .sizing => {
+                    const p = sl.publisher orelse continue;
+                    const w = p.enc_w.load(.acquire);
+                    const h = p.enc_h.load(.acquire);
+                    if (w == 0 or !self.published.load(.acquire)) { // espera o 1º quadro e o microfone
+                        sl.sizing_ticks +%= 1;
+                        if (sl.sizing_ticks % 40 == 0) log.debug("{s}: esperando (quadro {d}×{d}, microfone publicado: {})", .{ kind.trackName(), w, h, self.published.load(.acquire) });
+                        continue;
+                    }
+                    self.announceVideo(kind, p, w, h) catch |e| {
+                        log.warn("não deu para publicar {s}: {s}", .{ kind.trackName(), @errorName(e) });
+                        p.failed.store(true, .release);
+                        sl.state = .idle;
+                    };
+                },
+                .stopping => {
+                    self.retireVideo(kind);
+                    sl.state = .idle;
+                },
+                else => {},
+            }
         }
     }
 
     /// Cria a trilha VP8 no publisher e pede ao LiveKit para publicar.
-    fn announceScreen(self: *Session, p: *screen_mod.Publisher, w: u16, h: u16) !void {
+    fn announceVideo(self: *Session, kind: VideoKind, p: *screen_mod.Publisher, w: u16, h: u16) !void {
+        const sl = &self.slots[@backingInt(kind)];
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        self.screen_n += 1;
+        self.video_n += 1;
         var rnd: [4]u8 = undefined;
         self.io.random(&rnd);
-        const cid = try std.fmt.bufPrint(&self.screen_cid, "toca-tela-{x}", .{std.mem.readInt(u32, &rnd, .little)});
-        self.screen_cid_len = cid.len;
-        const mid = try std.fmt.bufPrint(&self.screen_mid, "v{d}", .{self.screen_n});
-        self.screen_mid_len = mid.len;
+        const cid = try std.fmt.bufPrint(&sl.cid, "toca-{s}-{x}", .{ kind.trackName(), std.mem.readInt(u32, &rnd, .little) });
+        sl.cid_len = cid.len;
+        const mid = try std.fmt.bufPrint(&sl.mid, "v{d}", .{self.video_n});
+        sl.mid_len = mid.len;
         var ssrc: u32 = undefined;
         self.io.random(std.mem.asBytes(&ssrc));
         const cidz = try a.dupeSentinel(u8, cid, 0);
@@ -602,8 +654,8 @@ pub const Session = struct {
         ti.payloadType = 96;
         ti.ssrc = ssrc;
         ti.mid = midz.ptr;
-        ti.name = "screen";
-        ti.msid = "toca-stream";
+        ti.name = kind.trackName().ptr;
+        ti.msid = if (kind == .camera) "toca-camera" else "toca-stream";
         ti.trackId = cidz.ptr; // o LiveKit casa a trilha pelo cid no msid
         const tr = c.rtcAddTrackEx(self.pub_pc, &ti);
         if (tr < 0) return error.Track;
@@ -618,38 +670,40 @@ pub const Session = struct {
         _ = c.rtcChainRtcpNackResponder(tr, 512);
         c.rtcSetUserPointer(tr, self);
         _ = c.rtcChainPliHandler(tr, onPli);
-        self.screen_tr = tr;
+        sl.tr = tr;
         p.tr.store(tr, .release);
-        self.enqueue(try msg.addScreenTrack(a, cid, w, h));
-        self.screen_state = .announced;
-        log.debug("tela: trilha {d} (mid {s}, {d}×{d}) anunciada", .{ tr, mid, w, h });
+        self.enqueue(try msg.addVideoTrack(a, cid, w, h, kind));
+        sl.state = .announced;
+        log.debug("{s}: trilha {d} (mid {s}, {d}×{d}) anunciada", .{ kind.trackName(), tr, mid, w, h });
     }
 
-    fn screenPublished(self: *Session, sid: []const u8) void {
+    fn videoPublished(self: *Session, kind: VideoKind, sid: []const u8) void {
+        const sl = &self.slots[@backingInt(kind)];
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
         defer self.slock.unlock();
-        const n = @min(sid.len, self.screen_sid.len);
-        @memcpy(self.screen_sid[0..n], sid[0..n]);
-        self.screen_sid_len = n;
-        if (self.screen_state == .announced) self.screen_state = .published;
-        log.debug("tela publicada como {s}", .{sid});
+        const n = @min(sid.len, sl.sid.len);
+        @memcpy(sl.sid[0..n], sid[0..n]);
+        sl.sid_len = n;
+        if (sl.state == .announced) sl.state = .published;
+        log.debug("{s} publicada como {s}", .{ kind.trackName(), sid });
         _ = c.rtcSetLocalDescription(self.pub_pc, "offer");
     }
 
     /// Tira a trilha: pausa no LiveKit e troca a seção por uma inativa (o
     /// SFU despublica quando a renegociação chega).
-    fn retireScreen(self: *Session) void {
-        if (self.screen_tr < 0) return;
+    fn retireVideo(self: *Session, kind: VideoKind) void {
+        const sl = &self.slots[@backingInt(kind)];
+        if (sl.tr < 0) return;
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        if (self.screen_sid_len > 0) if (msg.mute(a, self.screen_sid[0..self.screen_sid_len], true)) |m| self.enqueue(m) else |_| {};
-        const sdp = std.fmt.allocPrintSentinel(a, "video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{s}\r\na=inactive\r\na=rtpmap:96 VP8/90000\r\n", .{self.screen_mid[0..self.screen_mid_len]}, 0) catch return;
+        if (sl.sid_len > 0) if (msg.mute(a, sl.sid[0..sl.sid_len], true)) |m| self.enqueue(m) else |_| {};
+        const sdp = std.fmt.allocPrintSentinel(a, "video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{s}\r\na=inactive\r\na=rtpmap:96 VP8/90000\r\n", .{sl.mid[0..sl.mid_len]}, 0) catch return;
         const nt = c.rtcAddTrack(self.pub_pc, sdp.ptr);
-        log.debug("tela: trilha {d} retirada (nova descrição inativa {d})", .{ self.screen_tr, nt });
-        self.screen_tr = -1;
-        self.screen_cid_len = 0;
-        self.screen_sid_len = 0;
+        log.debug("{s}: trilha {d} retirada (nova descrição inativa {d})", .{ kind.trackName(), sl.tr, nt });
+        sl.tr = -1;
+        sl.cid_len = 0;
+        sl.sid_len = 0;
         _ = c.rtcSetLocalDescription(self.pub_pc, "offer");
     }
 
@@ -657,7 +711,7 @@ pub const Session = struct {
         const self = fromPtr(ptr);
         while (!self.slock.tryLock()) std.atomic.spinLoopHint();
         defer self.slock.unlock();
-        if (self.screen) |p| if (p.tr.load(.acquire) == tr) p.requestKeyframe();
+        for (&self.slots) |*sl| if (sl.publisher) |p| if (p.tr.load(.acquire) == tr) p.requestKeyframe();
     }
 
     // ------------------------------------------------------------ assistir (thread principal)
@@ -817,7 +871,7 @@ pub const Session = struct {
         defer self.sock_fd.store(-1, .release);
         var last_ping: i64 = 0;
         while (!self.stop.load(.acquire)) {
-            self.screenTick();
+            self.videoTick();
             while (self.outbox.tryPop()) |m| {
                 defer self.gpa.free(m);
                 try sock.sendBinary(m);
@@ -942,7 +996,7 @@ pub const Session = struct {
             },
             else => {},
         };
-        if (self.isScreenCid(cid)) return self.screenPublished(sid);
+        if (self.slotByCid(cid)) |k| return self.videoPublished(k, sid);
         if (!std.mem.eql(u8, cid, std.mem.sliceTo(&self.mic_cid, 0)[0..@min(cid.len, 19)])) return;
         const n = @min(sid.len, self.mic_sid.len);
         @memcpy(self.mic_sid[0..n], sid[0..n]);
