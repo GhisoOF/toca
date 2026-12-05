@@ -83,6 +83,7 @@ pub fn main(init: std.process.Init) !void {
         // num binário antigo abriria o app com a conta real sem querer)
         die("opção desconhecida: {s} (veja toca --help)", .{args[1]});
     }
+    @import("util/crash.zig").install();
     const app = try App.create(gpa, io, init.environ_map, p);
     defer app.destroy();
     app.run();

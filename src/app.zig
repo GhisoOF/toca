@@ -162,6 +162,8 @@ pub const App = struct {
 
     screen: Screen = .boot,
     running: bool = true,
+    /// por que o laço terminou (vai para o log: separa "fechei" de crash)
+    quit_reason: []const u8 = "",
     dirty: bool = true,
     focused_window: bool = true,
 
@@ -520,6 +522,7 @@ pub const App = struct {
                 self.dirty = false;
             }
         }
+        std.log.info("saindo: {s}", .{if (self.quit_reason.len > 0) self.quit_reason else "?"});
     }
 
     fn render(self: *App) void {
@@ -2280,7 +2283,11 @@ pub const App = struct {
 
     fn handleSdl(self: *App, e: *const c.SDL_Event) void {
         switch (e.type) {
-            c.SDL_QUIT => self.running = false,
+            c.SDL_QUIT => {
+                // o SDL também converte SIGINT/SIGTERM em SDL_QUIT
+                self.running = false;
+                self.quit_reason = "SDL_QUIT (janela fechada pelo compositor, SIGINT ou SIGTERM)";
+            },
             c.SDL_WINDOWEVENT => {
                 switch (e.window.event) {
                     c.SDL_WINDOWEVENT_FOCUS_GAINED => {
@@ -2483,6 +2490,7 @@ pub const App = struct {
 
         if (ctrl and key == c.SDLK_q) {
             self.running = false;
+            self.quit_reason = "Ctrl+Q";
             return;
         }
         switch (self.screen) {
@@ -2917,7 +2925,10 @@ pub const App = struct {
             .mark_read => self.ack(),
             .help => self.openOverlay(.help),
             .logout => self.openConfirm(.{ .logout = {} }, "Sair da conta? A sessão salva será apagada.", .{}),
-            .quit => self.running = false,
+            .quit => {
+                self.running = false;
+                self.quit_reason = "comando Fechar o toca";
+            },
         }
     }
 
