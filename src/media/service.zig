@@ -1,6 +1,8 @@
-//! Serviço de mídia: thread própria que, para cada pedido (tag + id de
-//! arquivo do Autumn), busca no cache em disco ou baixa o *preview*,
-//! decodifica no processo isolado e posta `media_ready`/`media_failed`.
+//! Serviço de mídia: `n_workers` threads que, para cada pedido (tag + id de
+//! arquivo do Autumn), buscam no cache em disco ou baixam o *preview*,
+//! decodificam no processo isolado e postam `media_ready`/`media_failed`.
+//! Cada thread tem o próprio cliente HTTP e o próprio helper de decodificação
+//! (num canal movimentado eram dezenas de downloads em fila, um por vez).
 //!
 //! Segurança:
 //! - o cliente HTTP daqui **não tem token** (o Autumn serve previews
@@ -54,6 +56,9 @@ pub fn previewUrl(buf: []u8, autumn: []const u8, r: Request) ?[]const u8 {
     return std.fmt.bufPrint(buf, "{s}/{s}/{s}", .{ std.mem.trimEnd(u8, autumn, "/"), @tagName(r.tag), r.id }) catch null;
 }
 
+/// threads de download+decodificação (cada uma com um helper isolado)
+pub const n_workers = 4;
+
 /// `local`: bytes de um arquivo nosso (prévia de upload), dono = o job.
 const Job = struct { tag: Tag, id: [96]u8, id_len: usize, local: ?[]u8 = null };
 
@@ -62,11 +67,19 @@ pub const Service = struct {
     io: Io,
     sink: Sink,
     autumn: []u8,
-    http: api_mod.Client,
     disk: cache_mod.DiskCache,
-    decoder: Decoder = .{},
+    /// o cache em disco é compartilhado entre as threads
+    disk_lock: std.atomic.Mutex = .unlocked,
     jobs: Queue(Job),
-    thread: ?std.Thread = null,
+    workers: [n_workers]Worker = undefined,
+    n_started: usize = 0,
+
+    const Worker = struct {
+        svc: *Service,
+        http: api_mod.Client,
+        decoder: Decoder = .{},
+        thread: ?std.Thread = null,
+    };
 
     /// `ca_file`: CA extra da instância self-hosted (o mesmo do config).
     pub fn create(gpa: std.mem.Allocator, io: Io, sink: Sink, autumn: []const u8, cache_dir: []const u8, cache_mb: u32, ca_file: ?[]const u8) !*Service {
@@ -79,22 +92,40 @@ pub const Service = struct {
             .io = io,
             .sink = sink,
             .autumn = au,
-            .http = api_mod.Client.init(gpa, io, au), // sem token
             .disk = cache_mod.DiskCache.init(io, cache_dir, cache_mb),
             .jobs = .init(gpa, io),
         };
         self.jobs.max = 512;
-        if (ca_file) |ca| self.http.addCaFile(ca) catch |e| log.warn("ca_file na mídia: {s}", .{@errorName(e)});
-        self.thread = try std.Thread.spawn(.{}, run, .{self});
+        self.disk.evict(gpa); // limpeza na partida (antes das threads)
+        for (&self.workers) |*w| {
+            w.* = .{ .svc = self, .http = api_mod.Client.init(gpa, io, au) }; // sem token
+            if (ca_file) |ca| w.http.addCaFile(ca) catch |e| log.warn("ca_file na mídia: {s}", .{@errorName(e)});
+            self.n_started += 1;
+            w.thread = std.Thread.spawn(.{}, run, .{w}) catch |e| {
+                // desfaz só o que subiu; self/autumn ficam com os errdefer acima
+                self.jobs.close();
+                for (self.workers[0..self.n_started]) |*x| {
+                    if (x.thread) |t| t.join();
+                    x.decoder.deinit();
+                    x.http.deinit();
+                }
+                self.jobs.deinit();
+                return e;
+            };
+        }
         return self;
     }
 
     pub fn destroy(self: *Service) void {
         self.jobs.close();
-        if (self.thread) |t| t.join();
-        self.decoder.deinit();
+        for (self.workers[0..self.n_started]) |*w| {
+            if (w.thread) |t| t.join();
+            w.decoder.deinit();
+            w.http.deinit();
+        }
+        // fila fechada: libera bytes locais que sobraram
+        while (self.jobs.tryPop()) |j| if (j.local) |d| self.gpa.free(d);
         self.jobs.deinit();
-        self.http.deinit();
         self.gpa.free(self.autumn);
         self.gpa.destroy(self);
     }
@@ -124,24 +155,22 @@ pub const Service = struct {
         return true;
     }
 
-    fn run(self: *Service) void {
-        self.disk.evict(self.gpa); // limpeza na partida
+    fn run(w: *Worker) void {
+        const self = w.svc;
         while (self.jobs.pop()) |j| {
             if (j.local) |data| {
                 defer self.gpa.free(data);
                 var kb: [128]u8 = undefined;
                 const k = std.fmt.bufPrint(&kb, "local-{s}", .{j.id[0..j.id_len]}) catch continue;
-                self.decodeAndPost(k, data, .{ .w = 480, .h = 320 });
-            } else self.handle(.{ .tag = j.tag, .id = j.id[0..j.id_len] });
+                self.decodeAndPost(w, k, data, .{ .w = 480, .h = 320 });
+            } else self.handle(w, .{ .tag = j.tag, .id = j.id[0..j.id_len] });
         }
-        // fila fechada: libera bytes locais que sobraram
-        while (self.jobs.tryPop()) |j| if (j.local) |d| self.gpa.free(d);
     }
 
-    fn handle(self: *Service, r: Request) void {
+    fn handle(self: *Service, w: *Worker, r: Request) void {
         var kb: [128]u8 = undefined;
         const k = key(&kb, r) orelse return;
-        const data = self.disk.get(self.gpa, k, max_download) orelse self.download(r, k) catch |err| {
+        const data = self.disk.get(self.gpa, k, max_download) orelse self.download(w, r, k) catch |err| {
             return self.failed(k, switch (err) {
                 error.Animated => "animado",
                 error.TooLarge => "grande demais",
@@ -150,11 +179,11 @@ pub const Service = struct {
         };
         defer self.gpa.free(data);
         const ms = r.tag.maxSize();
-        self.decodeAndPost(k, data, .{ .w = ms.w, .h = ms.h });
+        self.decodeAndPost(w, k, data, .{ .w = ms.w, .h = ms.h });
     }
 
-    fn decodeAndPost(self: *Service, k: []const u8, data: []const u8, ms: struct { w: u16, h: u16 }) void {
-        const img = self.decoder.decode(self.gpa, data, ms.w, ms.h) catch |err| {
+    fn decodeAndPost(self: *Service, w: *Worker, k: []const u8, data: []const u8, ms: struct { w: u16, h: u16 }) void {
+        const img = w.decoder.decode(self.gpa, data, ms.w, ms.h) catch |err| {
             log.debug("{s}: não decodificou ({s})", .{ k, @errorName(err) });
             return self.failed(k, "imagem inválida");
         };
@@ -170,10 +199,10 @@ pub const Service = struct {
         self.sink.post(e);
     }
 
-    fn download(self: *Service, r: Request, k: []const u8) ![]u8 {
+    fn download(self: *Service, w: *Worker, r: Request, k: []const u8) ![]u8 {
         var ub: [1024]u8 = undefined;
         const url = previewUrl(&ub, self.autumn, r) orelse return error.BadUrl;
-        const res = self.http.request(.GET, url, null, "") catch |e| return switch (e) {
+        const res = w.http.request(.GET, url, null, "") catch |e| return switch (e) {
             error.TooManyHttpRedirects => error.Animated,
             else => e,
         };
@@ -183,6 +212,8 @@ pub const Service = struct {
         if (code >= 300 and code < 400) return error.Animated;
         if (code != 200) return error.HttpError;
         if (res.body.len > max_download) return error.TooLarge;
+        while (!self.disk_lock.tryLock()) std.atomic.spinLoopHint();
+        defer self.disk_lock.unlock();
         self.disk.put(k, res.body);
         return res.body;
     }
