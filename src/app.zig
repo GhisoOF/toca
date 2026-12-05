@@ -10,6 +10,7 @@ const Color = @import("theme/color.zig").Color;
 const paths_mod = @import("util/paths.zig");
 const Queue = @import("util/queue.zig").Queue;
 const sys = @import("util/sys.zig");
+const crash = @import("util/crash.zig");
 const config = @import("config.zig");
 const model = @import("net/model.zig");
 const deep = @import("util/deep.zig");
@@ -306,6 +307,9 @@ pub const App = struct {
         const use_gpu = std.mem.eql(u8, loaded.cfg.renderer, "gpu");
         if (video.pick(loaded.cfg.video, env.get("SDL_VIDEODRIVER"), env.get("WAYLAND_DISPLAY"))) |hint|
             _ = c.SDL_SetHint(c.SDL_HINT_VIDEODRIVER, hint.ptr);
+        // SIGINT/SIGTERM ficam com util/crash.zig (o SDL os viraria SDL_QUIT
+        // e o log não saberia dizer por que o toca fechou)
+        _ = c.SDL_SetHint(c.SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if (c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_EVENTS) != 0) {
             std.log.err("SDL_Init: {s}", .{c.SDL_GetError()});
             return error.SdlInit;
@@ -502,6 +506,11 @@ pub const App = struct {
             if (c.SDL_WaitEventTimeout(&e, timeout) != 0) {
                 self.handleSdl(&e);
                 while (c.SDL_PollEvent(&e) != 0) self.handleSdl(&e);
+            }
+            if (crash.quitSignalName()) |why| {
+                self.running = false;
+                self.quit_reason = why;
+                break;
             }
             while (self.events.tryPop()) |ne| {
                 // alguns eventos (dados do Discover) ficam com o app
@@ -2284,12 +2293,12 @@ pub const App = struct {
     fn handleSdl(self: *App, e: *const c.SDL_Event) void {
         switch (e.type) {
             c.SDL_QUIT => {
-                // o SDL também converte SIGINT/SIGTERM em SDL_QUIT
                 self.running = false;
-                self.quit_reason = "SDL_QUIT (janela fechada pelo compositor, SIGINT ou SIGTERM)";
+                if (self.quit_reason.len == 0) self.quit_reason = "SDL_QUIT (pedido de saída sem janela fechada)";
             },
             c.SDL_WINDOWEVENT => {
                 switch (e.window.event) {
+                    c.SDL_WINDOWEVENT_CLOSE => self.quit_reason = "janela fechada pelo compositor (botão/atalho de fechar)",
                     c.SDL_WINDOWEVENT_FOCUS_GAINED => {
                         self.focused_window = true;
                         if (self.screen == .main and self.scroll == 0) self.ack();

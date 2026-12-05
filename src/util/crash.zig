@@ -23,7 +23,28 @@ const watched = [_]Sig{
     .{ .sig = .SYS, .name = "SIGSYS (syscall barrada)" },
 };
 
+/// SIGINT/SIGTERM: o laço principal vê e sai normalmente (salvando estado),
+/// registrando qual chegou. 0 = nenhum.
+pub var quit_signal = std.atomic.Value(u8).init(0);
+
+fn onQuitSignal(sig: linux.SIG) callconv(.c) void {
+    quit_signal.store(@intCast(@backingInt(sig)), .release);
+}
+
+pub fn quitSignalName() ?[]const u8 {
+    return switch (quit_signal.load(.acquire)) {
+        0 => null,
+        @backingInt(linux.SIG.INT) => "SIGINT (Ctrl+C no terminal que abriu o toca)",
+        @backingInt(linux.SIG.TERM) => "SIGTERM (pedido de encerrar de outro processo)",
+        else => "sinal de saída",
+    };
+}
+
 pub fn install() void {
+    for ([_]linux.SIG{ .INT, .TERM }) |s| {
+        const act: linux.Sigaction = .{ .handler = .{ .handler = onQuitSignal }, .mask = linux.sigemptyset(), .flags = linux.SA.RESTART };
+        _ = linux.sigaction(s, &act, null);
+    }
     const ss: linux.stack_t = .{ .sp = &alt_stack, .flags = 0, .size = alt_stack.len };
     _ = linux.sigaltstack(&ss, null);
     for (watched) |w| {
