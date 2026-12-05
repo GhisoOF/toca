@@ -38,6 +38,9 @@ pub const Job = struct {
         status: struct { presence: []const u8, text: ?[]const u8 },
         open_dm: []const u8,
         join_call: struct { channel: []const u8, nodes: []const model.VoiceNode },
+        /// moderação (o resultado volta como aviso; o estado chega pelo Bonfire)
+        moderate: struct { op: ModOp, server: []const u8, user: []const u8, name: []const u8 = "", reason: ?[]const u8 = null, seconds: u32 = 0 },
+        leave_server: struct { server: []const u8, name: []const u8 = "", silent: bool },
         set_token: ?[]u8,
         set_autumn: []const u8,
     };
@@ -46,6 +49,22 @@ pub const Job = struct {
         return j.arena.allocator();
     }
 };
+
+pub const ModOp = enum { kick, ban, timeout, untimeout };
+
+/// Erro do servidor numa ação de moderação, em português.
+fn modError(err: anyerror) []const u8 {
+    const t = api_mod.Client.lastError();
+    const eq = std.mem.eql;
+    if (eq(u8, t, "NotElevated")) return "o cargo dessa pessoa é igual ou acima do seu";
+    if (eq(u8, t, "MissingPermission")) return "você não tem permissão para isso";
+    if (eq(u8, t, "IsElevated")) return "essa pessoa pode dar castigo também (não pode receber)";
+    if (eq(u8, t, "CannotRemoveYourself") or eq(u8, t, "CannotTimeoutYourself")) return "não dá para fazer isso consigo mesmo";
+    if (eq(u8, t, "InvalidOperation")) return "o servidor recusou (o dono não pode ser expulso/banido)";
+    if (eq(u8, t, "NotFound")) return "não encontrado (a pessoa já saiu?)";
+    if (err == error.RateLimited) return "muitas ações seguidas — espere um pouco";
+    return if (t.len > 0) t else @errorName(err);
+}
 
 pub const Worker = struct {
     gpa: std.mem.Allocator,
@@ -189,6 +208,45 @@ pub const Worker = struct {
                 .before = if (h.before) |b| try a.dupe(u8, b) else null,
                 .data = try api.fetchMessages(a, h.channel, h.before, 50),
             } },
+            .moderate => |m| {
+                const r: anyerror!void = switch (m.op) {
+                    .kick => api.kickMember(a, m.server, m.user),
+                    .ban => api.banMember(a, m.server, m.user, m.reason, m.seconds),
+                    .timeout => blk: {
+                        var tb: [40]u8 = undefined;
+                        const until = @import("perms.zig").formatIso(&tb, @import("util/sys.zig").nowMs() + @as(i64, m.seconds) * 1000) catch unreachable;
+                        break :blk api.timeoutMember(a, m.server, m.user, until);
+                    },
+                    .untimeout => api.timeoutMember(a, m.server, m.user, null),
+                };
+                const what = switch (m.op) {
+                    .kick => "expulsar",
+                    .ban => "banir",
+                    .timeout => "castigar",
+                    .untimeout => "tirar o castigo",
+                };
+                r catch |err| {
+                    self.notice(std.fmt.allocPrint(a, "não deu para {s} {s}", .{ what, m.name }) catch what, modError(err), true);
+                    return;
+                };
+                const done = switch (m.op) {
+                    .kick => "expulso(a) do servidor",
+                    .ban => "banido(a) do servidor",
+                    .timeout => "de castigo",
+                    .untimeout => "sem castigo",
+                };
+                self.notice(std.fmt.allocPrint(a, "{s}: {s}", .{ m.name, done }) catch done, "", false);
+                return;
+            },
+            .leave_server => |l| {
+                api.leaveServer(a, l.server, l.silent) catch |err| {
+                    self.notice("não deu para sair do servidor", modError(err), true);
+                    return;
+                };
+                // o Bonfire manda ServerMemberLeave (o store tira o servidor)
+                self.notice(std.fmt.allocPrint(a, "você saiu de {s}", .{l.name}) catch "você saiu do servidor", "", false);
+                return;
+            },
             .members => |m| e.kind = .{ .members = .{ .server = try a.dupe(u8, m.server), .data = try api.fetchMembers(a, m.server, m.online_only) } },
             .send => |s| {
                 var attach: [1][]const u8 = undefined;

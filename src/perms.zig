@@ -30,7 +30,7 @@ pub const Perm = enum(u6) {
 };
 
 pub fn bit(p: Perm) u64 {
-    return @as(u64, 1) << @intFromEnum(p);
+    return @as(u64, 1) << @backingInt(p);
 }
 
 /// GrantAllSafe: o que o dono tem.
@@ -87,6 +87,27 @@ pub fn parseIso(s: []const u8) ?i64 {
     const doe = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
     const days = era * 146097 + doe - 719468;
     return ((days * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms - off_min * 60_000;
+}
+
+/// ms desde 1970 → "AAAA-MM-DDTHH:MM:SS.mmmZ" (UTC), o formato do backend.
+pub fn formatIso(buf: []u8, ms: i64) ![]const u8 {
+    const days = @divFloor(ms, 86_400_000);
+    const rem = ms - days * 86_400_000;
+    // civil_from_days (Howard Hinnant)
+    const z = days + 719468;
+    const era = @divFloor(z, 146097);
+    const doe = z - era * 146097;
+    const yoe = @divFloor(doe - @divFloor(doe, 1460) + @divFloor(doe, 36524) - @divFloor(doe, 146096), 365);
+    const doy = doe - (365 * yoe + @divFloor(yoe, 4) - @divFloor(yoe, 100));
+    const mp = @divFloor(5 * doy + 2, 153);
+    const d = doy - @divFloor(153 * mp + 2, 5) + 1;
+    const m = if (mp < 10) mp + 3 else mp - 9;
+    const y = yoe + era * 400 + @as(i64, if (m <= 2) 1 else 0);
+    return std.fmt.bufPrint(buf, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}Z", .{
+        @as(u64, @intCast(y)),                         @as(u64, @intCast(m)),                                @as(u64, @intCast(d)),
+        @as(u64, @intCast(@divFloor(rem, 3_600_000))), @as(u64, @intCast(@mod(@divFloor(rem, 60_000), 60))), @as(u64, @intCast(@mod(@divFloor(rem, 1000), 60))),
+        @as(u64, @intCast(@mod(rem, 1000))),
+    });
 }
 
 /// Está de castigo agora?
@@ -146,6 +167,10 @@ test "parseIso" {
     try std.testing.expectEqual(@as(?i64, 1796440245000), parseIso("2026-12-05T00:10:45-03:00"));
     try std.testing.expectEqual(@as(?i64, 951782400000), parseIso("2000-02-29T00:00:00.000Z"));
     try std.testing.expect(parseIso("ontem") == null);
+    var b: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("2026-12-05T03:10:45.678Z", try formatIso(&b, 1796440245678));
+    try std.testing.expectEqualStrings("2000-02-29T00:00:00.000Z", try formatIso(&b, 951782400000));
+    try std.testing.expectEqualStrings("1970-01-01T00:00:00.000Z", try formatIso(&b, 0));
 }
 
 test "permissões e rank" {

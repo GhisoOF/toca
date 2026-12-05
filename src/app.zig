@@ -15,6 +15,7 @@ const config = @import("config.zig");
 const model = @import("net/model.zig");
 const deep = @import("util/deep.zig");
 const demovideo = @import("ui/demovideo.zig");
+const moderation = @import("ui/moderation.zig");
 /// "sid" da prévia da própria tela (não é trilha do LiveKit)
 const self_preview_sid = "\x00eu";
 const capture = @import("capture/capture.zig");
@@ -70,7 +71,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -267,6 +268,8 @@ pub const App = struct {
     watching: ?[]u8 = null,
     watching_user: ?[]u8 = null,
     /// assistindo a prévia da própria transmissão (watching fica null)
+    /// diálogo de moderação / sair do servidor (ui/moderation.zig)
+    moder: moderation.State = .{},
     watching_self: bool = false,
     /// vídeo ocupando o chat inteiro (f na tela da call)
     video_full: bool = false,
@@ -1025,8 +1028,66 @@ pub const App = struct {
                     }
                 } else if (self.voice_speaking.fetchRemove(sp.identity)) |kv| self.gpa.free(kv.key);
             },
+            .member_leave => |l| {
+                // eu saí/fui tirado: avisa com o nome (antes do store apagar)
+                var nb: [64]u8 = undefined;
+                var sname: []const u8 = "";
+                const me = std.mem.eql(u8, l.user, self.store.self_id);
+                if (me) if (self.store.server(l.server)) |sv| {
+                    const n = @min(sv.name.len, nb.len);
+                    @memcpy(nb[0..n], sv.name[0..n]);
+                    sname = nb[0..n];
+                };
+                self.store.apply(&e.kind, now) catch {};
+                self.fixServerSelection();
+                if (me and sname.len > 0) {
+                    if (std.mem.eql(u8, l.reason, "Kick")) {
+                        self.setNotice("você foi expulso(a) de {s}", .{sname}, true);
+                    } else if (std.mem.eql(u8, l.reason, "Ban")) {
+                        self.setNotice("você foi banido(a) de {s}", .{sname}, true);
+                    }
+                }
+            },
+            .server_delete, .server_create => {
+                self.store.apply(&e.kind, now) catch {};
+                self.fixServerSelection();
+            },
             else => self.store.apply(&e.kind, now) catch {},
         }
+    }
+
+    /// A lista de servidores mudou (saí, fui expulso/banido, servidor apagado
+    /// ou novo): `sel_server` é índice, então recalcula pelo canal aberto. Se
+    /// o canal (ou a call) era de um servidor que sumiu, sai dele.
+    fn fixServerSelection(self: *App) void {
+        const gone = struct {
+            fn f(app: *App, ch_id: []const u8) bool {
+                const ch = app.store.channels.get(ch_id) orelse return false;
+                const sid = ch.server orelse return false;
+                return app.store.serverIndex(sid) == null;
+            }
+        }.f;
+        if (self.voice_channel) |vc| if (gone(self, vc)) {
+            self.leaveVoice();
+            self.setNotice("a call era de um servidor que saiu da sua lista", .{}, true);
+        };
+        const sel = self.sel_channel orelse {
+            self.sel_server = null;
+            return;
+        };
+        if (gone(self, sel)) {
+            if (self.watching_self or self.watching != null) self.stopWatching();
+            self.focus = .servers;
+            self.selectServer(null);
+            // sem DMs para abrir: não deixa o canal órfão na tela
+            if (self.sel_channel) |still| if (gone(self, still)) {
+                self.gpa.free(still);
+                self.sel_channel = null;
+            };
+            return;
+        }
+        const ch = self.store.channels.get(sel) orelse return;
+        self.sel_server = if (ch.server) |sid| self.store.serverIndex(sid) else null;
     }
 
     fn setLoginError(self: *App, s: []const u8) void {
@@ -2631,6 +2692,7 @@ pub const App = struct {
                 },
                 .help => self.closeOverlay(),
                 .user_menu => callview.onText(self, txt),
+                .moderate => moderation.onText(self, txt),
                 else => {},
             }
             return;
@@ -2729,7 +2791,7 @@ pub const App = struct {
         }
     }
 
-    fn paste(self: *App, in: *Input) void {
+    pub fn paste(self: *App, in: *Input) void {
         _ = self;
         const t = c.SDL_GetClipboardText() orelse return;
         defer c.SDL_free(t);
@@ -2819,6 +2881,7 @@ pub const App = struct {
             .help => self.closeOverlay(),
             .audio => audio_settings.onKey(self, key),
             .user_menu => callview.onKey(self, key),
+            .moderate => moderation.onKey(self, key, ctrl),
             .prompt => switch (key) {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.submitPrompt(),
                 c.SDLK_TAB => if (self.prompt != null and self.prompt.? == .attach_file) self.completeAttachPath(),

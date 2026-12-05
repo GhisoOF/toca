@@ -339,6 +339,72 @@ pub const Client = struct {
         return self.json(model.VoiceToken, arena, .POST, try self.url(&b, "/channels/{s}/join_call", .{channel}), body);
     }
 
+    // ------------------------------------------------------------ moderação e servidor
+    // (rotas em stoatchat crates/delta/src/routes/servers e invites)
+
+    /// Expulsar: DELETE /servers/{s}/members/{u}
+    pub fn kickMember(self: *Client, arena: std.mem.Allocator, server: []const u8, user: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .DELETE, try self.url(&b, "/servers/{s}/members/{s}", .{ server, user }), null);
+    }
+
+    /// Banir: PUT /servers/{s}/bans/{u} {reason?, delete_message_seconds}
+    pub fn banMember(self: *Client, arena: std.mem.Allocator, server: []const u8, user: []const u8, reason: ?[]const u8, delete_secs: u32) !void {
+        var b: [1024]u8 = undefined;
+        const r = if (reason) |x| (if (x.len > 0) x[0..@min(x.len, 1024)] else null) else null;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .reason = r, .delete_message_seconds = delete_secs }, .{ .emit_null_optional_fields = false });
+        _ = try self.json(std.json.Value, arena, .PUT, try self.url(&b, "/servers/{s}/bans/{s}", .{ server, user }), body);
+    }
+
+    /// Castigo até `until_iso` (null = tira o castigo).
+    pub fn timeoutMember(self: *Client, arena: std.mem.Allocator, server: []const u8, user: []const u8, until_iso: ?[]const u8) !void {
+        var b: [1024]u8 = undefined;
+        const body = if (until_iso) |t|
+            try std.json.Stringify.valueAlloc(arena, .{ .timeout = t }, .{})
+        else
+            try std.json.Stringify.valueAlloc(arena, .{ .remove = [_][]const u8{"Timeout"} }, .{});
+        _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/servers/{s}/members/{s}", .{ server, user }), body);
+    }
+
+    /// Sair do servidor (para o dono, o mesmo DELETE apagaria — não chamamos).
+    pub fn leaveServer(self: *Client, arena: std.mem.Allocator, server: []const u8, silent: bool) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .DELETE, try self.url(&b, "/servers/{s}?leave_silently={}", .{ server, silent }), null);
+    }
+
+    pub fn unban(self: *Client, arena: std.mem.Allocator, server: []const u8, user: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .DELETE, try self.url(&b, "/servers/{s}/bans/{s}", .{ server, user }), null);
+    }
+
+    pub fn fetchBans(self: *Client, arena: std.mem.Allocator, server: []const u8) !model.BanList {
+        var b: [1024]u8 = undefined;
+        return self.json(model.BanList, arena, .GET, try self.url(&b, "/servers/{s}/bans", .{server}), null);
+    }
+
+    pub fn fetchInvites(self: *Client, arena: std.mem.Allocator, server: []const u8) ![]const model.ServerInvite {
+        var b: [1024]u8 = undefined;
+        return self.json([]const model.ServerInvite, arena, .GET, try self.url(&b, "/servers/{s}/invites", .{server}), null);
+    }
+
+    pub fn deleteInvite(self: *Client, arena: std.mem.Allocator, code: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .DELETE, try self.url(&b, "/invites/{s}", .{code}), null);
+    }
+
+    /// Cria convite para um canal: devolve o código.
+    pub fn createInvite(self: *Client, arena: std.mem.Allocator, channel: []const u8) ![]const u8 {
+        var b: [1024]u8 = undefined;
+        const r = try self.json(struct { _id: []const u8 }, arena, .POST, try self.url(&b, "/channels/{s}/invites", .{channel}), null);
+        return r._id;
+    }
+
+    /// Marca o servidor inteiro como lido.
+    pub fn ackServer(self: *Client, arena: std.mem.Allocator, server: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, .PUT, try self.url(&b, "/servers/{s}/ack", .{server}), null);
+    }
+
     pub fn setStatus(self: *Client, arena: std.mem.Allocator, presence: []const u8, text: ?[]const u8) !void {
         var b: [1024]u8 = undefined;
         const body = try std.json.Stringify.valueAlloc(arena, .{ .status = .{ .presence = presence, .text = text } }, .{});

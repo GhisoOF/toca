@@ -2,6 +2,9 @@
 //! um participante (botão direito / Enter): volume, silenciar só para mim,
 //! perfil, mensagem, mencionar, copiar ID — como o menu de usuário do for-web.
 const std = @import("std");
+const perms = @import("../perms.zig");
+const sys = @import("../util/sys.zig");
+const moderation = @import("moderation.zig");
 const c = @import("c");
 const appm = @import("../app.zig");
 const App = appm.App;
@@ -19,7 +22,8 @@ pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_wat
 
 // ================================================================ menu
 
-pub const Item = enum { watch, volume, silence, profile, message, mention, copy_id };
+pub const Item = enum { watch, volume, silence, profile, message, mention, copy_id, timeout, untimeout, kick, ban };
+const max_items = 11;
 
 /// Estado do menu aberto (o id fica num buffer fixo: sobrevive a frames).
 pub const Menu = struct {
@@ -56,7 +60,7 @@ fn isSelf(app: *App, uid: []const u8) bool {
 }
 
 /// Itens que fazem sentido para esta pessoa (volume só para quem está na call).
-fn items(app: *App, uid: []const u8, buf: *[7]Item) []const Item {
+fn items(app: *App, uid: []const u8, buf: *[max_items]Item) []const Item {
     var n: usize = 0;
     const me = isSelf(app, uid);
     // transmissão: só dá para assistir estando na call
@@ -79,6 +83,24 @@ fn items(app: *App, uid: []const u8, buf: *[7]Item) []const Item {
     buf[n] = .mention;
     buf[n + 1] = .copy_id;
     n += 2;
+    // moderação: só o que o servidor vai aceitar (perms.zig, como o for-web)
+    if (app.currentServer()) |sv| {
+        const now = sys.nowMs();
+        const me_id = app.store.self_id;
+        if (perms.canActOn(&app.store, sv._id, me_id, uid, .timeout_members, now)) {
+            const m = app.store.member(sv._id, uid);
+            buf[n] = if (m != null and perms.timedOut(m.?, now)) .untimeout else .timeout;
+            n += 1;
+        }
+        if (perms.canActOn(&app.store, sv._id, me_id, uid, .kick_members, now)) {
+            buf[n] = .kick;
+            n += 1;
+        }
+        if (perms.canActOn(&app.store, sv._id, me_id, uid, .ban_members, now)) {
+            buf[n] = .ban;
+            n += 1;
+        }
+    }
     return buf[0..n];
 }
 
@@ -104,6 +126,10 @@ fn label(app: *App, it: Item, uid: []const u8) []const u8 {
         .message => "Mandar mensagem",
         .mention => "Mencionar",
         .copy_id => "Copiar ID",
+        .timeout => "Castigar…",
+        .untimeout => "Tirar o castigo",
+        .kick => "Expulsar…",
+        .ban => "Banir…",
     };
 }
 
@@ -113,7 +139,7 @@ pub fn draw(app: *App) void {
     const a = app.fa();
     const m = &app.umenu;
     const uid = m.user();
-    var ib: [7]Item = undefined;
+    var ib: [max_items]Item = undefined;
     const its = items(app, uid, &ib);
     if (m.sel >= its.len) m.sel = @intCast(its.len - 1);
     const sid: ?[]const u8 = if (app.currentServer()) |s| s._id else null;
@@ -138,7 +164,8 @@ pub fn draw(app: *App) void {
         const rbg = if (sel) t.tuiColor(.selection_bg) else bg;
         g.fill(.{ .x = inner.x, .y = ry, .w = inner.w, .h = 1 }, rbg);
         if (sel) _ = g.text(inner.x, ry, t.glyph(.selected), .{ .fg = t.get(.accent), .bg = rbg, .max = 1 });
-        const fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground);
+        const danger = it == .kick or it == .ban;
+        const fg = if (danger) t.get(.@"error") else if (sel) t.get(.foreground) else t.get(.secondary_foreground);
         var cx = inner.x + 2;
         cx += g.text(cx, ry, label(app, it, uid), .{ .fg = fg, .bg = rbg, .style = .{ .bold = sel }, .max = inner.w - 2 });
         if (it == .volume) {
@@ -197,6 +224,18 @@ fn activate(app: *App, it: Item) void {
             app.closeOverlay();
             app.mentionUser(uid);
         },
+        .timeout, .untimeout, .kick, .ban => {
+            const sv = app.currentServer() orelse return;
+            var sb: [32]u8 = undefined;
+            const sid = sb[0..@min(sv._id.len, 32)];
+            @memcpy(sid, sv._id[0..sid.len]);
+            moderation.open(app, switch (it) {
+                .timeout => .timeout,
+                .untimeout => .untimeout,
+                .kick => .kick,
+                else => .ban,
+            }, sid, uid);
+        },
         .copy_id => {
             app.closeOverlay();
             var zb: [33]u8 = undefined;
@@ -209,14 +248,14 @@ fn activate(app: *App, it: Item) void {
 }
 
 fn current(app: *App) ?Item {
-    var ib: [7]Item = undefined;
+    var ib: [max_items]Item = undefined;
     const its = items(app, app.umenu.user(), &ib);
     if (its.len == 0) return null;
     return its[@min(app.umenu.sel, its.len - 1)];
 }
 
 pub fn onKey(app: *App, key: c.SDL_Keycode) void {
-    var ib: [7]Item = undefined;
+    var ib: [max_items]Item = undefined;
     const n = items(app, app.umenu.user(), &ib).len;
     const m = &app.umenu;
     switch (key) {
@@ -246,7 +285,7 @@ pub fn onWheel(app: *App, dy: i32) void {
 
 /// Clique num item; na linha do volume, a posição na barra vira a porcentagem.
 pub fn click(app: *App, idx: u8, cx: i32) void {
-    var ib: [7]Item = undefined;
+    var ib: [max_items]Item = undefined;
     const its = items(app, app.umenu.user(), &ib);
     if (idx >= its.len) return;
     app.umenu.sel = idx;

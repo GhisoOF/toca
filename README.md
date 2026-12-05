@@ -70,6 +70,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   lateral, num membro; ou `Enter` na tela da call): volume (0–200%, `←→`, roda ou clique
   na barra), silenciar só para mim, ver perfil, mandar mensagem, mencionar, copiar ID.
   O volume fica salvo para as próximas calls; `+`/`-`/`0` também valem no cartão escolhido
+- **moderação** (no mesmo menu, só quando o servidor vai aceitar: permissão do cargo e
+  cargo acima do da pessoa; nunca no dono nem em si): castigar (60 s a 1 semana) ou tirar
+  o castigo, expulsar, banir (motivo opcional e apagar as mensagens da última hora até 7
+  dias). Quem é expulso/banido sai da call e volta para as mensagens diretas, com aviso
 - **assistir transmissões de tela**: o cartão de quem transmite mostra "▶ transmitindo";
   no menu dela, "Assistir transmissão" (precisa estar na call). O vídeo aparece na tela
   da call, em cima dos cartões, com nome, resolução e fps; `F` alterna tela cheia (some
@@ -207,7 +211,7 @@ Na primeira execução aparece o login. A instância padrão é `https://stoat.c
 | tela da call: `←→↑↓` `Enter` `+` `-` `0` `Esc` | escolher, menu, volume, silenciar, voltar ao chat |
 | tela da call assistindo: `F`, `X` | tela cheia do vídeo, parar de assistir |
 | tela da call transmitindo: `P` | liga/desliga a prévia da sua tela (lembrada no `config.json`) |
-| botão direito num participante ou membro | menu (volume, silenciar, perfil, mensagem, mencionar, copiar ID) |
+| botão direito num participante ou membro | menu (volume, silenciar, perfil, mensagem, mencionar, copiar ID; castigar/expulsar/banir com permissão) |
 | `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
 | mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |
 

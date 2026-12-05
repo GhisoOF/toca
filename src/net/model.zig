@@ -135,6 +135,14 @@ pub const Server = struct {
 
 pub const MemberId = struct { server: []const u8, user: []const u8 };
 
+/// GET /servers/{id}/bans
+pub const BannedUser = struct { _id: []const u8, username: []const u8 = "", discriminator: []const u8 = "", avatar: ?File = null };
+pub const ServerBan = struct { _id: MemberId, reason: ?[]const u8 = null };
+pub const BanList = struct { users: []const BannedUser = &.{}, bans: []const ServerBan = &.{} };
+
+/// GET /servers/{id}/invites (Invite::Server)
+pub const ServerInvite = struct { _id: []const u8, server: []const u8 = "", creator: []const u8 = "", channel: []const u8 = "", uses: ?u64 = null, max_uses: ?u64 = null };
+
 pub const Member = struct {
     _id: MemberId,
     nickname: ?[]const u8 = null,

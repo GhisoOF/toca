@@ -68,7 +68,8 @@ pub const Kind = union(enum) {
     server_delete: []const u8,
     member_update: struct { id: model.MemberId, data: PartialMember, clear: []const []const u8 },
     member_join: model.MemberId,
-    member_leave: model.MemberId,
+    /// `reason`: "Leave", "Kick" ou "Ban" (vazio em servidores antigos)
+    member_leave: struct { server: []const u8, user: []const u8, reason: []const u8 = "" },
     role_update: struct { server: []const u8, role_id: []const u8, data: PartialRole },
     role_delete: struct { server: []const u8, role_id: []const u8 },
     user_update: struct { id: []const u8, data: PartialUser, clear: []const []const u8 },
