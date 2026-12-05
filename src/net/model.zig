@@ -98,11 +98,15 @@ pub const Category = struct {
     channels: []const []const u8 = &.{},
 };
 
+/// Permissões de um cargo/canal: liga `a`, desliga `d` (u64; bits em perms.zig).
+pub const Override = struct { a: u64 = 0, d: u64 = 0 };
+
 pub const Role = struct {
     name: []const u8 = "",
     colour: ?[]const u8 = null,
     hoist: ?bool = null,
     rank: ?i64 = null,
+    permissions: ?Override = null,
 };
 
 /// Versão "achatada" do mapa de cargos para guardar no store.
@@ -112,6 +116,7 @@ pub const RoleEntry = struct {
     colour: ?[]const u8 = null,
     hoist: bool = false,
     rank: i64 = 0,
+    permissions: Override = .{},
 };
 
 pub const Server = struct {
@@ -125,6 +130,7 @@ pub const Server = struct {
     roles: ?std.json.ArrayHashMap(Role) = null,
     /// contagem aproximada (o backend manda no Ready e no fetch do servidor)
     approximate_member_count: u64 = 0,
+    default_permissions: u64 = 0,
 };
 
 pub const MemberId = struct { server: []const u8, user: []const u8 };
@@ -248,6 +254,7 @@ pub fn flattenRoles(arena: std.mem.Allocator, roles: ?std.json.ArrayHashMap(Role
             .colour = e.value_ptr.colour,
             .hoist = e.value_ptr.hoist orelse false,
             .rank = e.value_ptr.rank orelse 0,
+            .permissions = e.value_ptr.permissions orelse .{},
         };
     }
     std.mem.sort(RoleEntry, out, {}, struct {
@@ -269,6 +276,7 @@ pub const StoredServer = struct {
     roles: []const RoleEntry = &.{},
     icon: ?File = null,
     approximate_member_count: u64 = 0,
+    default_permissions: u64 = 0,
 };
 
 /// Acima disto não vale baixar a lista com offline (igual ao for-web:
@@ -286,6 +294,7 @@ pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {
         .roles = try flattenRoles(arena, s.roles),
         .icon = s.icon,
         .approximate_member_count = s.approximate_member_count,
+        .default_permissions = s.default_permissions,
     };
 }
 

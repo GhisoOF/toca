@@ -433,6 +433,7 @@ pub const Store = struct {
                 if (u.data.categories) |c| try deep.replace(g, []const model.Category, &s.categories, c);
                 if (u.data.owner) |o| try deep.replace(g, []const u8, &s.owner, o);
                 if (u.data.icon) |ic| try deep.replace(g, ?model.File, &s.icon, ic);
+                if (u.data.default_permissions) |p| s.default_permissions = p;
                 for (u.clear) |f| if (std.mem.eql(u8, f, "Icon")) try deep.replace(g, ?model.File, &s.icon, null);
             },
             .server_delete => |id| if (self.serverIndex(id)) |i| {
@@ -442,9 +443,11 @@ pub const Store = struct {
             .member_update => |u| if (self.member(u.id.server, u.id.user)) |m| {
                 if (u.data.nickname) |n| try deep.replace(g, ?[]const u8, &m.nickname, n);
                 if (u.data.roles) |r| try deep.replace(g, ?[]const []const u8, &m.roles, r);
+                if (u.data.timeout) |t| try deep.replace(g, ?[]const u8, &m.timeout, t);
                 for (u.clear) |f| {
                     if (std.mem.eql(u8, f, "Nickname")) try deep.replace(g, ?[]const u8, &m.nickname, null);
                     if (std.mem.eql(u8, f, "Roles")) try deep.replace(g, ?[]const []const u8, &m.roles, null);
+                    if (std.mem.eql(u8, f, "Timeout")) try deep.replace(g, ?[]const u8, &m.timeout, null);
                 }
             },
             .member_join => |id| try self.putMember(.{ ._id = id }),
@@ -468,10 +471,11 @@ pub const Store = struct {
                             .colour = r.data.colour orelse x.colour,
                             .hoist = r.data.hoist orelse x.hoist,
                             .rank = r.data.rank orelse x.rank,
+                            .permissions = r.data.permissions orelse x.permissions,
                         });
                     } else try list.append(g, x);
                 }
-                if (!found) try list.append(g, .{ .id = r.role_id, .name = r.data.name orelse "", .colour = r.data.colour, .hoist = r.data.hoist orelse false, .rank = r.data.rank orelse 0 });
+                if (!found) try list.append(g, .{ .id = r.role_id, .name = r.data.name orelse "", .colour = r.data.colour, .hoist = r.data.hoist orelse false, .rank = r.data.rank orelse 0, .permissions = r.data.permissions orelse .{} });
                 try deep.replace(g, []const model.RoleEntry, &s.roles, list.items);
             },
             .role_delete => |r| if (self.server(r.server)) |s| {

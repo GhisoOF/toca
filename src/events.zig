@@ -19,6 +19,7 @@ pub const PartialServer = struct {
     categories: ?[]const model.Category = null,
     owner: ?[]const u8 = null,
     icon: ?model.File = null,
+    default_permissions: ?u64 = null,
 };
 pub const PartialUser = struct {
     username: ?[]const u8 = null,
@@ -39,6 +40,7 @@ pub const PartialRole = struct {
     colour: ?[]const u8 = null,
     hoist: ?bool = null,
     rank: ?i64 = null,
+    permissions: ?model.Override = null,
 };
 
 pub const ConnState = enum { offline, connecting, authenticating, ready, reconnecting };
