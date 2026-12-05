@@ -429,6 +429,11 @@ pub const Session = struct {
         // a descrição vem como "m=audio 9 …" (com o prefixo)
         if (n > 0 and isVideoDesc(desc[0..@intCast(n)])) return self.attachVideo(tr, desc[0..@intCast(n)]);
         if (n > 0 and !isAudioDesc(desc[0..@intCast(n)])) return;
+        // trilha nossa voltando (não deveria): não toca a própria voz
+        if (n > 0) if (audio_mod.msidParticipant(desc[0..@intCast(n)])) |psid| if (self.isSelf(psid)) {
+            log.warn("o servidor mandou a nossa própria trilha de áudio; ignorada", .{});
+            return;
+        };
         // dono da trilha (para o volume por usuário)
         if (n > 0) if (audio_mod.msidParticipant(desc[0..@intCast(n)])) |sid| self.ctl.setTrackSid(tr, sid);
         c.rtcSetUserPointer(tr, self);
@@ -1038,10 +1043,19 @@ pub const Session = struct {
         return null;
     }
 
+    /// Somos nós? (o LiveKit também manda ParticipantUpdate do participante
+    /// local, com as nossas próprias trilhas)
+    fn isSelf(self: *const Session, participant_sid: []const u8) bool {
+        return self.self_sid_len > 0 and std.mem.eql(u8, participant_sid, self.self_sid[0..self.self_sid_len]);
+    }
+
     /// ParticipantInfo: lembra identidade e assina trilhas de áudio novas.
     fn onParticipantInfo(self: *Session, data: []const u8) !void {
         const p = try parseParticipant(data);
         try self.rememberParticipant(p.sid, p.identity);
+        // Nunca assinar as próprias trilhas: o servidor obedece e devolve o
+        // nosso microfone, e a pessoa se ouve (bug do "retorno").
+        if (self.isSelf(p.sid)) return;
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         var new_sids: std.ArrayList([]const u8) = .empty;
@@ -1194,4 +1208,61 @@ test "descrição de trilha de áudio" {
     try std.testing.expect(Session.isAudioDesc("m=audio 9 UDP/TLS/RTP/SAVPF 111"));
     try std.testing.expect(Session.isAudioDesc("audio 9 UDP/TLS/RTP/SAVPF 111"));
     try std.testing.expect(!Session.isAudioDesc("m=video 9 UDP/TLS/RTP/SAVPF 96"));
+}
+
+test "não assina a própria trilha (retorno do microfone)" {
+    const a = std.testing.allocator;
+    var s: Session = .{
+        .gpa = a,
+        .io = std.testing.io,
+        .sink = null,
+        .opts = .{},
+        .http = undefined,
+        .url = &.{},
+        .token = &.{},
+        .waker = try ws_mod.Waker.init(),
+        .outbox = .init(a, std.testing.io),
+    };
+    defer {
+        s.waker.deinit();
+        while (s.outbox.tryPop()) |m| a.free(m);
+        s.outbox.deinit();
+        for (s.participants.items) |p| {
+            a.free(p.sid);
+            a.free(p.identity);
+        }
+        s.participants.deinit(a);
+        var it = s.subscribed.keyIterator();
+        while (it.next()) |k| a.free(k.*);
+        s.subscribed.deinit(a);
+    }
+    const me = "PA_eu";
+    @memcpy(s.self_sid[0..me.len], me);
+    s.self_sid_len = me.len;
+
+    // ParticipantInfo { sid, identity, tracks: [ TrackInfo { sid, type = AUDIO } ] }
+    const info = struct {
+        fn make(al: std.mem.Allocator, psid: []const u8, tsid: []const u8) ![]u8 {
+            var t: proto.Writer = .init(al);
+            defer t.buf.deinit(al);
+            try t.string(1, tsid);
+            try t.uint(2, 0);
+            var p: proto.Writer = .init(al);
+            defer p.buf.deinit(al);
+            try p.string(1, psid);
+            try p.string(2, "user");
+            try p.message(4, &t);
+            return al.dupe(u8, p.buf.items);
+        }
+    }.make;
+    const mine = try info(a, me, "TR_meu_mic");
+    defer a.free(mine);
+    try s.onParticipantInfo(mine);
+    try std.testing.expectEqual(@as(usize, 0), s.subscribed.count());
+    try std.testing.expect(s.outbox.tryPop() == null);
+
+    const other = try info(a, "PA_outra", "TR_mic_dela");
+    defer a.free(other);
+    try s.onParticipantInfo(other);
+    try std.testing.expect(s.subscribed.contains("TR_mic_dela"));
 }

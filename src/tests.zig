@@ -39,4 +39,5 @@ test {
     _ = @import("voice/video.zig");
     _ = @import("voice/screen.zig");
     _ = @import("voice/nodes.zig");
+    _ = @import("voice/session.zig");
 }
