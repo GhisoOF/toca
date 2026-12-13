@@ -195,6 +195,12 @@ async def login(req):
     return web.json_response({"result": "Success", "_id": "sess1", "user_id": ME, "token": TOKEN, "name": body.get("friendly_name", "")})
 
 
+async def sync_unreads(req):
+    # como o servidor real: o Ready não traz não lidas (channel_unreads vem
+    # desligado por padrão); o cliente pede aqui depois do Ready
+    return web.json_response(UNREADS)
+
+
 async def me(req):
     if not auth_ok(req):
         return web.json_response({"type": "NotAuthenticated"}, status=401)
@@ -521,7 +527,7 @@ async def events(req):
                 break
             await ws.send_str(json.dumps({"type": "Authenticated"}))
             ready = {"type": "Ready", "users": list(USERS.values()), "servers": SERVERS, "channels": list(CHANNELS.values()),
-                     "members": [m for m in MEMBERS if online_member(m)], "emojis": [{"_id": EMOJI_SOL, "name": "sol", "parent": {"type": "Server", "id": SRV}, "creator_id": ME}], "channel_unreads": UNREADS,
+                     "members": [m for m in MEMBERS if online_member(m)], "emojis": [{"_id": EMOJI_SOL, "name": "sol", "parent": {"type": "Server", "id": SRV}, "creator_id": ME}],
                      "voice_states": [{"id": k, "participants": [{"id": u} for u in v]} for k, v in VOICE.items()],
                      "user_settings": {}, "policy_changes": []}
             await ws.send_str(json.dumps(ready))
@@ -569,6 +575,7 @@ def main():
     app.router.add_post("/auth/session/login", login)
     app.router.add_post("/auth/session/logout", lambda r: web.Response(status=204))
     app.router.add_get("/users/@me", me)
+    app.router.add_get("/sync/unreads", sync_unreads)
     app.router.add_patch("/users/@me", patch_me)
     app.router.add_get("/channels/{cid}/messages", messages)
     app.router.add_post("/channels/{cid}/messages", send)

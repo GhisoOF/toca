@@ -26,6 +26,7 @@ pub const Job = struct {
         clipboard_image: struct { wayland: bool },
         member: struct { server: []const u8, user: []const u8, want_user: bool = false },
         profile: []const u8,
+        sync_unreads: void,
         discover: discover.Kind,
         invite_preview: []const u8,
         invite_join: []const u8,
@@ -344,6 +345,10 @@ pub const Worker = struct {
                 try api.react(a, x.channel, x.id, x.emoji, x.add);
                 return;
             },
+            .sync_unreads => e.kind = .{ .unreads = api.syncUnreads(a) catch |err| {
+                self.notice("não lidas", @errorName(err), true);
+                return;
+            } },
             .ack => |x| {
                 api.ack(a, x.channel, x.id) catch {};
                 return;

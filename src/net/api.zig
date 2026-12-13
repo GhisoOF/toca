@@ -306,6 +306,13 @@ pub const Client = struct {
         return self.json(model.User, arena, .GET, try self.url(&b, "/users/{s}", .{user}), null);
     }
 
+    /// Último lido e menções pendentes de cada canal (o for-web chama isto
+    /// logo depois do Ready: `ChannelUnreadCollection.sync`).
+    pub fn syncUnreads(self: *Client, arena: std.mem.Allocator) ![]const model.ChannelUnread {
+        var b: [1024]u8 = undefined;
+        return self.json([]const model.ChannelUnread, arena, .GET, try self.url(&b, "/sync/unreads", .{}), null);
+    }
+
     pub fn fetchProfile(self: *Client, arena: std.mem.Allocator, user: []const u8) !model.UserProfile {
         var b: [1024]u8 = undefined;
         return self.json(model.UserProfile, arena, .GET, try self.url(&b, "/users/{s}/profile", .{user}), null);

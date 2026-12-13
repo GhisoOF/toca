@@ -100,6 +100,8 @@ pub const Kind = union(enum) {
     /// membro buscado sob demanda (null = não é membro / erro: não pedir de novo)
     member_fetched: struct { server: []const u8, user: []const u8, member: ?model.Member, user_data: ?model.User = null },
     profile: struct { user: []const u8, bio: ?[]const u8 },
+    /// `GET /sync/unreads` (o Ready não traz isso por padrão)
+    unreads: []const model.ChannelUnread,
     // ---- Discover / convites (net/discover.zig)
     discover_data: struct {
         kind: discover.Kind,

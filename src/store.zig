@@ -93,6 +93,9 @@ pub const Store = struct {
     unreads: OwnedMap([]const u8) = .{},
     /// menções não lidas por canal
     mention_count: std.StringHashMapUnmanaged(u32) = .empty,
+    /// `GET /sync/unreads` já chegou depois do último Ready. Antes disso um
+    /// canal sem entrada conta como lido (senão tudo piscaria como não lido).
+    unreads_synced: bool = false,
     emojis: OwnedMap([]const u8) = .{},
     typing: std.StringHashMapUnmanaged(std.ArrayList(Typing)) = .empty,
     voice: OwnedMap([]const model.VoiceParticipant) = .{},
@@ -131,6 +134,7 @@ pub const Store = struct {
         self.members = .{};
         self.unreads.deinit(g);
         self.unreads = .{};
+        self.unreads_synced = false;
         self.emojis.deinit(g);
         self.emojis = .{};
         self.voice.deinit(g);
@@ -254,10 +258,15 @@ pub const Store = struct {
         return out.items;
     }
 
+    /// Mesma regra do for-web (`Channel.unread`): notas salvas nunca; menção
+    /// pendente sempre; senão compara o último lido com a última mensagem —
+    /// canal que nunca foi aberto (sem entrada) conta como lido desde "0".
     pub fn isUnread(self: *Store, ch: *const model.Channel) bool {
         const last = ch.last_message_id orelse return false;
+        if (ch.kind() == .saved) return false;
+        if (self.mentions(ch._id) > 0) return true;
         if (self.unreads.get(ch._id)) |read| return model.ulidLess(read.*, last);
-        return false;
+        return self.unreads_synced;
     }
 
     pub fn mentions(self: *Store, channel_id: []const u8) u32 {
@@ -374,6 +383,19 @@ pub const Store = struct {
                     if (u.mentions) |ms| if (ms.len > 0) try self.bumpMention(u._id.channel, @intCast(ms.len));
                 }
                 for (r.voice_states) |vs| try self.voice.put(g, vs.id, vs.participants);
+            },
+            .unreads => |list| {
+                // a lista do servidor é a verdade: substitui o que havia
+                self.unreads.deinit(g);
+                self.unreads = .{};
+                var cit = self.mention_count.iterator();
+                while (cit.next()) |e| g.free(e.key_ptr.*);
+                self.mention_count.clearRetainingCapacity();
+                for (list) |u| {
+                    if (u.last_id) |l| try self.unreads.put(g, u._id.channel, l);
+                    if (u.mentions) |ms| if (ms.len > 0) try self.bumpMention(u._id.channel, @intCast(@min(ms.len, std.math.maxInt(u32))));
+                }
+                self.unreads_synced = true;
             },
             .message => |m| {
                 if (m.author.len > 0) if (self.channels.get(m.channel)) |c| try deep.replace(g, ?[]const u8, &c.last_message_id, m._id);
@@ -684,4 +706,39 @@ test "store aplica eventos sem vazar memória" {
     try std.testing.expectEqualStrings("adm", s.memberRoles(a, "U2", "S1")[0].name); // rank 0 primeiro
     try s.apply(&ready, 0); // novo Ready limpa tudo
     try std.testing.expect(s.messages.get("C1") == null);
+}
+
+test "não lidas e menções vindas de /sync/unreads" {
+    const gpa = std.testing.allocator;
+    var s = Store.init(gpa);
+    defer s.deinit();
+    try s.setSelf("U1");
+    const ready: ev.Kind = .{ .ready = .{
+        .channels = &.{
+            .{ ._id = "C1", .channel_type = "TextChannel", .server = "S1", .name = "lido", .last_message_id = "01B" },
+            .{ ._id = "C2", .channel_type = "TextChannel", .server = "S1", .name = "nunca aberto", .last_message_id = "01B" },
+            .{ ._id = "C3", .channel_type = "TextChannel", .server = "S1", .name = "com menção", .last_message_id = "01B" },
+            .{ ._id = "C4", .channel_type = "SavedMessages", .last_message_id = "01B" },
+            .{ ._id = "C5", .channel_type = "TextChannel", .server = "S1", .name = "vazio" },
+        },
+    } };
+    try s.apply(&ready, 0);
+    // antes da sincronização, canal sem entrada não pisca como não lido
+    try std.testing.expect(!s.isUnread(s.channels.get("C2").?));
+    try s.apply(&.{ .unreads = &.{
+        .{ ._id = .{ .channel = "C1" }, .last_id = "01B" },
+        .{ ._id = .{ .channel = "C3" }, .last_id = "01B", .mentions = &.{ "01X", "01Y" } },
+    } }, 0);
+    try std.testing.expect(!s.isUnread(s.channels.get("C1").?));
+    try std.testing.expect(s.isUnread(s.channels.get("C2").?)); // nunca aberto
+    try std.testing.expect(s.isUnread(s.channels.get("C3").?)); // menção pendente
+    try std.testing.expectEqual(@as(u32, 2), s.mentions("C3"));
+    try std.testing.expect(!s.isUnread(s.channels.get("C4").?)); // notas salvas
+    try std.testing.expect(!s.isUnread(s.channels.get("C5").?)); // sem mensagens
+    try s.markRead("C3", "01B");
+    try std.testing.expect(!s.isUnread(s.channels.get("C3").?));
+    // novo Ready volta ao estado "não sincronizado"
+    try s.apply(&ready, 0);
+    try std.testing.expect(!s.isUnread(s.channels.get("C2").?));
+    try std.testing.expectEqual(@as(u32, 0), s.mentions("C3"));
 }

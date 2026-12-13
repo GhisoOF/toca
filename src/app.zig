@@ -969,6 +969,11 @@ pub const App = struct {
             },
             .ready => {
                 self.store.apply(&e.kind, now) catch {};
+                // o Ready não traz não lidas/menções por padrão: busca à parte
+                if (self.worker.newJob()) |j| {
+                    j.kind = .sync_unreads;
+                    self.worker.submit(j);
+                } else |_| {}
                 self.forgetMemberRequests();
                 self.screen = .main;
                 self.restoreSelection();
@@ -995,6 +1000,14 @@ pub const App = struct {
                     _ = c.SDL_FlashWindow(self.window, c.SDL_FLASH_UNTIL_FOCUSED);
                 }
                 if (here and self.msg_sel != null) self.msg_sel = self.msg_sel.? + 1;
+            },
+            .unreads => {
+                self.store.apply(&e.kind, now) catch {};
+                // a lista pode ser mais velha que o canal aberto agora: marca
+                // de novo (o ack local é deduplicado por `last_ack`)
+                if (self.last_ack) |la| self.gpa.free(la);
+                self.last_ack = null;
+                if (!self.bg and self.focused_window) self.ack();
             },
             .dm_opened => |ch| {
                 self.store.apply(&e.kind, now) catch {};
