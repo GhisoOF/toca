@@ -365,6 +365,43 @@ fn drawServers(app: *App, r: Rect) void {
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = i });
         y += 1;
     }
+    drawActions(app, inner, y);
+}
+
+/// Ações clicáveis no espaço vazio embaixo da lista de servidores, cada uma
+/// com o atalho que faz o mesmo. Ficam presas embaixo; entram as que couberem
+/// (em ordem de prioridade) sem cobrir a lista.
+fn drawActions(app: *App, inner: Rect, list_end: i32) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const Act = struct { txt: []const u8, key: []const u8, act: appm.HitAction };
+    const acts = [_]Act{
+        .{ .txt = "comandos", .key = "/", .act = .{ .insert_slash = {} } },
+        .{ .txt = "ir para", .key = "^K", .act = .{ .command = .switcher } },
+        .{ .txt = "buscar", .key = "^F", .act = .{ .command = .search } },
+        .{ .txt = "anexar", .key = "^O", .act = .{ .command = .attach } },
+        .{ .txt = "fixadas", .key = "", .act = .{ .command = .pinned } },
+        .{ .txt = "notificações", .key = "", .act = .{ .command = .notif_channel } },
+        .{ .txt = "amigos", .key = "", .act = .{ .command = .friends } },
+        .{ .txt = "conta", .key = "", .act = .{ .command = .account } },
+        .{ .txt = "config", .key = "F4", .act = .{ .command = .settings } },
+        .{ .txt = "tema", .key = "F2", .act = .{ .command = .theme_editor } },
+        .{ .txt = "todos", .key = "^P", .act = .{ .open_palette = {} } },
+        .{ .txt = "ajuda", .key = "F1", .act = .{ .command = .help } },
+    };
+    // título + separador + itens; precisa de folga para não colar na lista
+    const free = inner.y + inner.h - list_end - 3;
+    if (free < 3 or inner.w < 10) return;
+    const n: usize = @intCast(@min(free, @as(i32, acts.len)));
+    var y = inner.y + inner.h - @as(i32, @intCast(n));
+    g.hline(inner.x, y - 2, inner.w, t.border.chars().h, t.tuiColor(.border));
+    _ = g.text(inner.x + 1, y - 1, "ações", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+    for (acts[0..n]) |a| {
+        _ = g.text(inner.x + 1, y, a.txt, .{ .fg = t.get(.secondary_foreground), .max = inner.w - @as(i32, if (a.key.len > 0) 5 else 1) });
+        if (a.key.len > 0) _ = g.textRight(inner.x + inner.w - 1, y, a.key, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, a.act);
+        y += 1;
+    }
 }
 
 fn badge(app: *App, right: i32, y: i32, n: u32) void {
@@ -1303,11 +1340,8 @@ fn drawChat(app: *App, r: Rect) void {
     const in_rows: i32 = @intCast(std.math.clamp(app.input.rows(in_w), 1, 8));
     var extra: i32 = 0;
     if (app.reply_to != null or app.editing != null) extra = 1;
-    // linha de botões embaixo do campo (some em janela muito baixa)
-    const btn_rows: i32 = if (inner.h >= in_rows + extra + 8) 1 else 0;
-    var bottom = inner.takeBottom(in_rows + extra + 1 + btn_rows);
+    var bottom = inner.takeBottom(in_rows + extra + 1);
     const typing_row = bottom.takeTop(1);
-    if (btn_rows > 0) drawChatButtons(app, bottom.takeBottom(1));
     // separador
     if (t.border != .none) g.separator(r, typing_row.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
     drawTyping(app, .{ .x = typing_row.x, .y = typing_row.y, .w = typing_row.w, .h = 1 });
@@ -1340,39 +1374,6 @@ fn drawChat(app: *App, r: Rect) void {
     drawMessages(app, inner);
     // ---- autocompletar: por cima das mensagens, colado no separador
     drawCompletion(app, inner, typing_row.y);
-}
-
-/// Botões embaixo do campo: as ações mais usadas do canal, cada uma com o
-/// atalho — clicar faz o mesmo que a tecla.
-fn drawChatButtons(app: *App, row: Rect) void {
-    const g = &app.grid;
-    const t = &app.theme;
-    const Btn = struct { txt: []const u8, act: appm.HitAction };
-    // em ordem de prioridade: entram os que couberem
-    const btns = [_]Btn{
-        .{ .txt = " / comandos ", .act = .{ .insert_slash = {} } },
-        .{ .txt = " buscar ^F ", .act = .{ .command = .search } },
-        .{ .txt = " anexar ^O ", .act = .{ .command = .attach } },
-        .{ .txt = " fixadas ", .act = .{ .command = .pinned } },
-        .{ .txt = " notificações ", .act = .{ .command = .notif_channel } },
-    };
-    const room = row.w;
-    var n: usize = 0;
-    var total: i32 = 0;
-    for (btns) |b| {
-        const w: i32 = @as(i32, @intCast(width.strWidth(b.txt))) + 1;
-        if (total + w > room) break;
-        total += w;
-        n += 1;
-    }
-    if (n == 0) return;
-    var x = row.x;
-    const bg = t.get(.block).over(t.get(.primary_background));
-    for (btns[0..n]) |b| {
-        const w = g.text(x, row.y, b.txt, .{ .fg = t.get(.secondary_foreground), .bg = bg });
-        app.addHit(.{ .x = x, .y = row.y, .w = w, .h = 1 }, b.act);
-        x += w + 1;
-    }
 }
 
 /// Digitando o argumento de um /comando: uma linha com o que ele espera.

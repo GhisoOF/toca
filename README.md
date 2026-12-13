@@ -247,7 +247,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
 | `/` no campo | lista de comandos com descrição e atalho: `Enter` executa, `Tab` completa (para os que recebem argumento, ex. `/buscar texto`) |
 | botão direito na mensagem / NORMAL: `m` | menu da mensagem com o atalho de cada ação |
-| botões embaixo do campo / barra de status | `/ comandos`, buscar, anexar, fixadas, notificações; `^K` `^P` `F4` `F2` `F1` clicáveis |
+| coluna da esquerda, embaixo dos servidores / barra de status | **ações** clicáveis com o atalho ao lado (comandos, ir para, buscar, anexar, fixadas, notificações, amigos, conta, config, tema, todos, ajuda); `^K` `^P` `F4` `F2` `F1` da barra também clicam |
 | `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
 | `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
 | `/amigos` | amigos, pedidos e bloqueados: Enter DM/aceita, `x` desfaz/recusa/desbloqueia, `b` bloqueia, `n` pedido (nome#1234), Espaço + `g` cria grupo |
