@@ -24,6 +24,7 @@ const usage =
     \\  --discover-check         lê o Discover do stt.gg (servidores, bots, temas)
     \\  --members-check [SERV]   confere se a lista de membros do servidor é lida
     \\  --profile-check [USER]   mostra a bio (padrão: a sua) e como o markdown a entende
+    \\  --unreads-check          de onde vêm as menções/pedidos do contador de Mensagens
     \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
     \\  --screen-check           captura a tela (portal/X11) e codifica 720p30 por 5 s
     \\  --camera-check           captura a webcam (V4L2) e codifica 720p30 por 5 s
@@ -75,6 +76,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 1 and std.mem.eql(u8, args[1], "--video-check")) return @import("media/video.zig").selfCheck(gpa);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--members-check")) return @import("memberscheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--profile-check")) return @import("profilecheck.zig").run(gpa, io, &p, args[2..]);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--unreads-check")) return @import("unreadscheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--voice-check")) {
         try @import("voicecheck.zig").run(gpa, io, init.environ_map, &p, args[2..]);
         return;

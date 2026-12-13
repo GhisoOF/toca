@@ -284,6 +284,18 @@ pub const Store = struct {
         self.version +%= 1;
     }
 
+    /// Menções mais novas que o último lido. O servidor registra a menção numa
+    /// tarefa atrasada; se ela roda depois do ack, a menção fica na lista para
+    /// sempre (já lida) — por isso não dá para confiar no total.
+    fn freshMentions(u: model.ChannelUnread) u32 {
+        const ms = u.mentions orelse return 0;
+        var n: u32 = 0;
+        for (ms) |m| {
+            if (u.last_id == null or model.ulidLess(u.last_id.?, m)) n +|= 1;
+        }
+        return n;
+    }
+
     fn bumpMention(self: *Store, channel_id: []const u8, n: u32) !void {
         const gop = try self.mention_count.getOrPut(self.gpa, channel_id);
         if (!gop.found_existing) {
@@ -391,7 +403,8 @@ pub const Store = struct {
                 for (r.emojis) |e| try self.emojis.put(g, e._id, e.name);
                 for (r.channel_unreads) |u| {
                     if (u.last_id) |l| try self.unreads.put(g, u._id.channel, l);
-                    if (u.mentions) |ms| if (ms.len > 0) try self.bumpMention(u._id.channel, @intCast(ms.len));
+                    const n = freshMentions(u);
+                    if (n > 0) try self.bumpMention(u._id.channel, n);
                 }
                 for (r.voice_states) |vs| try self.voice.put(g, vs.id, vs.participants);
             },
@@ -410,7 +423,8 @@ pub const Store = struct {
                 self.mention_count.clearRetainingCapacity();
                 for (list) |u| {
                     if (u.last_id) |l| try self.unreads.put(g, u._id.channel, l);
-                    if (u.mentions) |ms| if (ms.len > 0) try self.bumpMention(u._id.channel, @intCast(@min(ms.len, std.math.maxInt(u32))));
+                    const n = freshMentions(u);
+                    if (n > 0) try self.bumpMention(u._id.channel, n);
                 }
                 self.unreads_synced = true;
             },
@@ -747,10 +761,15 @@ test "não lidas e menções vindas de /sync/unreads" {
     try s.apply(&ready, 0);
     // antes da sincronização, canal sem entrada não pisca como não lido
     try std.testing.expect(!s.isUnread(s.channels.get("C2").?));
-    try s.apply(&.{ .unreads = &.{
-        .{ ._id = .{ .channel = "C1" }, .last_id = "01B" },
-        .{ ._id = .{ .channel = "C3" }, .last_id = "01B", .mentions = &.{ "01X", "01Y" } },
-    } }, 0);
+    try s.apply(&.{
+        .unreads = &.{
+            .{ ._id = .{ .channel = "C1" }, .last_id = "01B" },
+            .{ ._id = .{ .channel = "C3" }, .last_id = "01B", .mentions = &.{ "01X", "01Y", "01A" } },
+            // menção que o servidor deixou para trás (já lida): não conta
+            .{ ._id = .{ .channel = "C5" }, .last_id = "01Z", .mentions = &.{"01M"} },
+        },
+    }, 0);
+    try std.testing.expectEqual(@as(u32, 0), s.mentions("C5"));
     try std.testing.expect(!s.isUnread(s.channels.get("C1").?));
     try std.testing.expect(s.isUnread(s.channels.get("C2").?)); // nunca aberto
     try std.testing.expect(s.isUnread(s.channels.get("C3").?)); // menção pendente

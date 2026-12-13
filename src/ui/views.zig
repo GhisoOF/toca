@@ -305,18 +305,28 @@ fn drawServers(app: *App, r: Rect) void {
         while (it.next()) |e| {
             const ch = e.value_ptr;
             if (ch.server != null) continue;
-            if (ch.kind() == .dm or ch.kind() == .group) {
+            // só o que aparece na lista: DM fechada (active=false) some dela e
+            // não teria como ser lida
+            if (ch.kind() == .group or (ch.kind() == .dm and (ch.active orelse false))) {
                 if (app.store.notif.isMuted(ch, now)) continue;
                 if (app.store.isUnread(ch)) unread = true;
                 mentions += app.store.mentions(ch._id);
             }
         }
-        // pedidos de amizade recebidos contam no badge (o Home do for-web)
-        mentions += @intCast(@import("friends_view.zig").incoming(app));
+        // pedidos de amizade recebidos: marca própria (♥N), separada das menções
+        const requests = @import("friends_view.zig").incoming(app);
         var lb: [64]u8 = undefined;
         const l = std.fmt.bufPrint(&lb, "{s} Mensagens", .{t.glyph(.home)}) catch "DMs";
         _ = g.text(inner.x + 2, y, l, .{ .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel or unread }, .max = inner.w - 4 });
-        if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions);
+        var right = inner.x + inner.w - 1;
+        if (mentions > 0) {
+            badge(app, right, y, mentions);
+            right -= 3;
+        }
+        if (requests > 0) {
+            var rb: [16]u8 = undefined;
+            _ = g.textRight(right, y, std.fmt.bufPrint(&rb, "♥{d}", .{@min(requests, 99)}) catch "♥", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+        }
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = null });
         y += 1;
     }
