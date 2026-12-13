@@ -13,6 +13,12 @@ Como testei:
 
 Legenda: ✅ tem · 🟡 parcial · ❌ não tem.
 
+> **Atualização (mesmo dia):** os quatro primeiros itens das prioridades foram feitos:
+> não lidas/menções via `/sync/unreads` (`17aea1d`), autocompletar `@ % # :`
+> (`4a7e108`), notificações do sistema com níveis e silêncio sincronizados com o
+> for-web (`fd94bf6`) e a tela de configurações F4 (`ea41db2`). As tabelas abaixo
+> mostram o estado **antes** deles.
+
 ---
 
 ## Bug encontrado no toca (funciona no oficial)
