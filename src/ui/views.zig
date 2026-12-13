@@ -52,6 +52,7 @@ pub fn draw(app: *App) void {
         .server_menu => @import("servermenu.zig").draw(app),
         .notif_menu => @import("notifmenu.zig").draw(app),
         .settings => @import("settings_view.zig").draw(app),
+        .search => @import("search_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
         .accounts => @import("accounts_view.zig").draw(app),
         .discover => {
@@ -893,6 +894,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         rb.newline();
         rb.indent = body_indent;
     } else rb.indent = body_indent;
+    if (m.pinned) rb.push(.{ .text = "[fixada] ", .fg = t.get(.warning) });
 
     const body_fg = if (m.pending) dim else if (m.failed) t.get(.@"error") else fg;
     if (m.content) |content| if (content.len > 0) {
@@ -2365,6 +2367,7 @@ fn drawHelp(app: *App) void {
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
         .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
         .{ "s  u (NORMAL)", "revelar spoiler  ir à mensagem respondida" },
+        .{ "P (NORMAL)  Ctrl+F", "fixar/desafixar  buscar (/buscar, /fixadas)" },
         .{ "p (NORMAL) / clique", "perfil do autor / do membro" },
         .{ "/discover  /convite X", "Discover do stt.gg / entrar por convite" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },

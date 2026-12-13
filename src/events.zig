@@ -51,7 +51,8 @@ pub const Kind = union(enum) {
     session_invalid: void,
     ready: model.Ready,
     message: model.Message,
-    message_update: struct { id: []const u8, channel: []const u8, content: ?[]const u8, edited: ?[]const u8, embeds: ?[]const model.Embed },
+    /// `pinned`: true fixou, false desafixou (clear: ["Pinned"]), null nada mudou
+    message_update: struct { id: []const u8, channel: []const u8, content: ?[]const u8, edited: ?[]const u8, embeds: ?[]const model.Embed, pinned: ?bool = null },
     message_append: struct { id: []const u8, channel: []const u8, embeds: ?[]const model.Embed },
     message_delete: struct { id: []const u8, channel: []const u8 },
     bulk_delete: struct { channel: []const u8, ids: []const []const u8 },
@@ -107,6 +108,8 @@ pub const Kind = union(enum) {
     notif_settings: []const u8,
     /// clique numa notificação do sistema (notify.zig): abrir o canal
     notify_open: []const u8,
+    /// resultado de /channels/{id}/search (busca ou fixadas)
+    search_results: struct { channel: []const u8, query: []const u8, pinned: bool, data: model.MessagesWithUsers },
     // ---- Discover / convites (net/discover.zig)
     discover_data: struct {
         kind: discover.Kind,

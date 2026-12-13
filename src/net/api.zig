@@ -245,6 +245,23 @@ pub const Client = struct {
         return self.json(model.MessagesWithUsers, arena, .GET, u, null);
     }
 
+    /// Fixa (`on`) ou desafixa uma mensagem (ManageMessages; em DM qualquer um).
+    pub fn pin(self: *Client, arena: std.mem.Allocator, channel: []const u8, id: []const u8, on: bool) !void {
+        var b: [1024]u8 = undefined;
+        return self.json(void, arena, if (on) .POST else .DELETE, try self.url(&b, "/channels/{s}/messages/{s}/pin", .{ channel, id }), null);
+    }
+
+    /// Busca no canal (`query`, texto completo do Mongo, 1..64) ou as fixadas
+    /// (`pinned`; o servidor não aceita os dois juntos).
+    pub fn search(self: *Client, arena: std.mem.Allocator, channel: []const u8, query: ?[]const u8, pinned: bool) !model.MessagesWithUsers {
+        var b: [1024]u8 = undefined;
+        const body = if (pinned)
+            try std.json.Stringify.valueAlloc(arena, .{ .pinned = true, .limit = 100, .sort = "Latest", .include_users = true }, .{})
+        else
+            try std.json.Stringify.valueAlloc(arena, .{ .query = query orelse "", .limit = 100, .sort = "Relevance", .include_users = true }, .{});
+        return self.json(model.MessagesWithUsers, arena, .POST, try self.url(&b, "/channels/{s}/search", .{channel}), body);
+    }
+
     pub const Reply = struct { id: []const u8, mention: bool };
 
     pub fn sendMessage(self: *Client, arena: std.mem.Allocator, channel: []const u8, content: []const u8, nonce: []const u8, replies: []const Reply, attachments: []const []const u8) !model.WireMessage {

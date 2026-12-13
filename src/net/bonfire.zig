@@ -255,9 +255,13 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
     }
     if (eq(u8, t, "Message")) return .{ .message = try model.flattenMessage(a, try P(model.WireMessage, a, v)) };
     if (eq(u8, t, "MessageUpdate")) {
-        const D = struct { content: ?[]const u8 = null, edited: ?[]const u8 = null, embeds: ?[]const model.Embed = null };
+        const D = struct { content: ?[]const u8 = null, edited: ?[]const u8 = null, embeds: ?[]const model.Embed = null, pinned: ?bool = null };
         const d = try P(D, a, field(v, "data"));
-        return .{ .message_update = .{ .id = try strField(a, v, "id"), .channel = try strField(a, v, "channel"), .content = d.content, .edited = d.edited, .embeds = d.embeds } };
+        var pinned = d.pinned;
+        for (try clearList(a, v)) |cl| if (eq(u8, cl, "Pinned")) {
+            pinned = false;
+        };
+        return .{ .message_update = .{ .id = try strField(a, v, "id"), .channel = try strField(a, v, "channel"), .content = d.content, .edited = d.edited, .embeds = d.embeds, .pinned = pinned } };
     }
     if (eq(u8, t, "MessageAppend")) {
         const D = struct { embeds: ?[]const model.Embed = null };

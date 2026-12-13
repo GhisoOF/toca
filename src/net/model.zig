@@ -193,6 +193,7 @@ pub const WireMessage = struct {
     reactions: ?std.json.ArrayHashMap([]const []const u8) = null,
     masquerade: ?Masquerade = null,
     webhook: ?Webhook = null,
+    pinned: ?bool = null,
     user: ?User = null,
     member: ?Member = null,
 };
@@ -217,6 +218,7 @@ pub const Message = struct {
     reactions: []const Reaction = &.{},
     masquerade: ?Masquerade = null,
     webhook: ?Webhook = null,
+    pinned: bool = false,
     /// Mensagem enviada por nós ainda não confirmada pelo servidor.
     pending: bool = false,
     failed: bool = false,
@@ -247,6 +249,7 @@ pub fn flattenMessage(arena: std.mem.Allocator, w: WireMessage) !Message {
         .reactions = reactions,
         .masquerade = w.masquerade,
         .webhook = w.webhook,
+        .pinned = w.pinned orelse false,
     };
 }
 

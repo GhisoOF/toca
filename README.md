@@ -36,6 +36,8 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
   status (online/ausente/ocupado/foco/invisível)
+- busca de mensagens e mensagens fixadas (a mesma rota do for-web, `/channels/{id}/search`);
+  moderadores (gerenciar mensagens) também apagam mensagens dos outros com `d`
 - separador **novas mensagens** antes da primeira não lida ao abrir o canal
 - autocompletar no campo como no cliente oficial: `@` membros, `%` cargos, `#` canais e
   `:` emojis (unicode e do servidor), a partir do 2º caractere. O campo mostra `@Ana` e o
@@ -235,6 +237,8 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `↑` com input vazio | editar sua última mensagem |
 | NORMAL: `j k g G` | mover seleção |
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
+| `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
+| `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |
 | NORMAL: `s`, `u` | revelar/esconder spoiler, ir até a mensagem respondida (busca no histórico) |
 | `Ctrl+O` ou `/anexar caminho` | enviar arquivo (`Tab` completa o caminho) |
 | arrastar um arquivo para a janela | enviar arquivo |

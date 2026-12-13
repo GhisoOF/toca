@@ -21,6 +21,8 @@ const fake_camera = @import("capture/fake.zig");
 const servermenu = @import("ui/servermenu.zig");
 const notifmenu = @import("ui/notifmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
+const search_view = @import("ui/search_view.zig");
+const perms = @import("perms.zig");
 const accounts = @import("accounts.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
@@ -88,7 +90,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -125,6 +127,7 @@ pub const max_upload = 20 * 1024 * 1024;
 pub const PromptAction = union(enum) {
     attach_file: void,
     invite_code: void,
+    search: void,
     react: void,
     status_text: void,
     preset_save: void,
@@ -316,6 +319,7 @@ pub const App = struct {
     smenu: servermenu.Menu = .{},
     nmenu: notifmenu.Menu = .{},
     settings: settings_view.State = .{},
+    search: search_view.State = .{},
     sset: serversettings.State = .{},
     /// assistindo a prévia da própria transmissão (watching fica null)
     watching_self: bool = false,
@@ -485,6 +489,7 @@ pub const App = struct {
         self.hits.deinit(g);
         self.overlay_input.deinit();
         self.comp_arena.deinit();
+        search_view.free(self);
         var rit = self.revealed.keyIterator();
         while (rit.next()) |k| g.free(k.*);
         self.revealed.deinit(g);
@@ -921,6 +926,7 @@ pub const App = struct {
             },
         };
         switch (e.kind) {
+            .search_results => return search_view.apply(self, e),
             .discover_data => |d| {
                 const i = @backingInt(d.kind);
                 if (self.disc_data[i]) |old| old.destroy(self.gpa);
@@ -945,7 +951,7 @@ pub const App = struct {
         // conta fora da tela: só o que é dela (nada de call, diálogos ou
         // coisas que a pessoa pediu na outra conta e já deixou para trás)
         if (self.bg) switch (e.kind) {
-            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .bans_data, .invites_data, .profile, .screen_source => return,
+            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .bans_data, .invites_data, .profile, .screen_source, .search_results => return,
             else => {},
         };
         switch (e.kind) {
@@ -1036,6 +1042,7 @@ pub const App = struct {
             .history => |h| {
                 self.store.apply(&e.kind, now) catch {};
                 if (self.jump_to != null) if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel)) self.continueJump();
+                if (h.before == null) if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel)) self.pruneUnreadMark();
                 if (!self.bg) if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel) and h.before == null) self.ack();
             },
             .message => |m| {
@@ -1056,12 +1063,15 @@ pub const App = struct {
             .notif_settings => {
                 self.store.apply(&e.kind, now) catch {};
             },
-            .notify_open => {}, // tratado em applyEvent (pode trocar de conta)
+            .notify_open, .search_results => {}, // tratados em applyEvent
             .unreads => {
                 self.store.apply(&e.kind, now) catch {};
                 // canal aberto antes da lista chegar (último canal ao conectar):
                 // agora dá para saber onde parou a leitura
-                if (self.unreadMarkFor(self.sel_channel) == null) if (self.currentChannel()) |cc| self.setUnreadMark(cc);
+                if (self.unreadMarkFor(self.sel_channel) == null) if (self.currentChannel()) |cc| {
+                    self.setUnreadMark(cc);
+                    if (self.store.messages.get(cc._id)) |cm| if (cm.loaded) self.pruneUnreadMark();
+                };
                 // a lista pode ser mais velha que o canal aberto agora: marca
                 // de novo (o ack local é deduplicado por `last_ack`)
                 if (self.last_ack) |la| self.gpa.free(la);
@@ -1386,7 +1396,10 @@ pub const App = struct {
         if (self.focus == .voice_panel and ch.kind() != .voice) self.focus = .input;
         if (ch.hasChat()) {
             const cm = self.store.channelMessages(id) catch return;
-            if (!cm.loaded) self.requestHistory(id, null) else if (!self.bg) self.ack();
+            if (!cm.loaded) self.requestHistory(id, null) else {
+                self.pruneUnreadMark();
+                if (!self.bg) self.ack();
+            }
         }
         if (!self.bg) c.SDL_SetWindowTitle(self.window, self.titleZ());
         self.dirty = true;
@@ -1406,11 +1419,42 @@ pub const App = struct {
         self.unread_mark_ch = self.gpa.dupe(u8, ch._id) catch null;
     }
 
+    /// Se nada carregado é mais novo que a marca (canal já estava lido),
+    /// tira a marca: mensagem que chega com o canal aberto não ganha separador.
+    fn pruneUnreadMark(self: *App) void {
+        const mark = self.unreadMarkFor(self.sel_channel) orelse return;
+        for (self.currentMessages()) |m| {
+            if (!std.mem.eql(u8, m.author, self.store.self_id) and model.ulidLess(mark, m._id)) return;
+        }
+        if (self.unread_mark) |x| self.gpa.free(x);
+        self.unread_mark = null;
+    }
+
     pub fn unreadMarkFor(self: *App, channel: ?[]const u8) ?[]const u8 {
         const ch = channel orelse return null;
         const mc = self.unread_mark_ch orelse return null;
         if (!std.mem.eql(u8, ch, mc)) return null;
         return self.unread_mark;
+    }
+
+    /// Pode apagar/fixar mensagens dos outros aqui (ManageMessages; em DM e
+    /// grupo, fixar é livre). Só cargos do servidor (sem override de canal).
+    fn canManageMessages(self: *App) bool {
+        const ch = self.currentChannel() orelse return false;
+        const sid = ch.server orelse return false;
+        return perms.has(perms.server(&self.store, sid, self.store.self_id, sys.nowMs()), .manage_messages);
+    }
+
+    /// `P`: fixa/desafixa a mensagem escolhida.
+    fn togglePin(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        const ch = self.currentChannel() orelse return;
+        if (ch.server != null and !self.canManageMessages()) return self.setNotice("fixar precisa da permissão de gerenciar mensagens", .{}, true);
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .pin = .{ .channel = a.dupe(u8, m.channel) catch return, .id = a.dupe(u8, m._id) catch return, .on = !m.pinned } };
+        self.worker.submit(j);
+        self.setNotice("{s}…", .{if (m.pinned) "desafixando" else "fixando"}, false);
     }
 
     /// `s`: mostra/esconde os spoilers da mensagem escolhida.
@@ -1881,6 +1925,14 @@ pub const App = struct {
         }
         if (std.mem.eql(u8, cmd, "discover")) {
             self.openDiscover();
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "buscar") or std.mem.eql(u8, cmd, "search")) {
+            if (rest.len > 0) search_view.start(self, rest, false) else self.openPrompt(.search, "Buscar neste canal", "");
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "fixadas") or std.mem.eql(u8, cmd, "pins")) {
+            search_view.start(self, "", true);
             return true;
         }
         if (std.mem.eql(u8, cmd, "config") or std.mem.eql(u8, cmd, "configurações") or std.mem.eql(u8, cmd, "configuracoes")) {
@@ -2774,6 +2826,7 @@ pub const App = struct {
 
     pub fn closeOverlay(self: *App) void {
         if (self.overlay == .audio) audio_settings.close(self);
+        if (self.overlay == .search) search_view.free(self);
         if (self.overlay == .editor) {
             config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch {};
         }
@@ -2836,6 +2889,7 @@ pub const App = struct {
         switch (action) {
             .attach_file => if (txt.len > 0) self.attachFile(txt),
             .invite_code => self.previewInvite(txt),
+            .search => search_view.start(self, txt, false),
             .react => self.react(txt),
             .status_text => {
                 const pres = if (self.store.me()) |u| (if (u.status) |s| s.presence orelse "Online" else "Online") else "Online";
@@ -3155,6 +3209,7 @@ pub const App = struct {
         // atalhos globais
         if (ctrl) switch (key) {
             c.SDLK_k => return self.openOverlay(.switcher),
+            c.SDLK_f => return if (self.sel_channel != null) self.openPrompt(.search, "Buscar neste canal", "") else {},
             c.SDLK_p => return self.openOverlay(.palette),
             c.SDLK_t => return editor.open(self),
             c.SDLK_o => return self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
@@ -3313,8 +3368,9 @@ pub const App = struct {
             'i', 'a' => self.focusInput(),
             'r' => self.startReply(),
             'e' => self.startEdit(),
+            'P' => self.togglePin(),
             'd' => if (self.selectedMessage()) |m| {
-                if (std.mem.eql(u8, m.author, self.store.self_id)) {
+                if (std.mem.eql(u8, m.author, self.store.self_id) or self.canManageMessages()) {
                     const ch = self.gpa.dupe(u8, m.channel) catch return;
                     const id = self.gpa.dupe(u8, m._id) catch return;
                     self.openConfirm(.{ .delete_message = .{ .channel = ch, .id = id } }, "Apagar esta mensagem?", .{});
@@ -3477,6 +3533,7 @@ pub const App = struct {
             .server_menu => servermenu.onKey(self, key),
             .notif_menu => notifmenu.onKey(self, key),
             .settings => settings_view.onKey(self, key),
+            .search => search_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
             .accounts => accounts_view.onKey(self, key),
             .prompt => switch (key) {
@@ -3536,6 +3593,8 @@ pub const App = struct {
         mark_read,
         notif_channel,
         notif_server,
+        search,
+        pinned,
         help,
         logout,
         quit,
@@ -3565,6 +3624,8 @@ pub const App = struct {
                 .copy_channel_id => "Copiar ID do canal",
                 .mark_read => "Marcar canal como lido",
                 .notif_channel => "Notificações deste canal (nível, silenciar)…",
+                .search => "Buscar mensagens neste canal (Ctrl+F)…",
+                .pinned => "Mensagens fixadas deste canal",
                 .notif_server => "Notificações deste servidor (nível, silenciar)…",
                 .help => "Atalhos de teclado",
                 .logout => "Sair da conta (logout)",
@@ -3603,6 +3664,8 @@ pub const App = struct {
             },
             .mark_read => self.ack(),
             .settings => settings_view.open(self),
+            .search => if (self.sel_channel != null) self.openPrompt(.search, "Buscar neste canal", ""),
+            .pinned => search_view.start(self, "", true),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
             .help => self.openOverlay(.help),

@@ -429,6 +429,7 @@ pub const Store = struct {
                 if (u.content) |ct| try deep.replace(g, ?[]const u8, &m.content, ct);
                 if (u.edited) |ed| try deep.replace(g, ?[]const u8, &m.edited, ed);
                 if (u.embeds) |em| try deep.replace(g, ?[]const model.Embed, &m.embeds, em);
+                if (u.pinned) |p| m.pinned = p;
             },
             .message_append => |u| if (self.message(u.channel, u.id)) |m| {
                 if (u.embeds) |em| try deep.replace(g, ?[]const model.Embed, &m.embeds, em);
@@ -574,6 +575,10 @@ pub const Store = struct {
                 cm.loaded = true;
                 cm.loading = false;
                 if (h.data.messages.len < 50) cm.has_more = false;
+            },
+            .search_results => |r| {
+                for (r.data.users) |u| try self.users.put(g, u._id, u);
+                for (r.data.members) |m| try self.putMember(m);
             },
             .members => |m| {
                 for (m.data.users) |u| try self.users.put(g, u._id, u);

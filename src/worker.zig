@@ -27,6 +27,8 @@ pub const Job = struct {
         member: struct { server: []const u8, user: []const u8, want_user: bool = false },
         profile: []const u8,
         sync_unreads: void,
+        pin: struct { channel: []const u8, id: []const u8, on: bool },
+        search: struct { channel: []const u8, query: []const u8, pinned: bool },
         /// chave `notifications` de /sync/settings
         fetch_notif: void,
         save_notif: struct { json: []const u8, ts: i64 },
@@ -359,6 +361,19 @@ pub const Worker = struct {
                 api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice("não deu para salvar as notificações", @errorName(err), true);
                 return;
             },
+            .pin => |x| {
+                api.pin(a, x.channel, x.id, x.on) catch |err| self.notice(if (x.on) "não deu para fixar" else "não deu para desafixar", modError(err), true);
+                return;
+            },
+            .search => |x| e.kind = .{ .search_results = .{
+                .channel = try a.dupe(u8, x.channel),
+                .query = try a.dupe(u8, x.query),
+                .pinned = x.pinned,
+                .data = api.search(a, x.channel, if (x.pinned) null else x.query, x.pinned) catch |err| {
+                    self.notice("busca", modError(err), true);
+                    return;
+                },
+            } },
             .sync_unreads => e.kind = .{ .unreads = api.syncUnreads(a) catch |err| {
                 self.notice("não lidas", @errorName(err), true);
                 return;
