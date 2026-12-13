@@ -1303,12 +1303,14 @@ fn drawChat(app: *App, r: Rect) void {
     const in_rows: i32 = @intCast(std.math.clamp(app.input.rows(in_w), 1, 8));
     var extra: i32 = 0;
     if (app.reply_to != null or app.editing != null) extra = 1;
-    var bottom = inner.takeBottom(in_rows + extra + 1);
+    // linha de botões embaixo do campo (some em janela muito baixa)
+    const btn_rows: i32 = if (inner.h >= in_rows + extra + 8) 1 else 0;
+    var bottom = inner.takeBottom(in_rows + extra + 1 + btn_rows);
     const typing_row = bottom.takeTop(1);
+    if (btn_rows > 0) drawChatButtons(app, bottom.takeBottom(1));
     // separador
     if (t.border != .none) g.separator(r, typing_row.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
     drawTyping(app, .{ .x = typing_row.x, .y = typing_row.y, .w = typing_row.w, .h = 1 });
-    drawChatButtons(app, typing_row);
     if (extra > 0) {
         const er = bottom.takeTop(1);
         if (app.editing != null) {
@@ -1340,13 +1342,13 @@ fn drawChat(app: *App, r: Rect) void {
     drawCompletion(app, inner, typing_row.y);
 }
 
-/// Botões sobre o campo (lado direito do separador): as ações mais usadas do
-/// canal, cada uma com o atalho — clicar faz o mesmo que a tecla.
+/// Botões embaixo do campo: as ações mais usadas do canal, cada uma com o
+/// atalho — clicar faz o mesmo que a tecla.
 fn drawChatButtons(app: *App, row: Rect) void {
     const g = &app.grid;
     const t = &app.theme;
     const Btn = struct { txt: []const u8, act: appm.HitAction };
-    // em ordem de prioridade: entram os que couberem (o "digitando…" fica à esquerda)
+    // em ordem de prioridade: entram os que couberem
     const btns = [_]Btn{
         .{ .txt = " / comandos ", .act = .{ .insert_slash = {} } },
         .{ .txt = " buscar ^F ", .act = .{ .command = .search } },
@@ -1354,7 +1356,7 @@ fn drawChatButtons(app: *App, row: Rect) void {
         .{ .txt = " fixadas ", .act = .{ .command = .pinned } },
         .{ .txt = " notificações ", .act = .{ .command = .notif_channel } },
     };
-    const room = row.w - 12;
+    const room = row.w;
     var n: usize = 0;
     var total: i32 = 0;
     for (btns) |b| {
@@ -1364,7 +1366,7 @@ fn drawChatButtons(app: *App, row: Rect) void {
         n += 1;
     }
     if (n == 0) return;
-    var x = row.x + row.w - total - 1;
+    var x = row.x;
     const bg = t.get(.block).over(t.get(.primary_background));
     for (btns[0..n]) |b| {
         const w = g.text(x, row.y, b.txt, .{ .fg = t.get(.secondary_foreground), .bg = bg });
