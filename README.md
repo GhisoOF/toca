@@ -36,6 +36,9 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
   status (online/ausente/ocupado/foco/invisível)
+- autocompletar no campo como no cliente oficial: `@` membros, `%` cargos, `#` canais e
+  `:` emojis (unicode e do servidor), a partir do 2º caractere. O campo mostra `@Ana` e o
+  envio troca pelo formato do Stoat (`<@id>`, `<%id>`, `<#id>`, `:id:`)
 - lista de membros agrupada como no Stoat: um grupo por cargo com *hoist* (ordem do
   rank, com a cor do cargo no cabeçalho), depois online e offline; quem não veio no
   Ready (ex.: offline) é buscado sob demanda quando aparece no chat, para ter cor
@@ -227,6 +230,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `Alt+0..9` | DMs / servidor N |
 | `Tab` / `Esc` | alterna INSERT (digitar) e NORMAL (navegar) |
 | `Enter` / `Shift+Enter` | enviar / nova linha |
+| `@nome` `%cargo` `#canal` `:emoji:` | lista para completar (`↑↓`, `Tab`/`Enter` escolhe, `Esc` fecha) |
 | `↑` com input vazio | editar sua última mensagem |
 | NORMAL: `j k g G` | mover seleção |
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
@@ -391,3 +395,6 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
 ## Licença
 
 AGPL-3.0, igual ao resto do ecossistema Stoat.
+
+A tabela de nomes de emoji (`src/data/emoji.tsv`) vem do `emojiMapping.json` do cliente
+oficial ([stoatchat/for-web](https://github.com/stoatchat/for-web), AGPL-3.0).

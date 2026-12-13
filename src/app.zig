@@ -43,6 +43,7 @@ const editor = @import("ui/editor.zig");
 const voice = @import("voice/session.zig");
 const media_mod = @import("ui/media.zig");
 const width = @import("ui/width.zig");
+const complete = @import("ui/complete.zig");
 const discover = @import("net/discover.zig");
 
 pub const Theme = theme_mod.Theme;
@@ -76,6 +77,8 @@ pub const HitAction = union(enum) {
     accounts: void,
     /// item do menu do participante
     menu_item: u8,
+    /// item da lista do autocompletar
+    completion: usize,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
@@ -197,6 +200,8 @@ pub const App = struct {
     reply_to: ?[]u8 = null,
     reply_mention: bool = true,
     editing: ?[]u8 = null,
+    /// textos inseridos pelo autocompletar → formato do fio (por conta)
+    comp_maps: std.ArrayList(complete.Mapping) = .empty,
     msg_sel: ?usize = null,
     /// participante escolhido no painel de voz (←→), para o volume local
     voice_sel: ?usize = null,
@@ -243,6 +248,15 @@ pub const App = struct {
     disc_sel: usize = 0,
     /// servidor recém-entrado por convite: seleciona quando chegar
     pending_server: ?[]u8 = null,
+
+    // autocompletar do campo (ui/complete.zig); recalculado por hash do campo
+    comp_arena: std.heap.ArenaAllocator,
+    comp_items: []complete.Item = &.{},
+    comp_sel: usize = 0,
+    comp_tok: ?complete.Token = null,
+    comp_key: u64 = 0,
+    /// início do token cuja lista o Esc fechou
+    comp_dismissed: ?usize = null,
 
     // overlays
     overlay: OverlayKind = .none,
@@ -398,6 +412,7 @@ pub const App = struct {
             .login_fields = .{ .init(gpa), .init(gpa), .init(gpa), .init(gpa) },
             .input = .init(gpa),
             .overlay_input = .init(gpa),
+            .comp_arena = .init(gpa),
         };
         _ = &loaded;
         cfg_owned = false;
@@ -446,6 +461,7 @@ pub const App = struct {
         self.frame.deinit();
         self.hits.deinit(g);
         self.overlay_input.deinit();
+        self.comp_arena.deinit();
         self.clearLinks();
         self.links.deinit(g);
         // o estado por conta já foi liberado em accounts.destroyAll; o que
@@ -1476,7 +1492,9 @@ pub const App = struct {
     }
 
     pub fn sendInput(self: *App) void {
-        const text = std.mem.trim(u8, self.input.slice(), " \n\t");
+        var tmp = std.heap.ArenaAllocator.init(self.gpa);
+        defer tmp.deinit();
+        const text = std.mem.trim(u8, self.expandedInput(tmp.allocator()), " \n\t");
         const ch = self.sel_channel orelse return;
         if (text.len == 0) return;
         if (self.editing) |id| {
@@ -1485,13 +1503,13 @@ pub const App = struct {
             j.kind = .{ .edit = .{ .channel = a.dupe(u8, ch) catch return, .id = a.dupe(u8, id) catch return, .content = a.dupe(u8, text) catch return } };
             self.worker.submit(j);
             self.cancelReplyEdit();
-            self.input.wipe();
+            self.wipeInput();
             return;
         }
         // comandos locais
         if (std.mem.startsWith(u8, text, "/")) {
             if (self.slashCommand(text)) {
-                self.input.wipe();
+                self.wipeInput();
                 return;
             }
         }
@@ -1509,11 +1527,134 @@ pub const App = struct {
             .file = null,
         } };
         self.worker.submit(j);
-        self.input.wipe();
+        self.wipeInput();
         self.cancelReplyEdit();
         self.stopTyping();
         self.scroll = 0;
         self.msg_sel = null;
+    }
+
+    // ============================================================ autocompletar
+
+    /// Texto do campo com as menções/emojis do autocompletar no formato do fio.
+    fn expandedInput(self: *App, a: std.mem.Allocator) []const u8 {
+        return complete.expand(a, self.input.slice(), self.comp_maps.items) catch self.input.slice();
+    }
+
+    /// Limpa o campo e esquece o que o autocompletar inseriu.
+    fn wipeInput(self: *App) void {
+        self.input.wipe();
+        self.clearCompMaps();
+    }
+
+    fn clearCompMaps(self: *App) void {
+        for (self.comp_maps.items) |m| {
+            self.gpa.free(m.display);
+            self.gpa.free(m.raw);
+        }
+        self.comp_maps.clearRetainingCapacity();
+    }
+
+    /// Recalcula a lista se o campo mudou (hash do texto + cursor + canal).
+    pub fn refreshCompletion(self: *App) void {
+        const text = self.input.slice();
+        var h = std.hash.Wyhash.init(self.cur.slot);
+        h.update(text);
+        h.update(std.mem.asBytes(&self.input.cur));
+        h.update(self.sel_channel orelse "");
+        h.update(&.{ @intFromBool(self.mode == .insert), @intFromBool(self.focus == .input), @intFromBool(self.screen == .main) });
+        const key = h.final();
+        if (key == self.comp_key) return;
+        self.comp_key = key;
+        if (text.len == 0) self.clearCompMaps();
+        const active = self.screen == .main and self.mode == .insert and self.focus == .input;
+        const tok = if (active) complete.findToken(text, self.input.cur) else null;
+        const same = if (tok != null and self.comp_tok != null) tok.?.start == self.comp_tok.?.start else false;
+        if (!same) self.comp_sel = 0;
+        if (self.comp_dismissed) |d| if (tok == null or tok.?.start != d) {
+            self.comp_dismissed = null;
+        };
+        self.comp_tok = tok;
+        _ = self.comp_arena.reset(.retain_capacity);
+        self.comp_items = &.{};
+        const t = tok orelse return;
+        const ch = self.currentChannel();
+        const sid = if (ch) |cc| cc.server else null;
+        self.comp_items = complete.collect(self.comp_arena.allocator(), &self.store, sid, ch, t) catch &.{};
+        if (self.comp_sel >= self.comp_items.len) self.comp_sel = 0;
+    }
+
+    pub fn completionVisible(self: *App) bool {
+        const t = self.comp_tok orelse return false;
+        if (self.comp_items.len == 0) return false;
+        if (self.comp_dismissed) |d| if (d == t.start) return false;
+        return true;
+    }
+
+    /// Teclas da lista do autocompletar (↑↓, Ctrl+N/P, Tab/Enter, Esc).
+    /// true = a tecla era da lista.
+    fn completionKey(self: *App, key: c.SDL_Keycode, ctrl: bool, shift: bool) bool {
+        if (self.mode != .insert or self.focus != .input) return false;
+        self.refreshCompletion();
+        if (!self.completionVisible()) return false;
+        const n = self.comp_items.len;
+        switch (key) {
+            c.SDLK_UP => self.comp_sel = (self.comp_sel + n - 1) % n,
+            c.SDLK_DOWN => self.comp_sel = (self.comp_sel + 1) % n,
+            c.SDLK_TAB => self.acceptCompletion(self.comp_sel),
+            c.SDLK_RETURN, c.SDLK_KP_ENTER => {
+                if (shift) return false;
+                self.acceptCompletion(self.comp_sel);
+            },
+            c.SDLK_ESCAPE => self.comp_dismissed = self.comp_tok.?.start,
+            c.SDLK_n => {
+                if (!ctrl) return false;
+                self.comp_sel = (self.comp_sel + 1) % n;
+            },
+            c.SDLK_p => {
+                if (!ctrl) return false;
+                self.comp_sel = (self.comp_sel + n - 1) % n;
+            },
+            else => return false,
+        }
+        self.dirty = true;
+        return true;
+    }
+
+    /// Troca o token pelo item escolhido (mais um espaço, como o for-web).
+    pub fn acceptCompletion(self: *App, i: usize) void {
+        if (i >= self.comp_items.len) return;
+        const it = self.comp_items[i];
+        const t = self.comp_tok orelse return;
+        const in = &self.input;
+        if (t.end > in.buf.items.len or t.start > t.end) return;
+        in.buf.replaceRange(self.gpa, t.start, t.end - t.start, &.{}) catch return;
+        in.cur = t.start;
+        in.insert(it.insert);
+        in.insert(" ");
+        if (it.raw) |raw| self.addCompMap(it.insert, raw);
+        self.comp_key = 0;
+        self.dirty = true;
+    }
+
+    /// Guarda display → fio. Mesmo texto para outro alvo (dois "@Ana"
+    /// diferentes): o último vence — limitação aceita do campo em texto puro.
+    fn addCompMap(self: *App, display: []const u8, raw: []const u8) void {
+        for (self.comp_maps.items) |*m| if (std.mem.eql(u8, m.display, display)) {
+            const nr = self.gpa.dupe(u8, raw) catch return;
+            self.gpa.free(m.raw);
+            m.raw = nr;
+            return;
+        };
+        const d = self.gpa.dupe(u8, display) catch return;
+        const r = self.gpa.dupe(u8, raw) catch {
+            self.gpa.free(d);
+            return;
+        };
+        self.comp_maps.append(self.gpa, .{ .display = d, .raw = r }) catch {
+            self.gpa.free(d);
+            self.gpa.free(r);
+        };
     }
 
     fn slashCommand(self: *App, text: []const u8) bool {
@@ -1638,7 +1779,9 @@ pub const App = struct {
         defer self.dropStaged();
         var nb: [32]u8 = undefined;
         const nonce = self.newNonce(&nb);
-        const caption = std.mem.trim(u8, self.input.slice(), " \n");
+        var tmp = std.heap.ArenaAllocator.init(self.gpa);
+        defer tmp.deinit();
+        const caption = std.mem.trim(u8, self.expandedInput(tmp.allocator()), " \n");
         self.store.insertMessage(.{ ._id = nonce, .channel = st.channel, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = &.{.{ ._id = "", .filename = st.name }} }) catch {};
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
@@ -1652,7 +1795,7 @@ pub const App = struct {
             .filename = a.dupe(u8, st.name) catch return,
         } };
         self.worker.submit(j);
-        self.input.wipe();
+        self.wipeInput();
         self.upload_nonce_len = @min(nonce.len, self.upload_nonce.len);
         @memcpy(self.upload_nonce[0..self.upload_nonce_len], nonce[0..self.upload_nonce_len]);
         self.upload_name_len = @min(st.name.len, self.upload_name.len);
@@ -2675,6 +2818,10 @@ pub const App = struct {
                 if (button == c.SDL_BUTTON_RIGHT or clicks >= 2) self.startReply();
             },
             .input => self.focusInput(),
+            .completion => |i| {
+                self.focusInput();
+                self.acceptCompletion(i);
+            },
             .voice_toggle => self.toggleVoiceHere(),
             .member => |uid| {
                 if (right) return callview.open(self, uid, cell.x, cell.y + 1);
@@ -2785,6 +2932,7 @@ pub const App = struct {
             .main => {},
         }
         if (self.overlay != .none) return self.overlayKey(key, ctrl, alt, shift);
+        if (!alt and self.completionKey(key, ctrl, shift)) return;
 
         // atalhos globais
         if (ctrl) switch (key) {
@@ -3002,7 +3150,7 @@ pub const App = struct {
                 c.SDLK_w => in.killWord(),
                 c.SDLK_v => if (shift or c.SDL_HasClipboardText() == c.SDL_FALSE) self.pasteImage() else self.paste(in),
                 c.SDLK_l => {
-                    in.wipe();
+                    self.wipeInput();
                     self.cancelReplyEdit();
                 },
                 else => {},

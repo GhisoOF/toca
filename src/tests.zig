@@ -15,6 +15,7 @@ test {
     _ = @import("net/discover.zig");
     _ = @import("net/bonfire.zig");
     _ = @import("store.zig");
+    _ = @import("ui/complete.zig");
     _ = @import("ui/width.zig");
     _ = @import("ui/grid.zig");
     _ = @import("ui/input.zig");

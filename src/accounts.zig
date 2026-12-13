@@ -17,6 +17,7 @@ const App = app_mod.App;
 const config = @import("config.zig");
 const ev = @import("events.zig");
 const model = @import("net/model.zig");
+const complete = @import("ui/complete.zig");
 const paths = @import("util/paths.zig");
 const sys = @import("util/sys.zig");
 const Store = @import("store.zig").Store;
@@ -57,6 +58,7 @@ pub const Estado = struct {
     reply_to: ?[]u8 = null,
     reply_mention: bool = true,
     editing: ?[]u8 = null,
+    comp_maps: std.ArrayList(complete.Mapping) = .empty,
     msg_sel: ?usize = null,
     reveal_sel: bool = false,
     scroll: i32 = 0,
@@ -100,6 +102,11 @@ pub const Estado = struct {
         e.store.deinit();
         for (&e.login_fields) |*f| f.deinit();
         e.input.deinit();
+        for (e.comp_maps.items) |m| {
+            gpa.free(m.display);
+            gpa.free(m.raw);
+        }
+        e.comp_maps.deinit(gpa);
         if (e.session) |*s| s.deinit();
         e.session = null;
         inline for (.{ "root_ws", "autumn_url", "login_ticket", "sel_channel", "reply_to", "editing", "typing_channel", "last_ack", "profile_user", "profile_bio", "pending_server" }) |f| {

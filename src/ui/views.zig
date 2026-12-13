@@ -1302,6 +1302,74 @@ fn drawChat(app: *App, r: Rect) void {
 
     // ---- mensagens
     drawMessages(app, inner);
+    // ---- autocompletar: por cima das mensagens, colado no separador
+    drawCompletion(app, inner, typing_row.y);
+}
+
+/// Lista do autocompletar (@ % # :) logo acima do campo.
+fn drawCompletion(app: *App, area: Rect, bottom_y: i32) void {
+    app.refreshCompletion();
+    if (!app.completionVisible()) return;
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const items = app.comp_items;
+    const n: i32 = @intCast(items.len);
+    const w: i32 = @min(area.w, 56);
+    const h: i32 = n + 2;
+    if (area.h < h + 1 or w < 16) return;
+    const box: Rect = .{ .x = area.x, .y = bottom_y - h, .w = w, .h = h };
+    const bg = t.get(.secondary_background);
+    g.occlude(box);
+    g.box(box, .{ .border = if (t.border == .none) .single else t.border, .fg = t.tuiColor(.border_focus), .bg = bg, .title = "completar", .title_right = "Tab/Enter · Esc", .bold_title = false });
+    const sid = if (app.currentChannel()) |ch| ch.server else null;
+    for (items, 0..) |it, i| {
+        const y = box.y + 1 + @as(i32, @intCast(i));
+        const sel = i == app.comp_sel;
+        const row: Rect = .{ .x = box.x + 1, .y = y, .w = box.w - 2, .h = 1 };
+        const rbg = if (sel) t.tuiColor(.selection_bg) else bg;
+        g.fill(row, rbg);
+        if (sel) g.put(row.x, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), rbg, .{});
+        var x = row.x + 2;
+        const detail_w: i32 = @intCast(@min(width.strWidth(it.detail), 20));
+        const max_name = row.w - 4 - detail_w - 3;
+        switch (it.kind) {
+            .user => {
+                drawThumb(app, x, y, .avatars, avatarFile(app, it.ref, sid), it.ref, it.label[1..]);
+                x += 3;
+                const p = memberPaint(app, it.ref, sid) orelse Paint{ .solid = t.get(.foreground) };
+                x += drawPainted(g, x, y, it.label, p, .{ .fg = t.get(.foreground), .bg = rbg, .style = .{ .bold = true }, .max = max_name });
+            },
+            .role => {
+                const role = roleById(app, it.ref);
+                const p = if (role) |r| parsePaint(r.colour) orelse Paint{ .solid = t.get(.foreground) } else Paint{ .solid = t.get(.foreground) };
+                x += drawPainted(g, x, y, it.label, p, .{ .fg = t.get(.foreground), .bg = rbg, .style = .{ .bold = true }, .max = max_name });
+            },
+            .channel => {
+                x += g.text(x, y, it.label, .{ .fg = t.get(.foreground), .bg = rbg, .max = max_name });
+            },
+            .emoji => {
+                if (it.raw == null) {
+                    // unicode: o próprio emoji na frente (coluna fixa: alguns
+                    // ocupam 1 célula, outros 2)
+                    _ = g.text(x, y, it.detail, .{ .fg = t.get(.foreground), .bg = rbg, .max = 2 });
+                    x += 3;
+                } else {
+                    switch (app.media.lookup(.emojis, it.ref)) {
+                        .ready => |r| g.image(.{ .key = r.key, .rect = .{ .x = x, .y = y, .w = 2, .h = 1 } }),
+                        else => {},
+                    }
+                    x += 3;
+                }
+                x += g.text(x, y, it.label, .{ .fg = t.get(.foreground), .bg = rbg, .max = max_name });
+            },
+        }
+        if (it.detail.len > 0 and !(it.kind == .emoji and it.raw == null)) {
+            _ = g.textRight(row.x + row.w - 2, y, it.detail, .{ .fg = t.get(.tertiary_foreground), .bg = rbg, .max = 20 });
+        }
+        app.addHit(row, .{ .completion = i });
+    }
+    _ = a;
 }
 
 /// Barrinha (1 célula) com o nível do microfone em dB.
@@ -2251,6 +2319,7 @@ fn drawHelp(app: *App) void {
         .{ "Tab", "input → mensagens → tela da call" },
         .{ "Esc", "modo NORMAL / cancela resposta/edição" },
         .{ "Enter / Shift+Enter", "enviar / nova linha" },
+        .{ "@nome %cargo #canal :emoji:", "completar (Tab/Enter escolhe, Esc fecha)" },
         .{ "↑ (input vazio)", "editar sua última mensagem" },
         .{ "PgUp / PgDn", "rolar histórico" },
         .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
