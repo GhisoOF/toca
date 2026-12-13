@@ -288,6 +288,7 @@ Arquivos:
   "join_muted": true,
   "flash_on_mention": true,
   "notifications": true,
+  "notify_sound": true,
   "send_typing": true,
   "mic_gain": 100,
   "out_volume": 100,
@@ -310,7 +311,8 @@ o silêncio (15 min, 1 h, 3 h, 8 h, 24 h ou até reativar) ficam no menu do serv
 (botão direito → Notificações…), no botão direito do canal ou na paleta (`Ctrl+P` →
 Notificações…). Eles vão para as configurações sincronizadas do Stoat (chave
 `notifications`), então valem também no cliente oficial e vice-versa. Canal ou servidor
-silenciado fica apagado e sem contador. Clicar na notificação abre o canal (e troca de
+silenciado fica apagado e sem contador. `notify_sound` pede o som de mensagem ao servidor de
+notificações (dica `sound-name`; quem toca é ele, conforme o tema de sons do sistema). Clicar na notificação abre o canal (e troca de
 conta, se for de outra).
 
 `media`: `"on"` mostra imagens, `"click"` mostra avatares/ícones/emojis mas deixa os
@@ -419,7 +421,6 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
 - gestão de servidor sem categorias, ordem de canais/cargos, permissões por canal,
   webhooks e banner (use o cliente web para isso)
-- notificações sem som (o for-web toca um som; aqui só a notificação do sistema e o piscar da janela)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
 
 ## Licença

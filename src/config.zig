@@ -17,6 +17,8 @@ pub const Config = struct {
     flash_on_mention: bool = true,
     /// notificações do sistema (D-Bus); níveis por servidor/canal no menu
     notifications: bool = true,
+    /// som na notificação (o servidor de notificações toca "message-new-instant")
+    notify_sound: bool = true,
     send_typing: bool = true,
     last_server: ?[]const u8 = null,
     last_channel: ?[]const u8 = null,

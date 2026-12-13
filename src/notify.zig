@@ -31,6 +31,8 @@ pub const Request = struct {
     channel: []u8,
     title: []u8,
     body: []u8,
+    /// pede o som "message-new-instant" (tema de sons freedesktop)
+    sound: bool = false,
 
     fn destroy(r: *Request, gpa: std.mem.Allocator) void {
         gpa.free(r.channel);
@@ -77,7 +79,7 @@ pub const Notifier = struct {
     }
 
     /// Enfileira (copia tudo). Texto já limpo por `cleanText`.
-    pub fn show(n: *Notifier, slot: u8, channel: []const u8, title: []const u8, body: []const u8) void {
+    pub fn show(n: *Notifier, slot: u8, channel: []const u8, title: []const u8, body: []const u8, sound: bool) void {
         if (!n.available.load(.acquire) or channel.len > 32) return;
         const r = n.gpa.create(Request) catch return;
         r.* = .{
@@ -93,6 +95,7 @@ pub const Notifier = struct {
                 return n.gpa.destroy(r);
             },
         };
+        r.sound = sound;
         n.queue.push(r) catch r.destroy(n.gpa);
     }
 
@@ -167,7 +170,8 @@ pub const Notifier = struct {
         // dicas: o .desktop do toca e a categoria de mensagem recebida
         var hints: c.DBusMessageIter = undefined;
         _ = c.dbus_message_iter_open_container(&it, c.DBUS_TYPE_ARRAY, "{sv}", &hints);
-        for ([_][2][*:0]const u8{ .{ "desktop-entry", "toca" }, .{ "category", "im.received" } }) |kv| {
+        const with_sound = [_][2][*:0]const u8{ .{ "desktop-entry", "toca" }, .{ "category", "im.received" }, .{ "sound-name", "message-new-instant" } };
+        for (if (r.sound) with_sound[0..] else with_sound[0..2]) |kv| {
             var ent: c.DBusMessageIter = undefined;
             var v: c.DBusMessageIter = undefined;
             _ = c.dbus_message_iter_open_container(&hints, c.DBUS_TYPE_DICT_ENTRY, null, &ent);

@@ -13,6 +13,7 @@ const theme = @import("../theme/theme.zig");
 pub const Row = enum {
     // avisos
     notifications,
+    notify_sound,
     flash,
     typing,
     // mensagens
@@ -59,6 +60,7 @@ fn section(row: Row) ?[]const u8 {
 fn label(row: Row) []const u8 {
     return switch (row) {
         .notifications => "Notificações do sistema",
+        .notify_sound => "Som na notificação",
         .flash => "Piscar a janela em menção",
         .typing => "Enviar \"digitando…\"",
         .timestamp => "Hora das mensagens",
@@ -87,6 +89,7 @@ fn value(app: *App, a: std.mem.Allocator, row: Row) []const u8 {
     const lay = &app.theme.layout;
     return switch (row) {
         .notifications => if (!app.cfg.notifications) "não" else if (!app.notifier.available.load(.acquire)) "sim (sem servidor de notificações)" else "sim",
+        .notify_sound => yesNo(app.cfg.notify_sound),
         .flash => yesNo(app.cfg.flash_on_mention),
         .typing => yesNo(app.cfg.send_typing),
         .timestamp => switch (lay.timestamp) {
@@ -138,6 +141,7 @@ fn adjust(app: *App, dir: i32) void {
             // ligou e a thread nunca subiu (estava desligado ao abrir o toca)
             if (app.cfg.notifications and app.notifier.thread == null) app.notifier.start();
         },
+        .notify_sound => app.cfg.notify_sound = !app.cfg.notify_sound,
         .flash => app.cfg.flash_on_mention = !app.cfg.flash_on_mention,
         .typing => app.cfg.send_typing = !app.cfg.send_typing,
         .timestamp => {

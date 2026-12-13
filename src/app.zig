@@ -1842,7 +1842,7 @@ pub const App = struct {
             "";
         const t_clean = notify.cleanText(a, title, notify.max_title) catch return;
         const b_clean = notify.cleanText(a, body, notify.max_body) catch return;
-        self.notifier.show(self.cur.slot, ch._id, t_clean, b_clean);
+        self.notifier.show(self.cur.slot, ch._id, t_clean, b_clean, self.cfg.notify_sound);
     }
 
     fn openFromNotification(self: *App, slot: u8, channel: []const u8) void {
