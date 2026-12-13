@@ -20,6 +20,7 @@ const VoiceVideoKind = @import("voice/session.zig").VideoKind;
 const fake_camera = @import("capture/fake.zig");
 const servermenu = @import("ui/servermenu.zig");
 const notifmenu = @import("ui/notifmenu.zig");
+const msgmenu = @import("ui/msgmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
 const perms = @import("perms.zig");
@@ -51,6 +52,7 @@ const media_mod = @import("ui/media.zig");
 const width = @import("ui/width.zig");
 const complete = @import("ui/complete.zig");
 const notify = @import("notify.zig");
+const commands = @import("commands.zig");
 const notif_prefs = @import("notif_prefs.zig");
 const discover = @import("net/discover.zig");
 
@@ -89,10 +91,16 @@ pub const HitAction = union(enum) {
     completion: usize,
     /// linha da tela de configurações (F4)
     settings_row: u8,
+    /// botão que roda um comando do registro (barra do chat, barra de status)
+    command: commands.Command,
+    /// botão que abre a paleta de comandos (Ctrl+P)
+    open_palette: void,
+    /// botão "/ comandos": começa um / no campo (abre a lista)
+    insert_slash: void,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -328,6 +336,7 @@ pub const App = struct {
     /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
     smenu: servermenu.Menu = .{},
     nmenu: notifmenu.Menu = .{},
+    mmenu: msgmenu.Menu = .{},
     settings: settings_view.State = .{},
     search: search_view.State = .{},
     friends: friends_view.State = .{},
@@ -1542,6 +1551,18 @@ pub const App = struct {
         self.setNotice("{s}…", .{if (m.pinned) "desafixando" else "fixando"}, false);
     }
 
+    /// `m` / tecla Menu: menu da mensagem escolhida, perto dela na tela.
+    fn openMessageMenu(self: *App) void {
+        const idx = self.msg_sel orelse return;
+        var ax: i32 = 40;
+        var ay: i32 = 8;
+        for (self.hits.items) |h| if (h.action == .message and h.action.message == idx) {
+            ax = h.rect.x + 4;
+            ay = h.rect.y;
+        };
+        msgmenu.open(self, idx, ax, ay);
+    }
+
     /// `s`: mostra/esconde os spoilers da mensagem escolhida.
     fn toggleSpoilers(self: *App) void {
         const m = self.selectedMessage() orelse return;
@@ -1752,8 +1773,13 @@ pub const App = struct {
     pub fn sendInput(self: *App) void {
         var tmp = std.heap.ArenaAllocator.init(self.gpa);
         defer tmp.deinit();
-        const text = std.mem.trim(u8, self.expandedInput(tmp.allocator()), " \n\t");
+        var text = std.mem.trim(u8, self.expandedInput(tmp.allocator()), " \n\t");
         const ch = self.sel_channel orelse return;
+        // /shrug texto: manda "texto ¯\_(ツ)_/¯"
+        if (std.mem.startsWith(u8, text, "/shrug") and (text.len == 6 or text[6] == ' ')) {
+            const rest = std.mem.trim(u8, text[6..], " ");
+            text = std.fmt.allocPrint(tmp.allocator(), "{s}{s}¯\\_(ツ)_/¯", .{ rest, if (rest.len > 0) " " else "" }) catch return;
+        }
         if (text.len == 0) return;
         if (self.editing) |id| {
             const j = self.worker.newJob() catch return;
@@ -1936,10 +1962,10 @@ pub const App = struct {
         switch (key) {
             c.SDLK_UP => self.comp_sel = (self.comp_sel + n - 1) % n,
             c.SDLK_DOWN => self.comp_sel = (self.comp_sel + 1) % n,
-            c.SDLK_TAB => self.acceptCompletion(self.comp_sel),
+            c.SDLK_TAB => self.acceptCompletion(self.comp_sel, false),
             c.SDLK_RETURN, c.SDLK_KP_ENTER => {
                 if (shift) return false;
-                self.acceptCompletion(self.comp_sel);
+                self.acceptCompletion(self.comp_sel, true);
             },
             c.SDLK_ESCAPE => self.comp_dismissed = self.comp_tok.?.start,
             c.SDLK_n => {
@@ -1957,10 +1983,17 @@ pub const App = struct {
     }
 
     /// Troca o token pelo item escolhido (mais um espaço, como o for-web).
-    pub fn acceptCompletion(self: *App, i: usize) void {
+    /// `run`: Enter num comando sem argumento já executa (Tab só completa).
+    pub fn acceptCompletion(self: *App, i: usize, execute: bool) void {
         if (i >= self.comp_items.len) return;
         const it = self.comp_items[i];
         const t = self.comp_tok orelse return;
+        if (it.cmd) |cmd| if (execute and commands.info(cmd).arg == null) {
+            self.wipeInput();
+            self.comp_key = 0;
+            self.runCommandArg(cmd, "");
+            return;
+        };
         const in = &self.input;
         if (t.end > in.buf.items.len or t.start > t.end) return;
         in.buf.replaceRange(self.gpa, t.start, t.end - t.start, &.{}) catch return;
@@ -1992,63 +2025,15 @@ pub const App = struct {
         };
     }
 
+    /// `/nome argumento`: comandos do registro (commands.zig). Devolve false
+    /// se não é comando (aí a mensagem vai como texto, ex. "/" no começo).
     fn slashCommand(self: *App, text: []const u8) bool {
         var it = std.mem.tokenizeScalar(u8, text[1..], ' ');
-        const cmd = it.next() orelse return false;
+        const name = it.next() orelse return false;
         const rest = std.mem.trim(u8, it.rest(), " ");
-        if (std.mem.eql(u8, cmd, "anexar") or std.mem.eql(u8, cmd, "upload")) {
-            if (rest.len == 0) {
-                self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/");
-            } else self.attachFile(rest);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "convite") or std.mem.eql(u8, cmd, "invite")) {
-            if (rest.len == 0) {
-                self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", "");
-            } else self.previewInvite(rest);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "discover")) {
-            self.openDiscover();
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "buscar") or std.mem.eql(u8, cmd, "search")) {
-            if (rest.len > 0) search_view.start(self, rest, false) else self.openPrompt(.search, "Buscar neste canal", "");
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "conta") or std.mem.eql(u8, cmd, "perfil")) {
-            account_view.open(self);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "amigos") or std.mem.eql(u8, cmd, "friends")) {
-            friends_view.open(self);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "fixadas") or std.mem.eql(u8, cmd, "pins")) {
-            search_view.start(self, "", true);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "config") or std.mem.eql(u8, cmd, "configurações") or std.mem.eql(u8, cmd, "configuracoes")) {
-            settings_view.open(self);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "audio") or std.mem.eql(u8, cmd, "áudio")) {
-            audio_settings.open(self);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "status")) {
-            self.setStatus(if (rest.len > 0) rest else "Online", null);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "tema")) {
-            if (rest.len > 0) if (self.library.find(rest)) |i| self.applyTheme(self.library.entries.items[i].theme, true);
-            return true;
-        }
-        if (std.mem.eql(u8, cmd, "shrug")) {
-            self.input.set("¯\\_(ツ)_/¯");
-            return false;
-        }
-        return false;
+        const cmd = commands.fromSlash(name) orelse return false;
+        self.runCommandArg(cmd, rest);
+        return true;
     }
 
     /// Prompt / `/anexar` / arrastar: lê o arquivo (até 20 MB) e pede confirmação.
@@ -3178,6 +3163,11 @@ pub const App = struct {
             if (h != null and h.? == .menu_item) return servermenu.click(self, h.?.menu_item);
             return self.closeOverlay();
         }
+        if (self.overlay == .msg_menu) {
+            const h = self.hitAt(cell.x, cell.y);
+            if (h != null and h.? == .menu_item) return msgmenu.click(self, h.?.menu_item);
+            return self.closeOverlay();
+        }
         if (self.overlay == .notif_menu) {
             const h = self.hitAt(cell.x, cell.y);
             if (h != null and h.? == .menu_item) return notifmenu.click(self, h.?.menu_item);
@@ -3216,12 +3206,14 @@ pub const App = struct {
                 self.focus = .messages;
                 self.mode = .normal;
                 self.msg_sel = idx;
-                if (button == c.SDL_BUTTON_RIGHT or clicks >= 2) self.startReply();
+                // botão direito: menu da mensagem (com os atalhos); duplo clique responde
+                if (button == c.SDL_BUTTON_RIGHT) return msgmenu.open(self, idx, cell.x + 1, cell.y);
+                if (clicks >= 2) self.startReply();
             },
             .input => self.focusInput(),
             .completion => |i| {
                 self.focusInput();
-                self.acceptCompletion(i);
+                self.acceptCompletion(i, true);
             },
             .voice_toggle => self.toggleVoiceHere(),
             .member => |uid| {
@@ -3243,6 +3235,13 @@ pub const App = struct {
             .editor_tab => |t| editor.setTab(self, t),
             .login_field => |f| self.login_sel = f,
             .settings_row => |i| settings_view.click(self, i, clicks >= 2),
+            .command => |cmd| self.runCommand(cmd),
+            .open_palette => self.openOverlay(.palette),
+            .insert_slash => {
+                self.focusInput();
+                if (self.input.isEmpty()) self.input.insert("/");
+                self.comp_key = 0;
+            },
             .audio_row => |i| {
                 self.asettings.sel = i;
                 if (clicks >= 2) audio_settings.onKey(self, c.SDLK_RIGHT);
@@ -3409,8 +3408,8 @@ pub const App = struct {
             c.SDLK_RETURN, c.SDLK_KP_ENTER => if (self.focus == .voice_panel) {
                 if (self.voiceParticipants().len > 0) callview.openSelected(self) else self.toggleVoiceHere();
             } else self.focusInput(),
-            c.SDLK_APPLICATION => if (self.focus == .voice_panel) callview.openSelected(self),
-            c.SDLK_F10 => if (shift and self.focus == .voice_panel) callview.openSelected(self),
+            c.SDLK_APPLICATION => if (self.focus == .voice_panel) callview.openSelected(self) else self.openMessageMenu(),
+            c.SDLK_F10 => if (shift and self.focus == .voice_panel) callview.openSelected(self) else if (shift) self.openMessageMenu(),
             c.SDLK_LEFT => if (self.focus == .voice_panel) callview.move(self, -1),
             c.SDLK_RIGHT => if (self.focus == .voice_panel) callview.move(self, 1),
             c.SDLK_UP => if (self.focus == .voice_panel) callview.move(self, -self.call_cols) else self.moveSel(1),
@@ -3434,7 +3433,7 @@ pub const App = struct {
         if (next == n - 1 and d > 0) self.scrollMessages(10);
     }
 
-    fn onText(self: *App, txt: []const u8) void {
+    pub fn onText(self: *App, txt: []const u8) void {
         switch (self.screen) {
             .boot => return,
             .login => {
@@ -3465,6 +3464,7 @@ pub const App = struct {
                 .server_settings => serversettings.onText(self, txt),
                 .accounts => accounts_view.onText(self, txt),
                 .friends => friends_view.onText(self, txt),
+                .msg_menu => msgmenu.onText(self, txt),
                 .account => account_view.onText(self, txt),
                 else => {},
             }
@@ -3513,6 +3513,7 @@ pub const App = struct {
             'o' => self.openLinks(),
             'v' => if (self.selectedMessage()) |m| self.media.reveal(m.attachments orelse &.{}),
             's' => self.toggleSpoilers(),
+            'm' => self.openMessageMenu(),
             'u' => self.jumpToReply(),
             'p' => if (self.selectedMessage()) |m| {
                 const uid = self.gpa.dupe(u8, m.author) catch return;
@@ -3669,6 +3670,7 @@ pub const App = struct {
             .moderate => moderation.onKey(self, key, ctrl),
             .server_menu => servermenu.onKey(self, key),
             .notif_menu => notifmenu.onKey(self, key),
+            .msg_menu => msgmenu.onKey(self, key),
             .settings => settings_view.onKey(self, key),
             .search => search_view.onKey(self, key),
             .account => account_view.onKey(self, key),
@@ -3705,84 +3707,21 @@ pub const App = struct {
 
     // ---------------------------------------------------------------- comandos da paleta
 
-    pub const Command = enum {
-        settings,
-        theme_editor,
-        audio_settings,
-        accounts,
-        add_account,
-        toggle_members,
-        toggle_servers,
-        density,
-        status_online,
-        status_idle,
-        status_busy,
-        status_focus,
-        status_invisible,
-        status_text,
-        attach,
-        discover,
-        invite,
-        discover_web,
-        join_voice,
-        leave_voice,
-        mute,
-        deafen,
-        copy_channel_id,
-        mark_read,
-        notif_channel,
-        notif_server,
-        search,
-        pinned,
-        friends,
-        account,
-        help,
-        logout,
-        quit,
-
-        pub fn label(cmd: Command) []const u8 {
-            return switch (cmd) {
-                .settings => "Configurações (F4)",
-                .theme_editor => "Abrir editor de temas",
-                .audio_settings => "Configurações de áudio (microfone, saída, push-to-talk)",
-                .toggle_members => "Mostrar/ocultar membros",
-                .toggle_servers => "Mostrar/ocultar servidores",
-                .density => "Alternar densidade (compacta/confortável)",
-                .status_online => "Status: online",
-                .status_idle => "Status: ausente",
-                .status_busy => "Status: ocupado",
-                .status_focus => "Status: foco",
-                .status_invisible => "Status: invisível",
-                .status_text => "Definir texto de status…",
-                .attach => "Anexar arquivo…",
-                .discover => "Discover: servidores, bots e temas",
-                .invite => "Entrar por convite… (stt.gg/CODIGO)",
-                .discover_web => "Abrir o Discover no navegador",
-                .join_voice => "Entrar na chamada deste canal",
-                .leave_voice => "Sair do canal de voz",
-                .mute => "Mutar/desmutar microfone",
-                .deafen => "Ensurdecer/ouvir",
-                .copy_channel_id => "Copiar ID do canal",
-                .mark_read => "Marcar canal como lido",
-                .notif_channel => "Notificações deste canal (nível, silenciar)…",
-                .search => "Buscar mensagens neste canal (Ctrl+F)…",
-                .pinned => "Mensagens fixadas deste canal",
-                .friends => "Amigos, pedidos e bloqueados…",
-                .account => "Minha conta: perfil, avatar, bio e sessões…",
-                .notif_server => "Notificações deste servidor (nível, silenciar)…",
-                .help => "Atalhos de teclado",
-                .logout => "Sair da conta (logout)",
-                .accounts => "Contas: trocar ou abrir noutra janela (Alt+A)",
-                .add_account => "Adicionar outra conta",
-                .quit => "Fechar o toca",
-            };
-        }
-    };
+    pub const Command = commands.Command;
 
     pub fn runCommand(self: *App, cmd: Command) void {
+        self.runCommandArg(cmd, "");
+    }
+
+    /// Executa um comando (paleta, /comando, menus). `arg`: o que veio depois
+    /// do /nome (vazio = abre o prompt quando o comando precisa de algo).
+    pub fn runCommandArg(self: *App, cmd: Command, arg: []const u8) void {
         self.closeOverlay();
         switch (cmd) {
-            .theme_editor => editor.open(self),
+            .switcher => self.openOverlay(.switcher),
+            .theme_editor => if (arg.len > 0) {
+                if (self.library.find(arg)) |i| self.applyTheme(self.library.entries.items[i].theme, true) else self.setNotice("tema \"{s}\" não existe (F2 lista os temas)", .{arg}, true);
+            } else editor.open(self),
             .audio_settings => audio_settings.open(self),
             .toggle_members => self.theme.layout.show_members = !self.theme.layout.show_members,
             .toggle_servers => self.theme.layout.show_servers = !self.theme.layout.show_servers,
@@ -3792,27 +3731,34 @@ pub const App = struct {
             .status_busy => self.setStatus("Busy", null),
             .status_focus => self.setStatus("Focus", null),
             .status_invisible => self.setStatus("Invisible", null),
-            .status_text => self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
-            .attach => self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            .status_text => if (arg.len > 0) {
+                const pres = if (self.store.me()) |u| (if (u.status) |st| st.presence orelse "Online" else "Online") else "Online";
+                self.setStatus(pres, arg);
+            } else self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
+            .attach => if (arg.len > 0) self.attachFile(arg) else self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
             .discover => self.openDiscover(),
-            .invite => self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", ""),
+            .invite => if (arg.len > 0) self.previewInvite(arg) else self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", ""),
             .discover_web => sys.openUrl("https://stt.gg/discover") catch |err| self.setNotice("não abriu: {s}", .{@errorName(err)}, true),
             .join_voice => self.joinVoiceHere(),
             .leave_voice => self.leaveVoice(),
             .mute => self.toggleMute(),
             .deafen => self.toggleDeafen(),
+            .screen_share => self.toggleScreenShare(),
+            .camera => self.toggleCamera(),
             .copy_channel_id => if (self.sel_channel) |ch| {
                 const z = self.fa().dupeSentinel(u8, ch, 0) catch return;
                 _ = c.SDL_SetClipboardText(z.ptr);
+                self.setNotice("ID do canal copiado", .{}, false);
             },
             .mark_read => self.ack(),
             .settings => settings_view.open(self),
-            .search => if (self.sel_channel != null) self.openPrompt(.search, "Buscar neste canal", ""),
+            .search => if (self.sel_channel == null) self.setNotice("abra um canal primeiro", .{}, true) else if (arg.len > 0) search_view.start(self, arg, false) else self.openPrompt(.search, "Buscar neste canal", ""),
             .pinned => search_view.start(self, "", true),
             .friends => friends_view.open(self),
             .account => account_view.open(self),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
+            .shrug => {}, // tratado no envio (sendInput)
             .help => self.openOverlay(.help),
             .accounts => accounts_view.open(self),
             .add_account => accounts.add(self),
@@ -3822,6 +3768,7 @@ pub const App = struct {
                 self.quit_reason = "comando Fechar o toca";
             },
         }
+        self.dirty = true;
     }
 
     pub fn confirmOpenUrl(self: *App, url: []const u8) void {

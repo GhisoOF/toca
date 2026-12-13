@@ -19,6 +19,7 @@ const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
 const model = @import("../net/model.zig");
 const sys = @import("../util/sys.zig");
+const commands = @import("../commands.zig");
 const Rect = grid_mod.Rect;
 const Grid = grid_mod.Grid;
 const Style = grid_mod.Style;
@@ -51,6 +52,7 @@ pub fn draw(app: *App) void {
         .moderate => @import("moderation.zig").draw(app),
         .server_menu => @import("servermenu.zig").draw(app),
         .notif_menu => @import("notifmenu.zig").draw(app),
+        .msg_menu => @import("msgmenu.zig").draw(app),
         .settings => @import("settings_view.zig").draw(app),
         .search => @import("search_view.zig").draw(app),
         .friends => @import("friends_view.zig").draw(app),
@@ -1306,6 +1308,7 @@ fn drawChat(app: *App, r: Rect) void {
     // separador
     if (t.border != .none) g.separator(r, typing_row.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
     drawTyping(app, .{ .x = typing_row.x, .y = typing_row.y, .w = typing_row.w, .h = 1 });
+    drawChatButtons(app, typing_row);
     if (extra > 0) {
         const er = bottom.takeTop(1);
         if (app.editing != null) {
@@ -1321,7 +1324,7 @@ fn drawChat(app: *App, r: Rect) void {
     g.fill(bottom, in_bg);
     _ = g.text(bottom.x, bottom.y, t.glyph(.prompt), .{ .fg = if (insert) t.tuiColor(.mode_insert) else t.get(.tertiary_foreground), .style = .{ .bold = true }, .bg = in_bg, .max = 2 });
     var place_buf: [96]u8 = undefined;
-    const placeholder = std.fmt.bufPrint(&place_buf, "mensagem para {s}", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
+    const placeholder = std.fmt.bufPrint(&place_buf, "mensagem para {s} · / comandos", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
     app.input.render(g, .{ .x = bottom.x + 2, .y = bottom.y, .w = in_w, .h = in_rows }, .{
         .fg = t.get(.foreground),
         .bg = in_bg,
@@ -1337,22 +1340,74 @@ fn drawChat(app: *App, r: Rect) void {
     drawCompletion(app, inner, typing_row.y);
 }
 
-/// Lista do autocompletar (@ % # :) logo acima do campo.
+/// Botões sobre o campo (lado direito do separador): as ações mais usadas do
+/// canal, cada uma com o atalho — clicar faz o mesmo que a tecla.
+fn drawChatButtons(app: *App, row: Rect) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const Btn = struct { txt: []const u8, act: appm.HitAction };
+    // em ordem de prioridade: entram os que couberem (o "digitando…" fica à esquerda)
+    const btns = [_]Btn{
+        .{ .txt = " / comandos ", .act = .{ .insert_slash = {} } },
+        .{ .txt = " buscar ^F ", .act = .{ .command = .search } },
+        .{ .txt = " anexar ^O ", .act = .{ .command = .attach } },
+        .{ .txt = " fixadas ", .act = .{ .command = .pinned } },
+        .{ .txt = " notificações ", .act = .{ .command = .notif_channel } },
+    };
+    const room = row.w - 12;
+    var n: usize = 0;
+    var total: i32 = 0;
+    for (btns) |b| {
+        const w: i32 = @as(i32, @intCast(width.strWidth(b.txt))) + 1;
+        if (total + w > room) break;
+        total += w;
+        n += 1;
+    }
+    if (n == 0) return;
+    var x = row.x + row.w - total - 1;
+    const bg = t.get(.block).over(t.get(.primary_background));
+    for (btns[0..n]) |b| {
+        const w = g.text(x, row.y, b.txt, .{ .fg = t.get(.secondary_foreground), .bg = bg });
+        app.addHit(.{ .x = x, .y = row.y, .w = w, .h = 1 }, b.act);
+        x += w + 1;
+    }
+}
+
+/// Digitando o argumento de um /comando: uma linha com o que ele espera.
+fn drawCommandHint(app: *App, area: Rect, bottom_y: i32) void {
+    if (app.mode != .insert or app.focus != .input) return;
+    const text = app.input.slice();
+    if (text.len < 2 or text[0] != '/') return;
+    const sp = std.mem.findScalar(u8, text, ' ') orelse return;
+    const cmd = commands.fromSlash(text[1..sp]) orelse return;
+    const inf = commands.info(cmd);
+    const g = &app.grid;
+    const t = &app.theme;
+    const line = std.fmt.allocPrint(app.fa(), " /{s} <{s}> — {s}{s}{s} · Enter executa ", .{ inf.slash, inf.arg orelse "nada", inf.label, if (inf.key.len > 0) " · " else "", inf.key }) catch return;
+    const w: i32 = @intCast(@min(width.strWidth(line), @as(usize, @intCast(@max(area.w, 0)))));
+    const r: Rect = .{ .x = area.x, .y = bottom_y - 1, .w = w, .h = 1 };
+    g.occlude(r);
+    g.fill(r, t.get(.secondary_background));
+    _ = g.text(r.x, r.y, line, .{ .fg = t.get(.accent), .bg = t.get(.secondary_background), .max = r.w });
+}
+
+/// Lista do autocompletar (@ % # : /) logo acima do campo.
 fn drawCompletion(app: *App, area: Rect, bottom_y: i32) void {
     app.refreshCompletion();
-    if (!app.completionVisible()) return;
+    if (!app.completionVisible()) return drawCommandHint(app, area, bottom_y);
     const g = &app.grid;
     const t = &app.theme;
     const a = app.fa();
     const items = app.comp_items;
     const n: i32 = @intCast(items.len);
-    const w: i32 = @min(area.w, 56);
+    const is_cmd = items.len > 0 and items[0].kind == .command;
+    const w: i32 = @min(area.w, @as(i32, if (is_cmd) 100 else 56));
     const h: i32 = n + 2;
     if (area.h < h + 1 or w < 16) return;
     const box: Rect = .{ .x = area.x, .y = bottom_y - h, .w = w, .h = h };
     const bg = t.get(.secondary_background);
     g.occlude(box);
-    g.box(box, .{ .border = if (t.border == .none) .single else t.border, .fg = t.tuiColor(.border_focus), .bg = bg, .title = "completar", .title_right = "Tab/Enter · Esc", .bold_title = false });
+    g.box(box, .{ .border = if (t.border == .none) .single else t.border, .fg = t.tuiColor(.border_focus), .bg = bg, .title = if (is_cmd) "comandos" else "completar", .title_right = if (is_cmd) "Enter executa · Tab completa · Esc" else "Tab/Enter · Esc", .bold_title = false });
     const sid = if (app.currentChannel()) |ch| ch.server else null;
     for (items, 0..) |it, i| {
         const y = box.y + 1 + @as(i32, @intCast(i));
@@ -1365,6 +1420,13 @@ fn drawCompletion(app: *App, area: Rect, bottom_y: i32) void {
         const detail_w: i32 = @intCast(@min(width.strWidth(it.detail), 20));
         const max_name = row.w - 4 - detail_w - 3;
         switch (it.kind) {
+            .command => {
+                const inf = commands.info(it.cmd.?);
+                x += g.text(x, y, it.label, .{ .fg = t.get(.accent), .bg = rbg, .style = .{ .bold = true }, .max = 24 });
+                if (inf.arg) |ar| x += g.text(x + 1, y, std.fmt.allocPrint(a, "<{s}>", .{ar}) catch "", .{ .fg = t.get(.tertiary_foreground), .bg = rbg, .max = 22 }) + 1;
+                const desc_x = @max(x + 2, row.x + @min(30, @divTrunc(row.w, 3)));
+                _ = g.text(desc_x, y, inf.label, .{ .fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground), .bg = rbg, .max = row.x + row.w - desc_x - detail_w - 3 });
+            },
             .user => {
                 drawThumb(app, x, y, .avatars, avatarFile(app, it.ref, sid), it.ref, it.label[1..]);
                 x += 3;
@@ -1400,7 +1462,6 @@ fn drawCompletion(app: *App, area: Rect, bottom_y: i32) void {
         }
         app.addHit(row, .{ .completion = i });
     }
-    _ = a;
 }
 
 /// Barrinha (1 célula) com o nível do microfone em dB.
@@ -1773,14 +1834,31 @@ fn drawStatus(app: *App, r: Rect) void {
     };
     // atalhos à direita só se couberem (janela estreita: lado a lado); o
     // aviso tem prioridade sobre eles
-    const hints = "^K canais  ^P comandos  F2 tema  F1 ajuda";
+    // atalhos clicáveis: cada um roda o mesmo comando da tecla
+    const Hint = struct { txt: []const u8, cmd: commands.Command };
+    const hint_list = [_]Hint{
+        .{ .txt = "^K canais", .cmd = .switcher },
+        .{ .txt = "^P comandos", .cmd = .help },
+        .{ .txt = "F4 config", .cmd = .settings },
+        .{ .txt = "F2 tema", .cmd = .theme_editor },
+        .{ .txt = "F1 ajuda", .cmd = .help },
+    };
+    const hints = "^K canais  ^P comandos  F4 config  F2 tema  F1 ajuda";
     const hw: i32 = @intCast(width.strWidth(hints));
     if (app.noticeText()) |n| {
         const room = r.x + r.w - x;
         const reserve: i32 = if (room > hw + 30) hw + 2 else 0;
         x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = room - reserve - 1 });
     }
-    if (x + hw + 1 < r.x + r.w) _ = g.textRight(r.x + r.w - 1, r.y, hints, .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+    if (x + hw + 1 < r.x + r.w) {
+        var hx = r.x + r.w - 1 - hw;
+        for (hint_list, 0..) |h, i| {
+            const hwid = g.text(hx, r.y, h.txt, .{ .fg = t.get(.tertiary_foreground), .bg = bg });
+            // ^P abre a paleta (não é um comando do registro)
+            app.addHit(.{ .x = hx, .y = r.y, .w = hwid, .h = 1 }, if (i == 1) .{ .open_palette = {} } else .{ .command = h.cmd });
+            hx += hwid + 2;
+        }
+    }
 }
 
 /// "⇄ fulano @2" para cada outra conta com menções (ou "⇄ 1" se só há
@@ -1868,8 +1946,18 @@ fn pickerItems(app: *App) []PickItem {
             }
         },
         .palette => for (std.enums.values(appm.App.Command)) |cmd| {
-            const sc = fuzzy(cmd.label(), q) orelse continue;
-            items.append(a, .{ .label = cmd.label(), .kind = .{ .command = cmd }, .score = sc }) catch {};
+            const inf = commands.info(cmd);
+            if (inf.slash_only) continue;
+            // acha também pelo /nome
+            const hay = std.fmt.allocPrint(a, "{s} /{s}", .{ inf.label, inf.slash }) catch inf.label;
+            const sc = fuzzy(hay, q) orelse continue;
+            const sub = if (inf.key.len > 0 and inf.slash.len > 0)
+                std.fmt.allocPrint(a, "/{s} · {s}", .{ inf.slash, inf.key }) catch ""
+            else if (inf.slash.len > 0)
+                std.fmt.allocPrint(a, "/{s}", .{inf.slash}) catch ""
+            else
+                inf.key;
+            items.append(a, .{ .label = inf.label, .sub = sub, .kind = .{ .command = cmd }, .score = sc }) catch {};
         },
         .links => for (app.links.items, 0..) |l, i| {
             items.append(a, .{ .label = l, .sub = markdown.urlHost(l), .kind = .{ .link = i }, .score = -@as(i32, @intCast(i)) }) catch {};
@@ -1892,7 +1980,7 @@ fn drawPicker(app: *App) void {
         .palette => "comandos",
         else => "links e anexos da mensagem",
     };
-    const inner = overlayBox(app, @min(70, g.w - 4), @min(22, g.h - 4), title);
+    const inner = overlayBox(app, @min(84, g.w - 4), @min(26, g.h - 4), title);
     var y = inner.y;
     if (app.overlay != .links) {
         _ = g.text(inner.x, y, t.glyph(.prompt), .{ .fg = t.get(.accent), .style = .{ .bold = true } });
@@ -1912,9 +2000,9 @@ fn drawPicker(app: *App) void {
         const sel = i == app.overlay_sel;
         if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
         g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
-        const used = g.text(inner.x + 2, y, it.label, .{ .fg = if (sel) t.tuiColor(.selection_fg) else t.get(.foreground), .style = .{ .bold = sel }, .max = inner.w - 4 - @as(i32, @intCast(@min(width.strWidth(it.sub), 24))) });
+        const used = g.text(inner.x + 2, y, it.label, .{ .fg = if (sel) t.tuiColor(.selection_fg) else t.get(.foreground), .style = .{ .bold = sel }, .max = inner.w - 5 - @as(i32, @intCast(@min(width.strWidth(it.sub), 30))) });
         _ = used;
-        if (it.sub.len > 0) _ = g.textRight(inner.x + inner.w, y, truncateCols(it.sub, 24), .{ .fg = t.get(.tertiary_foreground) });
+        if (it.sub.len > 0) _ = g.textRight(inner.x + inner.w, y, truncateCols(it.sub, 30), .{ .fg = if (sel) t.get(.accent) else t.get(.tertiary_foreground) });
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .list_item = i });
         y += 1;
     }
@@ -2383,7 +2471,8 @@ fn drawHelp(app: *App) void {
         .{ "s  u (NORMAL)", "revelar spoiler  ir à mensagem respondida" },
         .{ "P (NORMAL)  Ctrl+F", "fixar/desafixar  buscar (/buscar, /fixadas)" },
         .{ "p (NORMAL) / clique", "perfil do autor / do membro" },
-        .{ "/discover  /convite X", "Discover do stt.gg / entrar por convite" },
+        .{ "/ (no campo)", "lista de comandos com atalhos (Enter executa)" },
+        .{ "m / botão direito", "menu da mensagem (mostra a tecla de cada ação)" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "Ctrl+O  /anexar", "enviar arquivo (Tab completa o caminho)" },
         .{ "Ctrl+V / Ctrl+Shift+V", "colar texto / imagem (ou arraste um arquivo)" },

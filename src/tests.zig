@@ -18,6 +18,7 @@ test {
     _ = @import("ui/complete.zig");
     _ = @import("notif_prefs.zig");
     _ = @import("notify.zig");
+    _ = @import("commands.zig");
     _ = @import("ui/width.zig");
     _ = @import("ui/grid.zig");
     _ = @import("ui/input.zig");

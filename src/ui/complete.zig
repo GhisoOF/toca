@@ -9,15 +9,19 @@
 const std = @import("std");
 const model = @import("../net/model.zig");
 const Store = @import("../store.zig").Store;
+const commands = @import("../commands.zig");
 
 /// Tabela de emojis unicode (gerada do for-web; ver o cabeçalho do arquivo).
 const emoji_tsv = @embedFile("../data/emoji.tsv");
 
 pub const max_items = 8;
+/// a lista de comandos (/) mostra mais itens
+pub const max_command_items = 12;
+const top_cap = 12;
 /// Caracteres depois do gatilho para abrir a lista (o for-web exige 2).
 pub const min_query = 2;
 
-pub const Kind = enum { user, role, channel, emoji };
+pub const Kind = enum { user, role, channel, emoji, command };
 
 pub const Token = struct {
     /// posição do gatilho (@ % # :) no texto
@@ -41,6 +45,10 @@ pub const Item = struct {
     /// id do usuário/cargo/emoji (cor e imagem na lista)
     ref: []const u8 = "",
     score: u8 = 0,
+    /// comando de barra (kind .command)
+    cmd: ?commands.Command = null,
+    /// ordem no registro (desempate dos comandos)
+    order: u16 = 0,
 };
 
 /// Texto legível inserido pelo autocompletar → formato do fio.
@@ -76,6 +84,11 @@ fn inCode(text: []const u8, cursor: usize) bool {
 /// Token de autocompletar que termina no cursor, se houver.
 pub fn findToken(text: []const u8, cursor: usize) ?Token {
     if (cursor > text.len) return null;
+    // /comando: a primeira palavra do campo, já a partir da barra sozinha
+    if (text.len > 0 and text[0] == '/' and cursor >= 1) {
+        const head = text[0..cursor];
+        if (std.mem.findAny(u8, head, " \n\t") == null) return .{ .start = 0, .end = cursor, .kind = .command, .query = head[1..] };
+    }
     var i = cursor;
     while (i > 0 and isTokenByte(text[i - 1])) i -= 1;
     if (i == 0) return null;
@@ -108,11 +121,13 @@ fn matchScore(name: []const u8, q: []const u8) ?u8 {
 
 /// Junta os candidatos em ordem (melhor primeiro), no máximo `max_items`.
 const Top = struct {
-    items: [max_items]Item = undefined,
+    items: [top_cap]Item = undefined,
     n: usize = 0,
+    limit: usize = max_items,
 
     fn better(x: Item, y: Item) bool {
         if (x.score != y.score) return x.score < y.score;
+        if (x.kind == .command and y.kind == .command) return x.order < y.order;
         // emoji do servidor (tem id) antes do unicode de mesma qualidade
         if (x.kind == .emoji and (x.ref.len > 0) != (y.ref.len > 0)) return x.ref.len > 0;
         if (x.label.len != y.label.len) return x.label.len < y.label.len;
@@ -122,11 +137,11 @@ const Top = struct {
     fn offer(self: *Top, it: Item) void {
         var pos = self.n;
         while (pos > 0 and better(it, self.items[pos - 1])) pos -= 1;
-        if (pos >= max_items) return;
-        var j = @min(self.n, max_items - 1);
+        if (pos >= self.limit) return;
+        var j = @min(self.n, self.limit - 1);
         while (j > pos) : (j -= 1) self.items[j] = self.items[j - 1];
         self.items[pos] = it;
-        if (self.n < max_items) self.n += 1;
+        if (self.n < self.limit) self.n += 1;
     }
 };
 
@@ -135,6 +150,23 @@ const Top = struct {
 pub fn collect(a: std.mem.Allocator, store: *Store, server_id: ?[]const u8, channel: ?*const model.Channel, tok: Token) ![]Item {
     var top: Top = .{};
     switch (tok.kind) {
+        .command => {
+            top.limit = max_command_items;
+            for (std.enums.values(commands.Command), 0..) |cmd, i| {
+                const inf = commands.info(cmd);
+                if (inf.slash.len == 0) continue;
+                // pelo nome, apelidos ou descrição (barra sozinha: tudo, na ordem)
+                var best: ?u8 = if (tok.query.len == 0) 0 else matchScore(inf.slash, tok.query);
+                for (inf.aliases) |al| if (matchScore(al, tok.query)) |sc| if (best == null or sc < best.?) {
+                    best = sc;
+                };
+                if (best == null) if (std.ascii.findIgnoreCase(inf.label, tok.query) != null) {
+                    best = 3;
+                };
+                const sc = best orelse continue;
+                top.offer(.{ .kind = .command, .label = inf.slash, .detail = inf.key, .insert = inf.slash, .score = sc, .cmd = cmd, .order = @intCast(i) });
+            }
+        },
         .user => try collectUsers(a, store, server_id, channel, tok.query, &top),
         .role => if (server_id) |sid| if (store.server(sid)) |srv| for (srv.roles) |r| {
             const s = matchScore(r.name, tok.query) orelse continue;
@@ -231,6 +263,10 @@ fn finish(a: std.mem.Allocator, it: Item) !Item {
             o.insert = o.label;
             o.raw = try std.fmt.allocPrint(a, "<#{s}>", .{it.ref});
         },
+        .command => {
+            o.label = try std.fmt.allocPrint(a, "/{s}", .{it.label});
+            o.insert = o.label;
+        },
         .emoji => {
             o.label = try std.fmt.allocPrint(a, ":{s}:", .{it.label});
             if (it.detail.len > 0) {
@@ -280,6 +316,10 @@ pub fn expand(a: std.mem.Allocator, text: []const u8, maps: []const Mapping) ![]
 
 test "token de autocompletar" {
     const t = std.testing;
+    try t.expect(findToken("/", 1).?.kind == .command);
+    try t.expectEqualStrings("bus", findToken("/bus", 4).?.query);
+    try t.expect(findToken("/buscar oi", 10) == null); // já no argumento
+    try t.expect(findToken("a /bus", 6) == null); // só no começo do campo
     try t.expect(findToken("oi @an", 6).?.kind == .user);
     try t.expectEqualStrings("an", findToken("oi @an", 6).?.query);
     try t.expect(findToken("oi @a", 5) == null); // curto demais
@@ -331,4 +371,16 @@ test "emojis unicode da tabela" {
     try std.testing.expectEqualStrings(":joy:", items[0].label);
     try std.testing.expectEqualStrings("😂", items[0].insert);
     try std.testing.expect(items[0].raw == null);
+}
+
+test "comandos no autocompletar" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var st = Store.init(std.testing.allocator);
+    defer st.deinit();
+    const all = try collect(arena.allocator(), &st, null, null, findToken("/", 1).?);
+    try std.testing.expectEqual(@as(usize, max_command_items), all.len);
+    const b = try collect(arena.allocator(), &st, null, null, findToken("/bus", 4).?);
+    try std.testing.expectEqualStrings("/buscar", b[0].label);
+    try std.testing.expectEqual(commands.Command.search, b[0].cmd.?);
 }
