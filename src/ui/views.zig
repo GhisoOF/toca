@@ -50,6 +50,7 @@ pub fn draw(app: *App) void {
         .user_menu => @import("callview.zig").draw(app),
         .moderate => @import("moderation.zig").draw(app),
         .server_menu => @import("servermenu.zig").draw(app),
+        .notif_menu => @import("notifmenu.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
         .accounts => @import("accounts_view.zig").draw(app),
         .discover => {
@@ -287,6 +288,8 @@ fn drawServers(app: *App, r: Rect) void {
     const t = &app.theme;
     const inner = panelBox(app, r, "servidores", app.focus == .servers, .background);
     var y = inner.y;
+    // silenciado (canal ou servidor) não conta como não lido, como no for-web
+    const now = sys.nowMs();
     // DMs
     {
         const sel = app.sel_server == null;
@@ -299,6 +302,7 @@ fn drawServers(app: *App, r: Rect) void {
             const ch = e.value_ptr;
             if (ch.server != null) continue;
             if (ch.kind() == .dm or ch.kind() == .group) {
+                if (app.store.notif.isMuted(ch, now)) continue;
                 if (app.store.isUnread(ch)) unread = true;
                 mentions += app.store.mentions(ch._id);
             }
@@ -319,7 +323,9 @@ fn drawServers(app: *App, r: Rect) void {
         g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
         var unread = false;
         var mentions: u32 = 0;
-        for (s.channels) |cid| if (app.store.channels.get(cid)) |ch| {
+        const s_muted = app.store.notif.serverMute(s._id, now) != null;
+        if (!s_muted) for (s.channels) |cid| if (app.store.channels.get(cid)) |ch| {
+            if (app.store.notif.isMuted(ch, now)) continue;
             if (app.store.isUnread(ch)) unread = true;
             mentions += app.store.mentions(cid);
         };
@@ -333,7 +339,7 @@ fn drawServers(app: *App, r: Rect) void {
         }
         const name_x: i32 = if (t.layout.show_avatars and app.media.mode != .off) 4 else 3;
         _ = g.text(inner.x + name_x, y, s.name, .{
-            .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground),
+            .fg = if (sel or unread) t.get(.foreground) else if (s_muted) t.get(.tertiary_foreground) else t.get(.secondary_foreground),
             .style = .{ .bold = sel or unread },
             .max = inner.w - name_x - @as(i32, if (mentions > 0) 3 else 0),
         });
@@ -396,8 +402,9 @@ fn drawChannels(app: *App, r: Rect) void {
             .chan => |ch| {
                 const sel = if (app.sel_channel) |id| std.mem.eql(u8, id, ch._id) else false;
                 const in_voice = if (app.voice_channel) |vc| std.mem.eql(u8, vc, ch._id) else false;
-                const unread = app.store.isUnread(ch);
-                const mentions = app.store.mentions(ch._id);
+                const muted = app.store.notif.isMuted(ch, sys.nowMs());
+                const unread = !muted and app.store.isUnread(ch);
+                const mentions = if (muted) 0 else app.store.mentions(ch._id);
                 if (sel or in_voice) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
                 if (sel) g.put(inner.x - 1, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), null, .{});
                 var x = inner.x;
@@ -418,7 +425,7 @@ fn drawChannels(app: *App, r: Rect) void {
                 const tag_w: i32 = if (tag) |tg| @intCast(width.strWidth(tg) + 2) else 0;
                 const name = app.store.channelName(ch);
                 _ = g.text(x, y, name, .{
-                    .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground),
+                    .fg = if (sel or unread) t.get(.foreground) else if (muted) t.get(.tertiary_foreground) else t.get(.secondary_foreground),
                     .style = .{ .bold = unread or sel },
                     .max = inner.x + inner.w - x - tag_w - @as(i32, if (mentions > 0) 3 else 0),
                 });
@@ -703,7 +710,7 @@ fn authorColor(app: *App, m: *const model.Message, server_id: ?[]const u8) Color
     return t.get(.foreground);
 }
 
-fn systemText(app: *App, a: std.mem.Allocator, s: model.SystemMessage, server_id: ?[]const u8) []const u8 {
+pub fn systemText(app: *App, a: std.mem.Allocator, s: model.SystemMessage, server_id: ?[]const u8) []const u8 {
     const who = if (s.id) |id| app.store.displayName(id, server_id) else "alguém";
     const by = if (s.by) |id| app.store.displayName(id, server_id) else "alguém";
     const t = s.type;
@@ -952,7 +959,7 @@ fn truncateCols(s: []const u8, max: usize) []const u8 {
 /// Texto de uma linha sem marcação, para prévias (resposta): menções viram
 /// @nome/#canal/@cargo e emojis :nome:, como no corpo da mensagem — senão a
 /// prévia mostraria `<%01K…>` cru.
-fn plainInline(app: *App, a: std.mem.Allocator, src: []const u8, server_id: ?[]const u8) []const u8 {
+pub fn plainInline(app: *App, a: std.mem.Allocator, src: []const u8, server_id: ?[]const u8) []const u8 {
     const lines = markdown.parse(a, src) catch return src;
     if (lines.len == 0) return src;
     var out: std.ArrayList(u8) = .empty;
@@ -2334,6 +2341,7 @@ fn drawHelp(app: *App) void {
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
         .{ "Enter (tela da call)", "menu do participante escolhido" },
         .{ "botão direito", "menu do participante / membro" },
+        .{ "botão direito (canal/servidor)", "notificações: nível e silenciar" },
         .{ "Alt+D", "ensurdecer" },
         .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
         .{ "←→↑↓ +/- 0 (tela da call)", "escolher alguém / volume / silenciar" },

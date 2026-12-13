@@ -269,6 +269,7 @@ Arquivos:
   "video": "auto",
   "join_muted": true,
   "flash_on_mention": true,
+  "notifications": true,
   "send_typing": true,
   "mic_gain": 100,
   "out_volume": 100,
@@ -282,6 +283,17 @@ Arquivos:
   "discover_url": "https://stt.gg"
 }
 ```
+
+`notifications`: notificações do sistema (D-Bus, `org.freedesktop.Notifications`). As
+regras são as do cliente oficial: por padrão, em servidor só menções e em DM/grupo todas;
+nada do canal aberto com a janela em foco, das suas mensagens, de bloqueados ou das notas;
+em **Ocupado** nada e em **Foco** só menções. O nível (todas, só menções, nada, padrão) e
+o silêncio (15 min, 1 h, 3 h, 8 h, 24 h ou até reativar) ficam no menu do servidor
+(botão direito → Notificações…), no botão direito do canal ou na paleta (`Ctrl+P` →
+Notificações…). Eles vão para as configurações sincronizadas do Stoat (chave
+`notifications`), então valem também no cliente oficial e vice-versa. Canal ou servidor
+silenciado fica apagado e sem contador. Clicar na notificação abre o canal (e troca de
+conta, se for de outra).
 
 `media`: `"on"` mostra imagens, `"click"` mostra avatares/ícones/emojis mas deixa os
 anexos ocultos até você selecionar a mensagem e apertar `v`, `"off"` não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
@@ -389,7 +401,7 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
 - gerenciamento de servidor só cobre convites, banimentos e moderação (criar canais e
   cargos: use o cliente web)
-- sem notificações do sistema (só pisca a janela em menções)
+- notificações sem som (o for-web toca um som; aqui só a notificação do sistema e o piscar da janela)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
 
 ## Licença

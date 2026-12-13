@@ -11,8 +11,8 @@ const perms = @import("../perms.zig");
 const sys = @import("../util/sys.zig");
 const moderation = @import("moderation.zig");
 
-pub const Item = enum { mark_read, invite, settings, copy_id, leave };
-const max_items = 5;
+pub const Item = enum { mark_read, notifications, invite, settings, copy_id, leave };
+const max_items = 6;
 const menu_w = 30;
 
 pub const Menu = struct {
@@ -49,6 +49,8 @@ fn items(app: *App, buf: *[max_items]Item) []const Item {
         buf[n] = .mark_read;
         n += 1;
     }
+    buf[n] = .notifications;
+    n += 1;
     const p = perms.server(&app.store, sid, app.store.self_id, sys.nowMs());
     if (perms.has(p, .invite_others)) {
         buf[n] = .invite;
@@ -83,6 +85,7 @@ pub fn open(app: *App, server_id: []const u8, ax: i32, ay: i32) void {
 fn label(it: Item) []const u8 {
     return switch (it) {
         .mark_read => "Marcar como lido",
+        .notifications => "Notificações…",
         .invite => "Criar convite",
         .settings => "Configurações do servidor",
         .copy_id => "Copiar ID",
@@ -131,6 +134,7 @@ fn activate(app: *App, it: Item) void {
     app.closeOverlay();
     switch (it) {
         .mark_read => app.markServerRead(sid),
+        .notifications => @import("notifmenu.zig").open(app, .server, sid, app.smenu.ax, app.smenu.ay),
         .invite => app.createServerInvite(sid),
         .settings => @import("serversettings.zig").open(app, sid),
         .copy_id => {

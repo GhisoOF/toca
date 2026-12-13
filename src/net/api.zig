@@ -306,6 +306,32 @@ pub const Client = struct {
         return self.json(model.User, arena, .GET, try self.url(&b, "/users/{s}", .{user}), null);
     }
 
+    /// Uma chave das configurações sincronizadas (`/sync/settings/fetch`).
+    /// Devolve o texto guardado (JSON do for-web) ou null se não existe.
+    pub fn fetchSetting(self: *Client, arena: std.mem.Allocator, key: []const u8) !?[]const u8 {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .keys = &[_][]const u8{key} }, .{});
+        const v = try self.json(std.json.Value, arena, .POST, try self.url(&b, "/sync/settings/fetch", .{}), body);
+        if (v != .object) return null;
+        const e = v.object.get(key) orelse return null;
+        if (e != .array or e.array.items.len != 2 or e.array.items[1] != .string) return null;
+        return e.array.items[1].string;
+    }
+
+    /// Grava uma chave das configurações sincronizadas (o servidor avisa as
+    /// outras sessões com `UserSettingsUpdate`).
+    pub fn setSetting(self: *Client, arena: std.mem.Allocator, key: []const u8, value: []const u8, timestamp_ms: i64) !void {
+        var b: [1024]u8 = undefined;
+        var out: std.Io.Writer.Allocating = .init(arena);
+        var w: std.json.Stringify = .{ .writer = &out.writer };
+        try w.beginObject();
+        try w.objectField(key);
+        try w.write(value);
+        try w.endObject();
+        const body = out.written();
+        return self.json(void, arena, .POST, try self.url(&b, "/sync/settings/set?timestamp={d}", .{timestamp_ms}), body);
+    }
+
     /// Último lido e menções pendentes de cada canal (o for-web chama isto
     /// logo depois do Ready: `ChannelUnreadCollection.sync`).
     pub fn syncUnreads(self: *Client, arena: std.mem.Allocator) ![]const model.ChannelUnread {

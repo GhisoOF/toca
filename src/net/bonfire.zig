@@ -298,6 +298,14 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
         const on = field(v, "online");
         return .{ .user_update = .{ .id = try strField(a, v, "id"), .data = .{ .online = if (on == .bool) on.bool else null }, .clear = &.{} } };
     }
+    if (eq(u8, t, "UserSettingsUpdate")) {
+        // {"update": {"notifications": [timestamp, "json"]}} — só essa chave interessa
+        const up = field(v, "update");
+        if (up != .object) return null;
+        const n = up.object.get("notifications") orelse return null;
+        if (n != .array or n.array.items.len != 2 or n.array.items[1] != .string) return null;
+        return .{ .notif_settings = try a.dupe(u8, n.array.items[1].string) };
+    }
     if (eq(u8, t, "EmojiCreate")) return .{ .emoji_create = try P(model.Emoji, a, v) };
     if (eq(u8, t, "EmojiDelete")) return .{ .emoji_delete = try strField(a, v, "id") };
     if (eq(u8, t, "VoiceChannelJoin")) return .{ .voice_join = .{ .channel = try strField(a, v, "id"), .participant = try P(model.VoiceParticipant, a, field(v, "state")) } };

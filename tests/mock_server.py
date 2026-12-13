@@ -201,6 +201,22 @@ async def sync_unreads(req):
     return web.json_response(UNREADS)
 
 
+SETTINGS = {}  # chave -> [timestamp, texto] (sync/settings, ex.: notifications)
+
+
+async def settings_fetch(req):
+    keys = (await req.json()).get("keys", [])
+    return web.json_response({k: SETTINGS[k] for k in keys if k in SETTINGS})
+
+
+async def settings_set(req):
+    ts = int(req.query.get("timestamp", int(time.time() * 1000)))
+    for k, v in (await req.json()).items():
+        SETTINGS[k] = [ts, v]
+    await broadcast({"type": "UserSettingsUpdate", "id": ME, "update": {k: SETTINGS[k] for k in SETTINGS}})
+    return web.Response(status=204)
+
+
 async def me(req):
     if not auth_ok(req):
         return web.json_response({"type": "NotAuthenticated"}, status=401)
@@ -576,6 +592,8 @@ def main():
     app.router.add_post("/auth/session/logout", lambda r: web.Response(status=204))
     app.router.add_get("/users/@me", me)
     app.router.add_get("/sync/unreads", sync_unreads)
+    app.router.add_post("/sync/settings/fetch", settings_fetch)
+    app.router.add_post("/sync/settings/set", settings_set)
     app.router.add_patch("/users/@me", patch_me)
     app.router.add_get("/channels/{cid}/messages", messages)
     app.router.add_post("/channels/{cid}/messages", send)

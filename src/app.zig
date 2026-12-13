@@ -19,6 +19,7 @@ const moderation = @import("ui/moderation.zig");
 const VoiceVideoKind = @import("voice/session.zig").VideoKind;
 const fake_camera = @import("capture/fake.zig");
 const servermenu = @import("ui/servermenu.zig");
+const notifmenu = @import("ui/notifmenu.zig");
 const accounts = @import("accounts.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
@@ -44,6 +45,8 @@ const voice = @import("voice/session.zig");
 const media_mod = @import("ui/media.zig");
 const width = @import("ui/width.zig");
 const complete = @import("ui/complete.zig");
+const notify = @import("notify.zig");
+const notif_prefs = @import("notif_prefs.zig");
 const discover = @import("net/discover.zig");
 
 pub const Theme = theme_mod.Theme;
@@ -82,7 +85,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -249,6 +252,9 @@ pub const App = struct {
     /// servidor recém-entrado por convite: seleciona quando chegar
     pending_server: ?[]u8 = null,
 
+    /// notificações do sistema (D-Bus, thread própria; da janela, não da conta)
+    notifier: notify.Notifier = undefined,
+
     // autocompletar do campo (ui/complete.zig); recalculado por hash do campo
     comp_arena: std.heap.ArenaAllocator,
     comp_items: []complete.Item = &.{},
@@ -296,6 +302,7 @@ pub const App = struct {
     moder: moderation.State = .{},
     /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
     smenu: servermenu.Menu = .{},
+    nmenu: notifmenu.Menu = .{},
     sset: serversettings.State = .{},
     /// assistindo a prévia da própria transmissão (watching fica null)
     watching_self: bool = false,
@@ -438,6 +445,8 @@ pub const App = struct {
         self.session = config.loadSession(gpa, io, main_acc.dir);
         self.submitSimple(.{ .root_config = {} });
         accounts.loadExtras(self);
+        self.notifier.init(gpa, io, self.sink());
+        if (self.cfg.notifications) self.notifier.start();
         c.SDL_StartTextInput();
         return self;
     }
@@ -451,6 +460,7 @@ pub const App = struct {
         self.saveState();
         // para todas as contas (Bonfire, workers) e libera os stores
         accounts.destroyAll(self);
+        self.notifier.deinit();
         self.media.deinit(); // antes do renderer: destrói texturas
         while (self.events.tryPop()) |e| e.destroy(g);
         self.events.deinit();
@@ -879,6 +889,11 @@ pub const App = struct {
 
     /// Devolve true se o app ficou com o evento (não destruir).
     fn applyEvent(self: *App, e: *ev.Event) bool {
+        // clique numa notificação: vai para a conta dela e abre o canal
+        if (e.kind == .notify_open) {
+            self.openFromNotification(e.conta orelse self.cur.slot, e.kind.notify_open);
+            return false;
+        }
         // evento de uma conta que não está na tela (o Discover é da janela)
         if (e.conta) |slot| if (slot != self.cur.slot) switch (e.kind) {
             .discover_data, .discover_failed => {},
@@ -986,10 +1001,12 @@ pub const App = struct {
             .ready => {
                 self.store.apply(&e.kind, now) catch {};
                 // o Ready não traz não lidas/menções por padrão: busca à parte
-                if (self.worker.newJob()) |j| {
-                    j.kind = .sync_unreads;
-                    self.worker.submit(j);
-                } else |_| {}
+                inline for (.{ .sync_unreads, .fetch_notif }) |k| {
+                    if (self.worker.newJob()) |j| {
+                        j.kind = k;
+                        self.worker.submit(j);
+                    } else |_| {}
+                }
                 self.forgetMemberRequests();
                 self.screen = .main;
                 self.restoreSelection();
@@ -1015,8 +1032,13 @@ pub const App = struct {
                 if (mentioned and (!here or !self.focused_window) and self.cfg.flash_on_mention) {
                     _ = c.SDL_FlashWindow(self.window, c.SDL_FLASH_UNTIL_FOCUSED);
                 }
+                self.maybeNotify(m, mentioned, here and self.focused_window);
                 if (here and self.msg_sel != null) self.msg_sel = self.msg_sel.? + 1;
             },
+            .notif_settings => {
+                self.store.apply(&e.kind, now) catch {};
+            },
+            .notify_open => {}, // tratado em applyEvent (pode trocar de conta)
             .unreads => {
                 self.store.apply(&e.kind, now) catch {};
                 // a lista pode ser mais velha que o canal aberto agora: marca
@@ -1532,6 +1554,83 @@ pub const App = struct {
         self.stopTyping();
         self.scroll = 0;
         self.msg_sel = null;
+    }
+
+    // ============================================================ notificações
+
+    /// Notificação do sistema para uma mensagem nova (regras do for-web em
+    /// notif_prefs.shouldNotify). `viewing`: canal aberto e janela com foco.
+    fn maybeNotify(self: *App, m: model.Message, mentioned: bool, viewing: bool) void {
+        if (!self.cfg.notifications or !self.notifier.available.load(.acquire)) return;
+        const ch = self.store.channels.get(m.channel) orelse return;
+        const now = sys.nowMs();
+        const author = self.store.users.get(m.author);
+        const presence: notif_prefs.Presence = blk: {
+            const me = self.store.me() orelse break :blk .other;
+            const st = me.status orelse break :blk .other;
+            const p = st.presence orelse break :blk .other;
+            break :blk if (std.mem.eql(u8, p, "Busy")) .busy else if (std.mem.eql(u8, p, "Focus")) .focus else .other;
+        };
+        if (!notif_prefs.shouldNotify(.{
+            .own = std.mem.eql(u8, m.author, self.store.self_id),
+            .blocked = if (author) |u| u.isBlocked() else false,
+            .viewing = viewing and !self.bg,
+            .mentioned = mentioned,
+            .saved_notes = ch.kind() == .saved,
+            .muted = self.store.notif.isMuted(ch, now),
+            .level = self.store.notif.levelFor(ch),
+            .presence = presence,
+        })) return;
+
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const sid = ch.server;
+        const who = if (m.masquerade) |mq| mq.name orelse self.store.displayName(m.author, sid) else self.store.displayName(m.author, sid);
+        const cname = self.store.channelName(ch);
+        // título como o do for-web (NotificationsWorker.tsx)
+        const base = switch (ch.kind()) {
+            .dm => std.fmt.allocPrint(a, "@{s}", .{who}),
+            .group => std.fmt.allocPrint(a, "@{s} - {s}", .{ who, cname }),
+            else => std.fmt.allocPrint(a, "@{s} (#{s}, {s})", .{ who, cname, if (sid) |s| if (self.store.server(s)) |sv| sv.name else "?" else "?" }),
+        } catch return;
+        // conta de fundo: diz de qual conta é
+        const title = if (self.bg) std.fmt.allocPrint(a, "[{s}] {s}", .{ if (self.store.me()) |u| u.username else "?", base }) catch base else base;
+        const body: []const u8 = if (m.content) |ct|
+            views.plainInline(self, a, ct, sid)
+        else if (m.system) |sy|
+            views.systemText(self, a, sy, sid)
+        else if (m.attachments) |at|
+            (std.fmt.allocPrint(a, "enviou {d} anexo{s}", .{ at.len, if (at.len == 1) "" else "s" }) catch "")
+        else
+            "";
+        const t_clean = notify.cleanText(a, title, notify.max_title) catch return;
+        const b_clean = notify.cleanText(a, body, notify.max_body) catch return;
+        self.notifier.show(self.cur.slot, ch._id, t_clean, b_clean);
+    }
+
+    fn openFromNotification(self: *App, slot: u8, channel: []const u8) void {
+        if (slot != self.cur.slot) {
+            const ct = (if (slot < accounts.max) self.contas[slot] else null) orelse return;
+            accounts.switchTo(self, ct);
+        }
+        _ = c.SDL_RestoreWindow(self.window);
+        _ = c.SDL_RaiseWindow(self.window);
+        if (self.store.channels.get(channel) == null) return;
+        const dup = self.gpa.dupe(u8, channel) catch return;
+        defer self.gpa.free(dup);
+        self.openChannel(dup);
+        self.dirty = true;
+    }
+
+    /// Muda e grava as preferências (sincroniza com os outros clientes).
+    pub fn saveNotifPrefs(self: *App) void {
+        const j = self.worker.newJob() catch return;
+        const json = self.store.notif.toJson(j.alloc()) catch return;
+        j.kind = .{ .save_notif = .{ .json = json, .ts = sys.nowMs() } };
+        self.worker.submit(j);
+        self.store.version +%= 1;
+        self.dirty = true;
     }
 
     // ============================================================ autocompletar
@@ -2786,6 +2885,11 @@ pub const App = struct {
             if (h != null and h.? == .menu_item) return servermenu.click(self, h.?.menu_item);
             return self.closeOverlay();
         }
+        if (self.overlay == .notif_menu) {
+            const h = self.hitAt(cell.x, cell.y);
+            if (h != null and h.? == .menu_item) return notifmenu.click(self, h.?.menu_item);
+            return self.closeOverlay();
+        }
         if (self.overlay == .accounts) {
             const h = self.hitAt(cell.x, cell.y);
             if (h != null and h.? == .menu_item) return accounts_view.click(self, h.?.menu_item);
@@ -2807,6 +2911,8 @@ pub const App = struct {
                 self.selectServer(s);
             },
             .channel => |id| {
+                // botão direito: notificações do canal (como o menu do for-web)
+                if (right) return notifmenu.open(self, .channel, id, cell.x + 1, cell.y);
                 const dup = self.gpa.dupe(u8, id) catch return;
                 defer self.gpa.free(dup);
                 self.openChannel(dup);
@@ -3254,6 +3360,7 @@ pub const App = struct {
             .user_menu => callview.onKey(self, key),
             .moderate => moderation.onKey(self, key, ctrl),
             .server_menu => servermenu.onKey(self, key),
+            .notif_menu => notifmenu.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
             .accounts => accounts_view.onKey(self, key),
             .prompt => switch (key) {
@@ -3310,6 +3417,8 @@ pub const App = struct {
         deafen,
         copy_channel_id,
         mark_read,
+        notif_channel,
+        notif_server,
         help,
         logout,
         quit,
@@ -3337,6 +3446,8 @@ pub const App = struct {
                 .deafen => "Ensurdecer/ouvir",
                 .copy_channel_id => "Copiar ID do canal",
                 .mark_read => "Marcar canal como lido",
+                .notif_channel => "Notificações deste canal (nível, silenciar)…",
+                .notif_server => "Notificações deste servidor (nível, silenciar)…",
                 .help => "Atalhos de teclado",
                 .logout => "Sair da conta (logout)",
                 .accounts => "Contas: trocar ou abrir noutra janela (Alt+A)",
@@ -3373,6 +3484,8 @@ pub const App = struct {
                 _ = c.SDL_SetClipboardText(z.ptr);
             },
             .mark_read => self.ack(),
+            .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
+            .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
             .help => self.openOverlay(.help),
             .accounts => accounts_view.open(self),
             .add_account => accounts.add(self),

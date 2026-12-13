@@ -15,6 +15,8 @@ pub const Config = struct {
     ca_file: ?[]const u8 = null,
     join_muted: bool = true,
     flash_on_mention: bool = true,
+    /// notificações do sistema (D-Bus); níveis por servidor/canal no menu
+    notifications: bool = true,
     send_typing: bool = true,
     last_server: ?[]const u8 = null,
     last_channel: ?[]const u8 = null,

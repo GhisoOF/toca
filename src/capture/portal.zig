@@ -18,27 +18,7 @@ const bus = "org.freedesktop.portal.Desktop";
 const obj = "/org/freedesktop/portal/desktop";
 const iface = "org.freedesktop.portal.ScreenCast";
 
-/// DBusError tem bitfields: o translate-c deixa opaco. Mesmo layout do C
-/// (name, message, 5 bits num unsigned int, padding1).
-const DBusErr = extern struct {
-    name: [*c]const u8 = null,
-    message: [*c]const u8 = null,
-    dummy: c_uint = 0,
-    padding1: ?*anyopaque = null,
-
-    fn init(e: *DBusErr) void {
-        c.dbus_error_init(@ptrCast(e));
-    }
-    fn free(e: *DBusErr) void {
-        c.dbus_error_free(@ptrCast(e));
-    }
-    fn isSet(e: *DBusErr) bool {
-        return c.dbus_error_is_set(@ptrCast(e)) != 0;
-    }
-    fn ptr(e: *DBusErr) *c.DBusError {
-        return @ptrCast(e);
-    }
-};
+const DBusErr = @import("../util/dbus.zig").Err;
 
 pub const Error = error{ NoBus, Portal, Cancelled, Timeout, NoStream, PipeWire, OutOfMemory, NoSpaceLeft };
 

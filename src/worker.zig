@@ -27,6 +27,9 @@ pub const Job = struct {
         member: struct { server: []const u8, user: []const u8, want_user: bool = false },
         profile: []const u8,
         sync_unreads: void,
+        /// chave `notifications` de /sync/settings
+        fetch_notif: void,
+        save_notif: struct { json: []const u8, ts: i64 },
         discover: discover.Kind,
         invite_preview: []const u8,
         invite_join: []const u8,
@@ -343,6 +346,17 @@ pub const Worker = struct {
             },
             .react => |x| {
                 try api.react(a, x.channel, x.id, x.emoji, x.add);
+                return;
+            },
+            .fetch_notif => {
+                const s = api.fetchSetting(a, "notifications") catch |err| {
+                    self.notice("preferências de notificação", @errorName(err), true);
+                    return;
+                };
+                e.kind = .{ .notif_settings = s orelse "{}" };
+            },
+            .save_notif => |x| {
+                api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice("não deu para salvar as notificações", @errorName(err), true);
                 return;
             },
             .sync_unreads => e.kind = .{ .unreads = api.syncUnreads(a) catch |err| {

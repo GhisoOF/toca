@@ -102,6 +102,11 @@ pub const Kind = union(enum) {
     profile: struct { user: []const u8, bio: ?[]const u8 },
     /// `GET /sync/unreads` (o Ready não traz isso por padrão)
     unreads: []const model.ChannelUnread,
+    /// chave `notifications` das configurações sincronizadas (JSON em texto,
+    /// formato do for-web): `/sync/settings/fetch` ou `UserSettingsUpdate`
+    notif_settings: []const u8,
+    /// clique numa notificação do sistema (notify.zig): abrir o canal
+    notify_open: []const u8,
     // ---- Discover / convites (net/discover.zig)
     discover_data: struct {
         kind: discover.Kind,

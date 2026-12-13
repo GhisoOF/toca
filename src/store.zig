@@ -5,6 +5,7 @@ const std = @import("std");
 const model = @import("net/model.zig");
 const ev = @import("events.zig");
 const deep = @import("util/deep.zig");
+const notif_prefs = @import("notif_prefs.zig");
 
 pub const max_messages_per_channel = 1500;
 
@@ -96,6 +97,8 @@ pub const Store = struct {
     /// `GET /sync/unreads` já chegou depois do último Ready. Antes disso um
     /// canal sem entrada conta como lido (senão tudo piscaria como não lido).
     unreads_synced: bool = false,
+    /// níveis/silêncios de notificação (sincronizados com o for-web)
+    notif: notif_prefs.Prefs = .{},
     emojis: OwnedMap([]const u8) = .{},
     typing: std.StringHashMapUnmanaged(std.ArrayList(Typing)) = .empty,
     voice: OwnedMap([]const model.VoiceParticipant) = .{},
@@ -118,6 +121,7 @@ pub const Store = struct {
         self.servers.deinit(g);
         self.messages.deinit(g);
         self.mention_count.deinit(g);
+        self.notif.deinit(g);
         self.typing.deinit(g);
     }
 
@@ -135,6 +139,7 @@ pub const Store = struct {
         self.unreads.deinit(g);
         self.unreads = .{};
         self.unreads_synced = false;
+        self.notif.deinit(g);
         self.emojis.deinit(g);
         self.emojis = .{};
         self.voice.deinit(g);
@@ -368,7 +373,13 @@ pub const Store = struct {
             .ready => |r| {
                 const keep_self = try g.dupe(u8, self.self_id);
                 defer g.free(keep_self);
+                // as preferências de notificação sobrevivem à reconexão (são
+                // buscadas de novo logo depois; sem isso um canal silenciado
+                // poderia notificar nesse meio tempo)
+                const keep_notif = self.notif;
+                self.notif = .{};
                 self.clear();
+                self.notif = keep_notif;
                 try self.setSelf(keep_self);
                 for (r.users) |u| try self.users.put(g, u._id, u);
                 for (r.channels) |c| try self.channels.put(g, c._id, c);
@@ -383,6 +394,12 @@ pub const Store = struct {
                     if (u.mentions) |ms| if (ms.len > 0) try self.bumpMention(u._id.channel, @intCast(ms.len));
                 }
                 for (r.voice_states) |vs| try self.voice.put(g, vs.id, vs.participants);
+            },
+            .notif_settings => |json| {
+                var p = try notif_prefs.Prefs.parse(g, json, now_ms);
+                errdefer p.deinit(g);
+                self.notif.deinit(g);
+                self.notif = p;
             },
             .unreads => |list| {
                 // a lista do servidor é a verdade: substitui o que havia
