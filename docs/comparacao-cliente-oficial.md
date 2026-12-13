@@ -13,11 +13,14 @@ Como testei:
 
 Legenda: ✅ tem · 🟡 parcial · ❌ não tem.
 
-> **Atualização (mesmo dia):** os quatro primeiros itens das prioridades foram feitos:
-> não lidas/menções via `/sync/unreads` (`17aea1d`), autocompletar `@ % # :`
-> (`4a7e108`), notificações do sistema com níveis e silêncio sincronizados com o
-> for-web (`fd94bf6`) e a tela de configurações F4 (`ea41db2`). As tabelas abaixo
-> mostram o estado **antes** deles.
+> **Atualização (mesmo dia):** todas as prioridades abaixo foram feitas: não lidas via
+> `/sync/unreads`, autocompletar `@ % # :`, notificações do sistema (níveis, silêncio
+> sincronizado com o for-web e som), tela de configurações F4, separador de novas /
+> spoiler / ir à resposta, busca e fixadas, amigos/bloqueio/grupos, perfil e sessões, e
+> gestão de servidor (canais, cargos com permissões, emojis). As tabelas mostram o estado
+> **antes** disso. Ainda faltam, entre outros: categorias e ordem, permissões por canal,
+> webhooks, embeds com imagem/vídeo, GIFs, LaTeX formatado, pastas de servidores e
+> keybinds configuráveis.
 
 ---
 
