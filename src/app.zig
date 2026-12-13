@@ -20,6 +20,7 @@ const VoiceVideoKind = @import("voice/session.zig").VideoKind;
 const fake_camera = @import("capture/fake.zig");
 const servermenu = @import("ui/servermenu.zig");
 const notifmenu = @import("ui/notifmenu.zig");
+const settings_view = @import("ui/settings_view.zig");
 const accounts = @import("accounts.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
@@ -82,10 +83,12 @@ pub const HitAction = union(enum) {
     menu_item: u8,
     /// item da lista do autocompletar
     completion: usize,
+    /// linha da tela de configurações (F4)
+    settings_row: u8,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -303,6 +306,7 @@ pub const App = struct {
     /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
     smenu: servermenu.Menu = .{},
     nmenu: notifmenu.Menu = .{},
+    settings: settings_view.State = .{},
     sset: serversettings.State = .{},
     /// assistindo a prévia da própria transmissão (watching fica null)
     watching_self: bool = false,
@@ -1776,6 +1780,10 @@ pub const App = struct {
             self.openDiscover();
             return true;
         }
+        if (std.mem.eql(u8, cmd, "config") or std.mem.eql(u8, cmd, "configurações") or std.mem.eql(u8, cmd, "configuracoes")) {
+            settings_view.open(self);
+            return true;
+        }
         if (std.mem.eql(u8, cmd, "audio") or std.mem.eql(u8, cmd, "áudio")) {
             audio_settings.open(self);
             return true;
@@ -2947,6 +2955,7 @@ pub const App = struct {
             },
             .editor_tab => |t| editor.setTab(self, t),
             .login_field => |f| self.login_sel = f,
+            .settings_row => |i| settings_view.click(self, i, clicks >= 2),
             .audio_row => |i| {
                 self.asettings.sel = i;
                 if (clicks >= 2) audio_settings.onKey(self, c.SDLK_RIGHT);
@@ -3052,6 +3061,7 @@ pub const App = struct {
         if (key == c.SDLK_F1) return self.openOverlay(.help);
         if (key == c.SDLK_F2) return editor.open(self);
         if (key == c.SDLK_F3) return audio_settings.open(self);
+        if (key == c.SDLK_F4) return settings_view.open(self);
         if (alt) switch (key) {
             c.SDLK_UP => return if (shift) self.moveServer(-1) else self.moveChannel(-1),
             c.SDLK_DOWN => return if (shift) self.moveServer(1) else self.moveChannel(1),
@@ -3361,6 +3371,7 @@ pub const App = struct {
             .moderate => moderation.onKey(self, key, ctrl),
             .server_menu => servermenu.onKey(self, key),
             .notif_menu => notifmenu.onKey(self, key),
+            .settings => settings_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
             .accounts => accounts_view.onKey(self, key),
             .prompt => switch (key) {
@@ -3394,6 +3405,7 @@ pub const App = struct {
     // ---------------------------------------------------------------- comandos da paleta
 
     pub const Command = enum {
+        settings,
         theme_editor,
         audio_settings,
         accounts,
@@ -3425,6 +3437,7 @@ pub const App = struct {
 
         pub fn label(cmd: Command) []const u8 {
             return switch (cmd) {
+                .settings => "Configurações (F4)",
                 .theme_editor => "Abrir editor de temas",
                 .audio_settings => "Configurações de áudio (microfone, saída, push-to-talk)",
                 .toggle_members => "Mostrar/ocultar membros",
@@ -3484,6 +3497,7 @@ pub const App = struct {
                 _ = c.SDL_SetClipboardText(z.ptr);
             },
             .mark_read => self.ack(),
+            .settings => settings_view.open(self),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
             .help => self.openOverlay(.help),

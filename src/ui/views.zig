@@ -51,6 +51,7 @@ pub fn draw(app: *App) void {
         .moderate => @import("moderation.zig").draw(app),
         .server_menu => @import("servermenu.zig").draw(app),
         .notif_menu => @import("notifmenu.zig").draw(app),
+        .settings => @import("settings_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
         .accounts => @import("accounts_view.zig").draw(app),
         .discover => {
@@ -2320,6 +2321,7 @@ fn drawHelp(app: *App) void {
         .{ "Ctrl+P", "paleta de comandos" },
         .{ "Alt+A", "contas: trocar, adicionar, abrir noutra janela" },
         .{ "F2 / Ctrl+T", "editor de temas" },
+        .{ "F3 / F4", "áudio / configurações (/audio, /config)" },
         .{ "Alt+↑/↓", "canal anterior/próximo" },
         .{ "Alt+Shift+↑/↓", "servidor anterior/próximo" },
         .{ "Alt+0..9", "DMs / servidor N" },

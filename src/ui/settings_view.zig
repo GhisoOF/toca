@@ -1,0 +1,245 @@
+//! Tela de configurações gerais (F4, paleta ou /config): o que antes só dava
+//! para mudar no config.json, mais atalhos para as telas específicas (tema,
+//! áudio, contas, notificações do servidor/canal). Vale na hora e fica salvo.
+const std = @import("std");
+const c = @import("c");
+const App = @import("../app.zig").App;
+const views = @import("views.zig");
+const width = @import("width.zig");
+const media_mod = @import("media.zig");
+const config = @import("../config.zig");
+const theme = @import("../theme/theme.zig");
+
+pub const Row = enum {
+    // avisos
+    notifications,
+    flash,
+    typing,
+    // mensagens
+    timestamp,
+    seconds,
+    avatars,
+    density,
+    // mídia
+    media,
+    cache,
+    // janela (valem ao reabrir)
+    renderer,
+    video,
+    // outras telas
+    go_notif_server,
+    go_notif_channel,
+    go_theme,
+    go_audio,
+    go_accounts,
+};
+const rows = std.enums.values(Row);
+
+pub const State = struct { sel: usize = 0 };
+
+pub fn open(app: *App) void {
+    app.closeOverlay();
+    app.settings.sel = 0;
+    app.openOverlay(.settings);
+}
+
+fn section(row: Row) ?[]const u8 {
+    return switch (row) {
+        .notifications => "Avisos",
+        .timestamp => "Mensagens",
+        .media => "Mídia",
+        .renderer => "Janela (vale ao reabrir o toca)",
+        .go_notif_server => "Outras telas",
+        else => null,
+    };
+}
+
+fn label(row: Row) []const u8 {
+    return switch (row) {
+        .notifications => "Notificações do sistema",
+        .flash => "Piscar a janela em menção",
+        .typing => "Enviar \"digitando…\"",
+        .timestamp => "Hora das mensagens",
+        .seconds => "Mostrar segundos",
+        .avatars => "Avatares e ícones",
+        .density => "Densidade",
+        .media => "Imagens",
+        .cache => "Cache de imagens",
+        .renderer => "Desenho",
+        .video => "Driver de vídeo",
+        .go_notif_server => "Notificações do servidor…",
+        .go_notif_channel => "Notificações do canal…",
+        .go_theme => "Tema e cores… (F2)",
+        .go_audio => "Áudio e voz… (F3)",
+        .go_accounts => "Contas… (Alt+A)",
+    };
+}
+
+fn yesNo(b: bool) []const u8 {
+    return if (b) "sim" else "não";
+}
+
+fn value(app: *App, a: std.mem.Allocator, row: Row) []const u8 {
+    const lay = &app.theme.layout;
+    return switch (row) {
+        .notifications => if (!app.cfg.notifications) "não" else if (!app.notifier.available.load(.acquire)) "sim (sem servidor de notificações)" else "sim",
+        .flash => yesNo(app.cfg.flash_on_mention),
+        .typing => yesNo(app.cfg.send_typing),
+        .timestamp => switch (lay.timestamp) {
+            .h24 => "24 horas",
+            .h12 => "12 horas (AM/PM)",
+            .off => "não mostrar",
+        },
+        .seconds => yesNo(lay.show_seconds),
+        .avatars => yesNo(lay.show_avatars),
+        .density => if (lay.density == .compact) "compacta" else "confortável",
+        .media => switch (media_mod.Mode.parse(app.cfg.media)) {
+            .on => "mostrar",
+            .click => "só ao pedir (v)",
+            .off => "não baixar",
+        },
+        .cache => std.fmt.allocPrint(a, "{d} MB (vale ao reabrir)", .{app.cfg.media_cache_mb}) catch "",
+        .renderer => if (std.mem.eql(u8, app.cfg.renderer, "gpu")) "GPU (OpenGL)" else "software (leve)",
+        .video => app.cfg.video,
+        else => "",
+    };
+}
+
+fn isLink(row: Row) bool {
+    return @backingInt(row) >= @backingInt(Row.go_notif_server);
+}
+
+fn cycleStr(cur: []const u8, opts: []const []const u8, dir: i32) []const u8 {
+    const n: i32 = @intCast(opts.len);
+    var idx: i32 = 0;
+    for (opts, 0..) |o, i| if (std.mem.eql(u8, o, cur)) {
+        idx = @intCast(i);
+    };
+    return opts[@intCast(@mod(idx + dir, n))];
+}
+
+fn nextEnum(comptime E: type, cur: E, dir: i32) E {
+    const vals = std.enums.values(E);
+    const i: i32 = @intCast(@backingInt(cur));
+    return vals[@intCast(@mod(i + dir, @as(i32, @intCast(vals.len))))];
+}
+
+fn adjust(app: *App, dir: i32) void {
+    const row = rows[app.settings.sel];
+    const lay = &app.theme.layout;
+    var theme_changed = false;
+    switch (row) {
+        .notifications => {
+            app.cfg.notifications = !app.cfg.notifications;
+            // ligou e a thread nunca subiu (estava desligado ao abrir o toca)
+            if (app.cfg.notifications and app.notifier.thread == null) app.notifier.start();
+        },
+        .flash => app.cfg.flash_on_mention = !app.cfg.flash_on_mention,
+        .typing => app.cfg.send_typing = !app.cfg.send_typing,
+        .timestamp => {
+            lay.timestamp = nextEnum(theme.TimeFormat, lay.timestamp, dir);
+            theme_changed = true;
+        },
+        .seconds => {
+            lay.show_seconds = !lay.show_seconds;
+            theme_changed = true;
+        },
+        .avatars => {
+            lay.show_avatars = !lay.show_avatars;
+            theme_changed = true;
+        },
+        .density => {
+            lay.density = if (lay.density == .compact) .cozy else .compact;
+            theme_changed = true;
+        },
+        .media => {
+            app.cfg.media = cycleStr(app.cfg.media, &.{ "on", "click", "off" }, dir);
+            app.media.mode = media_mod.Mode.parse(app.cfg.media);
+        },
+        .cache => {
+            const v: i64 = @as(i64, app.cfg.media_cache_mb) + dir * 50;
+            app.cfg.media_cache_mb = @intCast(std.math.clamp(v, 50, 5000));
+        },
+        .renderer => app.cfg.renderer = cycleStr(app.cfg.renderer, &.{ "software", "gpu" }, dir),
+        .video => app.cfg.video = cycleStr(app.cfg.video, &.{ "auto", "x11", "wayland" }, dir),
+        else => return go(app, row),
+    }
+    app.saveConfig();
+    if (theme_changed) config.saveTheme(app.gpa, app.io, &app.paths, &app.theme) catch {};
+    app.dirty = true;
+}
+
+fn go(app: *App, row: Row) void {
+    const notifmenu = @import("notifmenu.zig");
+    switch (row) {
+        .go_notif_server => if (app.currentServer()) |sv| notifmenu.open(app, .server, sv._id, 30, 6) else app.setNotice("abra um servidor primeiro", .{}, true),
+        .go_notif_channel => if (app.sel_channel) |ch| notifmenu.open(app, .channel, ch, 30, 6) else app.setNotice("abra um canal primeiro", .{}, true),
+        .go_theme => @import("editor.zig").open(app),
+        .go_audio => @import("audio_settings.zig").open(app),
+        .go_accounts => @import("accounts_view.zig").open(app),
+        else => {},
+    }
+}
+
+pub fn onKey(app: *App, key: c.SDL_Keycode) void {
+    const st = &app.settings;
+    switch (key) {
+        c.SDLK_UP => st.sel = (st.sel + rows.len - 1) % rows.len,
+        c.SDLK_DOWN, c.SDLK_TAB => st.sel = (st.sel + 1) % rows.len,
+        c.SDLK_HOME => st.sel = 0,
+        c.SDLK_END => st.sel = rows.len - 1,
+        c.SDLK_LEFT => if (!isLink(rows[st.sel])) adjust(app, -1),
+        c.SDLK_RIGHT => if (!isLink(rows[st.sel])) adjust(app, 1),
+        c.SDLK_RETURN, c.SDLK_KP_ENTER, c.SDLK_SPACE => adjust(app, 1),
+        else => {},
+    }
+}
+
+pub fn click(app: *App, i: u8, double: bool) void {
+    if (i >= rows.len) return;
+    app.settings.sel = i;
+    if (double or isLink(rows[i])) adjust(app, 1);
+}
+
+pub fn draw(app: *App) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    const st = &app.settings;
+    g.cursor = null;
+    var n_sections: i32 = 0;
+    for (rows) |r| {
+        if (section(r) != null) n_sections += 1;
+    }
+    const h: i32 = @as(i32, @intCast(rows.len)) + n_sections * 2 + 4;
+    const inner = views.overlayBox(app, 72, h, "configurações");
+    const label_w = 28;
+    const val_x = inner.x + 1 + label_w;
+    var y = inner.y;
+    // instância (só leitura: outra instância é outra conta)
+    _ = g.text(inner.x + 1, y, "Instância", .{ .fg = t.get(.tertiary_foreground) });
+    _ = g.text(val_x + 2, y, app.cur.instance, .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - val_x - 3 });
+    y += 1;
+    for (rows, 0..) |row, i| {
+        if (section(row)) |s| {
+            y += 1;
+            _ = g.text(inner.x + 1, y, s, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+            y += 1;
+        }
+        if (y >= inner.y + inner.h - 1) break;
+        const sel = i == st.sel;
+        if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+        if (sel) g.put(inner.x, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), null, .{});
+        _ = g.text(inner.x + 2, y, label(row), .{ .fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel }, .max = label_w - 1 });
+        if (!isLink(row)) {
+            const fg = if (sel) t.get(.accent) else t.get(.foreground);
+            var x = val_x;
+            x += g.text(x, y, if (sel) "◂ " else "  ", .{ .fg = t.get(.accent) });
+            x += g.text(x, y, value(app, a, row), .{ .fg = fg, .max = inner.x + inner.w - x - 3 });
+            if (sel) _ = g.text(x, y, " ▸", .{ .fg = t.get(.accent) });
+        }
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .settings_row = @intCast(i) });
+        y += 1;
+    }
+    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "↑↓ escolher · ←→/Enter mudar · Esc fecha · salva no config.json", .{ .fg = t.get(.tertiary_foreground), .max = inner.w - 2 });
+}

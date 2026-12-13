@@ -240,6 +240,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
 | `Ctrl+M`/`Alt+M`, `Alt+D` | mutar, ensurdecer |
 | `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |
+| `F4` / `/config` | configurações: notificações, digitando, hora, avatares, densidade, imagens, janela |
 | tela da call: `←→↑↓` `Enter` `+` `-` `0` `Esc` | escolher, menu, volume, silenciar, voltar ao chat |
 | tela da call assistindo: `F`, `X` | tela cheia do vídeo, parar de assistir |
 | `Alt+C` | liga/desliga a câmera (na call) |
@@ -259,7 +260,8 @@ Arquivos:
 ~/.cache/toca/media/           cache de previews de imagem (0700, LRU)
 ```
 
-`config.json` (todas as chaves são opcionais):
+`config.json` (todas as chaves são opcionais; as mais comuns também mudam pela tela
+`F4`, que grava aqui):
 
 ```json
 {
