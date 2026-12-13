@@ -825,7 +825,13 @@ fn layoutImage(app: *App, rb: *RowBuilder, f: *const model.File) void {
     }
 }
 
+/// Spoilers da mensagem sendo montada estão revelados (`s` no modo NORMAL).
+/// Estado do frame: layoutMessage liga/desliga antes dos spans.
+var spoilers_open = false;
+
 fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id: ?[]const u8, header: bool, ts_w: i32) void {
+    spoilers_open = app.revealed.contains(m._id);
+    defer spoilers_open = false;
     const t = &app.theme;
     const a = rb.a;
     const fg = t.get(.foreground);
@@ -1177,7 +1183,8 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
         .timestamp => rb.push(.{ .text = fmtStamp(a, sp.ref) orelse sp.text, .fg = body_fg, .bg = t.get(.block).over(t.get(.primary_background)) }),
         .spoiler => {
             const bgc = t.get(.tertiary_background);
-            rb.push(.{ .text = sp.text, .fg = bgc, .bg = bgc });
+            // revelado: texto legível sobre o mesmo fundo (continua marcado)
+            rb.push(.{ .text = sp.text, .fg = if (spoilers_open) body_fg else bgc, .bg = bgc });
         },
         .mention_user => {
             const me = std.mem.eql(u8, sp.ref, app.store.self_id);
@@ -1531,6 +1538,13 @@ fn drawTyping(app: *App, r: Rect) void {
     _ = g.text(r.x + 1, r.y, s, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
 }
 
+fn dashes(a: std.mem.Allocator, n: i32) []const u8 {
+    if (n <= 0) return "";
+    var out: std.ArrayList(u8) = .empty;
+    for (0..@intCast(@min(n, 300))) |_| out.appendSlice(a, "─") catch break;
+    return out.items;
+}
+
 fn drawMessages(app: *App, r: Rect) void {
     const g = &app.grid;
     const t = &app.theme;
@@ -1570,6 +1584,22 @@ fn drawMessages(app: *App, r: Rect) void {
         var rb: RowBuilder = .{ .a = a, .w = text_w, .indent = 0 };
         layoutMessage(app, &rb, m, server_id, header, ts_w);
         var rows = rb.finish();
+        // separador "novas" antes da primeira mensagem não lida (como o NEW do for-web)
+        if (app.unreadMarkFor(app.sel_channel)) |mark| {
+            const newer = model.ulidLess(mark, m._id);
+            const prev_old = if (prev) |p| !model.ulidLess(mark, p._id) else true;
+            if (newer and prev_old and !std.mem.eql(u8, m.author, app.store.self_id)) {
+                const line = std.fmt.allocPrint(a, "──── novas mensagens {s}", .{dashes(a, text_w - 22)}) catch "──── novas";
+                var with_div = a.alloc(VRow, rows.len + 1) catch rows;
+                if (with_div.len == rows.len + 1) {
+                    const segs: []Seg = a.alloc(Seg, 1) catch &.{};
+                    if (segs.len == 1) segs[0] = .{ .text = line, .fg = t.get(.@"error"), .style = .{ .bold = true } };
+                    with_div[0] = .{ .segs = segs };
+                    @memcpy(with_div[1..], rows);
+                    rows = with_div;
+                }
+            }
+        }
         // linha em branco entre grupos (modo confortável)
         if (header and t.layout.density == .cozy and i > 0) {
             var with_gap = a.alloc(VRow, rows.len + 1) catch rows;
@@ -2334,6 +2364,7 @@ fn drawHelp(app: *App) void {
         .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
         .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
+        .{ "s  u (NORMAL)", "revelar spoiler  ir à mensagem respondida" },
         .{ "p (NORMAL) / clique", "perfil do autor / do membro" },
         .{ "/discover  /convite X", "Discover do stt.gg / entrar por convite" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },

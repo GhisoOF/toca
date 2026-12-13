@@ -206,6 +206,15 @@ pub const App = struct {
     reply_to: ?[]u8 = null,
     reply_mention: bool = true,
     editing: ?[]u8 = null,
+    /// mensagens com spoiler revelado (`s`), por id
+    revealed: std.StringHashMapUnmanaged(void) = .empty,
+    /// último lido do canal ao abrir (separador "novas mensagens")
+    unread_mark: ?[]u8 = null,
+    unread_mark_ch: ?[]u8 = null,
+    /// pular para esta mensagem quando ela aparecer no histórico (resposta,
+    /// busca, fixadas); `jump_pages` limita quantas páginas antigas puxar
+    jump_to: ?[]u8 = null,
+    jump_pages: u8 = 0,
     /// textos inseridos pelo autocompletar → formato do fio (por conta)
     comp_maps: std.ArrayList(complete.Mapping) = .empty,
     msg_sel: ?usize = null,
@@ -476,6 +485,10 @@ pub const App = struct {
         self.hits.deinit(g);
         self.overlay_input.deinit();
         self.comp_arena.deinit();
+        var rit = self.revealed.keyIterator();
+        while (rit.next()) |k| g.free(k.*);
+        self.revealed.deinit(g);
+        inline for (.{ "unread_mark", "unread_mark_ch", "jump_to" }) |f| if (@field(self, f)) |x| g.free(x);
         self.clearLinks();
         self.links.deinit(g);
         // o estado por conta já foi liberado em accounts.destroyAll; o que
@@ -1022,6 +1035,7 @@ pub const App = struct {
             },
             .history => |h| {
                 self.store.apply(&e.kind, now) catch {};
+                if (self.jump_to != null) if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel)) self.continueJump();
                 if (!self.bg) if (self.sel_channel) |ch| if (std.mem.eql(u8, ch, h.channel) and h.before == null) self.ack();
             },
             .message => |m| {
@@ -1045,6 +1059,9 @@ pub const App = struct {
             .notify_open => {}, // tratado em applyEvent (pode trocar de conta)
             .unreads => {
                 self.store.apply(&e.kind, now) catch {};
+                // canal aberto antes da lista chegar (último canal ao conectar):
+                // agora dá para saber onde parou a leitura
+                if (self.unreadMarkFor(self.sel_channel) == null) if (self.currentChannel()) |cc| self.setUnreadMark(cc);
                 // a lista pode ser mais velha que o canal aberto agora: marca
                 // de novo (o ack local é deduplicado por `last_ack`)
                 if (self.last_ack) |la| self.gpa.free(la);
@@ -1365,6 +1382,7 @@ pub const App = struct {
         self.scroll = 0;
         self.msg_sel = null;
         self.cancelReplyEdit();
+        self.setUnreadMark(ch);
         if (self.focus == .voice_panel and ch.kind() != .voice) self.focus = .input;
         if (ch.hasChat()) {
             const cm = self.store.channelMessages(id) catch return;
@@ -1372,6 +1390,91 @@ pub const App = struct {
         }
         if (!self.bg) c.SDL_SetWindowTitle(self.window, self.titleZ());
         self.dirty = true;
+    }
+
+    /// Guarda onde parou a leitura (antes do ack) para o separador "novas".
+    fn setUnreadMark(self: *App, ch: *const model.Channel) void {
+        if (self.unread_mark) |x| self.gpa.free(x);
+        if (self.unread_mark_ch) |x| self.gpa.free(x);
+        self.unread_mark = null;
+        self.unread_mark_ch = null;
+        // antes de /sync/unreads não dá para saber (recalcula quando chegar);
+        // não usa isUnread: o last_message_id do canal chega atrasado do servidor
+        if (!self.store.unreads_synced) return;
+        const read: []const u8 = if (self.store.unreads.get(ch._id)) |r| r.* else "0";
+        self.unread_mark = self.gpa.dupe(u8, read) catch return;
+        self.unread_mark_ch = self.gpa.dupe(u8, ch._id) catch null;
+    }
+
+    pub fn unreadMarkFor(self: *App, channel: ?[]const u8) ?[]const u8 {
+        const ch = channel orelse return null;
+        const mc = self.unread_mark_ch orelse return null;
+        if (!std.mem.eql(u8, ch, mc)) return null;
+        return self.unread_mark;
+    }
+
+    /// `s`: mostra/esconde os spoilers da mensagem escolhida.
+    fn toggleSpoilers(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        if (self.revealed.fetchRemove(m._id)) |kv| {
+            self.gpa.free(kv.key);
+        } else {
+            const k = self.gpa.dupe(u8, m._id) catch return;
+            self.revealed.put(self.gpa, k, {}) catch self.gpa.free(k);
+        }
+        self.dirty = true;
+    }
+
+    /// `u`: vai até a mensagem respondida (puxa histórico se precisar).
+    fn jumpToReply(self: *App) void {
+        const m = self.selectedMessage() orelse return;
+        const reps = m.replies orelse return self.setNotice("esta mensagem não é resposta", .{}, false);
+        if (reps.len == 0) return;
+        self.jumpTo(reps[0]);
+    }
+
+    /// Seleciona a mensagem `id` do canal aberto; se ainda não carregou,
+    /// puxa páginas antigas até achar (no máximo ~20 páginas).
+    pub fn jumpTo(self: *App, id: []const u8) void {
+        if (self.selectIfLoaded(id)) return;
+        if (self.jump_to) |x| self.gpa.free(x);
+        self.jump_to = self.gpa.dupe(u8, id) catch return;
+        self.jump_pages = 0;
+        self.continueJump();
+    }
+
+    fn selectIfLoaded(self: *App, id: []const u8) bool {
+        const msgs = self.currentMessages();
+        for (msgs, 0..) |m, i| if (std.mem.eql(u8, m._id, id)) {
+            self.focus = .messages;
+            self.mode = .normal;
+            self.msg_sel = msgs.len - 1 - i;
+            self.reveal_sel = true;
+            self.dirty = true;
+            return true;
+        };
+        return false;
+    }
+
+    /// Depois de cada página de histórico: achou? senão pede a próxima.
+    fn continueJump(self: *App) void {
+        const id = self.jump_to orelse return;
+        if (self.selectIfLoaded(id)) return self.endJump();
+        const ch = self.sel_channel orelse return self.endJump();
+        const cm = self.store.messages.get(ch) orelse return self.endJump();
+        if (!cm.has_more or self.jump_pages >= 20 or cm.list.items.len == 0) {
+            self.setNotice("mensagem antiga demais (ou apagada)", .{}, true);
+            return self.endJump();
+        }
+        if (cm.loading) return;
+        self.jump_pages += 1;
+        self.setNotice("procurando a mensagem no histórico…", .{}, false);
+        self.requestHistory(ch, cm.list.items[0]._id);
+    }
+
+    fn endJump(self: *App) void {
+        if (self.jump_to) |x| self.gpa.free(x);
+        self.jump_to = null;
     }
 
     fn titleZ(self: *App) [*:0]const u8 {
@@ -3221,6 +3324,8 @@ pub const App = struct {
             'y' => self.copySelected(),
             'o' => self.openLinks(),
             'v' => if (self.selectedMessage()) |m| self.media.reveal(m.attachments orelse &.{}),
+            's' => self.toggleSpoilers(),
+            'u' => self.jumpToReply(),
             'p' => if (self.selectedMessage()) |m| {
                 const uid = self.gpa.dupe(u8, m.author) catch return;
                 defer self.gpa.free(uid);
