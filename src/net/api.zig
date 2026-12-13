@@ -30,6 +30,8 @@ pub const Client = struct {
     base: []const u8,
     token: ?[]const u8 = null,
     token_header: []const u8 = "X-Session-Token",
+    /// cabeçalho X-MFA-Ticket da próxima chamada (endSessions liga e desliga)
+    mfa_ticket: ?[]const u8 = null,
     /// chamado durante o envio do corpo (uploads), em blocos de 64 KB
     progress: ?Progress = null,
 
@@ -88,10 +90,15 @@ pub const Client = struct {
         var ubuf: [4096]u8 = undefined;
         const hurl = try ws.httpUrlFor(&ubuf, full_url, true);
         const uri = std.Uri.parse(hurl) catch return error.BadUrl;
-        var hdrs: [2]http.Header = undefined;
+        var hdrs: [3]http.Header = undefined;
         var nh: usize = 0;
         if (self.token) |t| {
             hdrs[nh] = .{ .name = self.token_header, .value = t };
+            nh += 1;
+        }
+        // ticket de MFA (só na chamada que o pede: encerrar sessões)
+        if (self.mfa_ticket) |t| {
+            hdrs[nh] = .{ .name = "X-MFA-Ticket", .value = t };
             nh += 1;
         }
         var req = try self.http.request(method, uri, .{
@@ -157,7 +164,19 @@ pub const Client = struct {
     /// Faz a requisição e parseia JSON. Erros HTTP viram erro com o corpo
     /// guardado em `last_error` (para mostrar ao usuário).
     pub fn json(self: *Client, comptime T: type, arena: std.mem.Allocator, method: http.Method, path_url: []const u8, body: ?[]const u8) !T {
-        const res = try self.request(method, path_url, body, "application/json");
+        var res = try self.request(method, path_url, body, "application/json");
+        // limite de requisições: espera o retry_after (até 15 s) e tenta uma vez
+        // mais (editar perfil, por exemplo, tem limite curto no servidor)
+        if (@backingInt(res.status) == 429) {
+            const wait = retryAfterMs(res.body);
+            if (wait > 0 and wait <= 15_000) {
+                self.gpa.free(res.body);
+                const ms = wait + 50;
+                const ts: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * 1_000_000) };
+                _ = std.c.nanosleep(&ts, null);
+                res = try self.request(method, path_url, body, "application/json");
+            }
+        }
         defer self.gpa.free(res.body);
         try checkStatus(res, arena);
         if (T == void) return;
@@ -165,6 +184,15 @@ pub const Client = struct {
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
         }) catch error.HttpError;
+    }
+
+    /// `{"retry_after": ms}` do 429 (0 se não veio).
+    fn retryAfterMs(body: []const u8) u64 {
+        var buf: [512]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&buf);
+        const R = struct { retry_after: u64 = 0 };
+        const r = std.json.parseFromSliceLeaky(R, fba.allocator(), body[0..@min(body.len, 256)], .{ .ignore_unknown_fields = true }) catch return 0;
+        return r.retry_after;
     }
 
     pub threadlocal var last_error: [256]u8 = undefined;
@@ -461,6 +489,43 @@ pub const Client = struct {
         _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/users/@me", .{}), body);
     }
 
+    /// PATCH /users/@me com o corpo pronto (display_name, avatar, profile, remove…).
+    pub fn editMe(self: *Client, arena: std.mem.Allocator, body: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/users/@me", .{}), body);
+    }
+
+    pub const SessionInfo = struct { _id: []const u8, name: []const u8 = "" };
+
+    pub fn sessions(self: *Client, arena: std.mem.Allocator) ![]const SessionInfo {
+        var b: [1024]u8 = undefined;
+        return self.json([]const SessionInfo, arena, .GET, try self.url(&b, "/auth/session/all", .{}), null);
+    }
+
+    pub fn renameSession(self: *Client, arena: std.mem.Allocator, id: []const u8, name: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .friendly_name = name }, .{});
+        _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/auth/session/{s}", .{id}), body);
+    }
+
+    /// Ticket de MFA pela senha (PUT /auth/mfa/ticket) — vale para uma ação.
+    pub fn mfaTicket(self: *Client, arena: std.mem.Allocator, password: []const u8) ![]u8 {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .password = password }, .{});
+        defer std.crypto.secureZero(u8, body);
+        const r = try self.json(struct { token: []u8 }, arena, .PUT, try self.url(&b, "/auth/mfa/ticket", .{}), body);
+        return r.token;
+    }
+
+    /// Encerra uma sessão (`id`) ou todas menos esta (null). Precisa do ticket.
+    pub fn endSessions(self: *Client, arena: std.mem.Allocator, id: ?[]const u8, ticket: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        self.mfa_ticket = ticket;
+        defer self.mfa_ticket = null;
+        const u = if (id) |x| try self.url(&b, "/auth/session/{s}", .{x}) else try self.url(&b, "/auth/session/all?revoke_self=false", .{});
+        return self.json(void, arena, .DELETE, u, null);
+    }
+
     pub const RelOp = enum { request, accept, remove, block, unblock };
 
     /// Amizade e bloqueio (rotas em routes/users). `target`: id do usuário, ou
@@ -493,6 +558,11 @@ pub const Client = struct {
 
     /// Envia um arquivo para o Autumn (multipart) e devolve o id.
     pub fn upload(self: *Client, arena: std.mem.Allocator, autumn_base: []const u8, filename: []const u8, data: []const u8) ![]const u8 {
+        return self.uploadTag(arena, autumn_base, "attachments", filename, data);
+    }
+
+    /// Upload numa tag do Autumn (attachments, avatars, icons, banners, emojis…).
+    pub fn uploadTag(self: *Client, arena: std.mem.Allocator, autumn_base: []const u8, tag: []const u8, filename: []const u8, data: []const u8) ![]const u8 {
         var boundary_raw: [12]u8 = undefined;
         self.io.random(&boundary_raw);
         var boundary: [16]u8 = undefined;
@@ -513,7 +583,7 @@ pub const Client = struct {
         var ct_buf: [96]u8 = undefined;
         const ct = try std.fmt.bufPrint(&ct_buf, "multipart/form-data; boundary={s}", .{&boundary});
         var ub: [1024]u8 = undefined;
-        const u = try std.fmt.bufPrint(&ub, "{s}/attachments", .{std.mem.trimEnd(u8, autumn_base, "/")});
+        const u = try std.fmt.bufPrint(&ub, "{s}/{s}", .{ std.mem.trimEnd(u8, autumn_base, "/"), tag });
         const res = try self.request(.POST, u, aw.written(), ct);
         defer self.gpa.free(res.body);
         try checkStatus(res, arena);

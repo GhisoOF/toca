@@ -36,6 +36,7 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
   status (online/ausente/ocupado/foco/invisível)
+- editar o próprio perfil (nome de exibição, bio, avatar) e gerenciar sessões
 - amigos (pedidos, aceitar, recusar, desfazer), bloquear/desbloquear (também no menu do
   membro) e criar grupo com amigos; pedidos recebidos contam no badge de Mensagens
 - busca de mensagens e mensagens fixadas (a mesma rota do for-web, `/channels/{id}/search`);
@@ -240,6 +241,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | NORMAL: `j k g G` | mover seleção |
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
 | `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
+| `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
 | `/amigos` | amigos, pedidos e bloqueados: Enter DM/aceita, `x` desfaz/recusa/desbloqueia, `b` bloqueia, `n` pedido (nome#1234), Espaço + `g` cria grupo |
 | `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |
 | NORMAL: `s`, `u` | revelar/esconder spoiler, ir até a mensagem respondida (busca no histórico) |

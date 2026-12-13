@@ -28,6 +28,13 @@ pub const Job = struct {
         profile: []const u8,
         sync_unreads: void,
         pin: struct { channel: []const u8, id: []const u8, on: bool },
+        edit_me: []const u8,
+        /// envia a imagem (tag avatars) e põe como avatar
+        set_avatar: []const u8,
+        sessions: void,
+        session_rename: struct { id: []const u8, name: []const u8 },
+        /// `id` null = todas menos esta; a senha vira ticket de MFA e é apagada
+        session_end: struct { id: ?[]const u8, password: []u8 },
         relate: struct { op: api_mod.Client.RelOp, target: []const u8, name: []const u8 = "" },
         create_group: struct { name: []const u8, users: []const []const u8 },
         search: struct { channel: []const u8, query: []const u8, pinned: bool },
@@ -160,6 +167,7 @@ pub const Worker = struct {
             .login => |l| std.crypto.secureZero(u8, l.password),
             .login_mfa => |l| std.crypto.secureZero(u8, l.code),
             .set_token => |t| if (t) |s| std.crypto.secureZero(u8, s),
+            .session_end => |x| std.crypto.secureZero(u8, x.password),
             else => {},
         }
         j.arena.deinit();
@@ -378,6 +386,52 @@ pub const Worker = struct {
             .save_notif => |x| {
                 api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice("não deu para salvar as notificações", @errorName(err), true);
                 return;
+            },
+            .edit_me => |body| {
+                api.editMe(a, body) catch |err| {
+                    self.notice("não deu para salvar o perfil", modError(err), true);
+                    return;
+                };
+                e.kind = .{ .notice = .{ .text = "perfil salvo", .err = false } };
+            },
+            .set_avatar => |path| {
+                if (self.autumn.len == 0) return error.UploadUnavailable;
+                // limite do servidor para avatars: 4 MB
+                const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(4 * 1000 * 1000)) catch |err| {
+                    self.notice("avatar", if (err == error.StreamTooLong) "imagem maior que 4 MB" else @errorName(err), true);
+                    return;
+                };
+                const id = api.uploadTag(a, self.autumn, "avatars", std.fs.path.basename(path), data) catch |err| {
+                    self.notice("envio do avatar", modError(err), true);
+                    return;
+                };
+                const body = try std.json.Stringify.valueAlloc(a, .{ .avatar = id }, .{});
+                api.editMe(a, body) catch |err| {
+                    self.notice("avatar", modError(err), true);
+                    return;
+                };
+                e.kind = .{ .notice = .{ .text = "avatar trocado", .err = false } };
+            },
+            .sessions => e.kind = .{ .sessions_data = api.sessions(a) catch |err| {
+                self.notice("sessões", modError(err), true);
+                return;
+            } },
+            .session_rename => |x| {
+                api.renameSession(a, x.id, x.name) catch |err| self.notice("renomear sessão", modError(err), true);
+                e.kind = .{ .sessions_data = api.sessions(a) catch return };
+            },
+            .session_end => |x| {
+                const ticket = api.mfaTicket(a, x.password) catch |err| {
+                    self.notice("senha", if (std.mem.eql(u8, api_mod.Client.lastError(), "InvalidCredentials")) "senha errada" else modError(err), true);
+                    return;
+                };
+                defer std.crypto.secureZero(u8, ticket);
+                api.endSessions(a, x.id, ticket) catch |err| {
+                    self.notice("encerrar sessão", modError(err), true);
+                    return;
+                };
+                self.notice(if (x.id == null) "outras sessões encerradas" else "sessão encerrada", "", false);
+                e.kind = .{ .sessions_data = api.sessions(a) catch return };
             },
             .relate => |x| {
                 api.relate(a, x.op, x.target) catch |err| {

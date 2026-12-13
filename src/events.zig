@@ -108,6 +108,8 @@ pub const Kind = union(enum) {
     notif_settings: []const u8,
     /// clique numa notificação do sistema (notify.zig): abrir o canal
     notify_open: []const u8,
+    /// GET /auth/session/all
+    sessions_data: []const @import("net/api.zig").Client.SessionInfo,
     /// resultado de /channels/{id}/search (busca ou fixadas)
     search_results: struct { channel: []const u8, query: []const u8, pinned: bool, data: model.MessagesWithUsers },
     // ---- Discover / convites (net/discover.zig)
