@@ -22,8 +22,8 @@ pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_wat
 
 // ================================================================ menu
 
-pub const Item = enum { watch, volume, silence, profile, message, mention, copy_id, timeout, untimeout, kick, ban };
-const max_items = 11;
+pub const Item = enum { watch, volume, silence, profile, message, mention, friend, block, copy_id, timeout, untimeout, kick, ban };
+const max_items = 13;
 
 /// Estado do menu aberto (o id fica num buffer fixo: sobrevive a frames).
 pub const Menu = struct {
@@ -81,8 +81,18 @@ fn items(app: *App, uid: []const u8, buf: *[max_items]Item) []const Item {
         n += 1;
     }
     buf[n] = .mention;
-    buf[n + 1] = .copy_id;
-    n += 2;
+    n += 1;
+    // amizade e bloqueio (bots não têm amigos)
+    if (!me) if (app.store.users.get(uid)) |u| {
+        if (u.bot == null and !std.mem.eql(u8, u.relationship orelse "", "Blocked") and !std.mem.eql(u8, u.relationship orelse "", "BlockedOther")) {
+            buf[n] = .friend;
+            n += 1;
+        }
+        buf[n] = .block;
+        n += 1;
+    };
+    buf[n] = .copy_id;
+    n += 1;
     // moderação: só o que o servidor vai aceitar (perms.zig, como o for-web)
     if (app.currentServer()) |sv| {
         const now = sys.nowMs();
@@ -126,6 +136,12 @@ fn label(app: *App, it: Item, uid: []const u8) []const u8 {
         .message => "Mandar mensagem",
         .mention => "Mencionar",
         .copy_id => "Copiar ID",
+        .friend => blk: {
+            const r = if (app.store.users.get(uid)) |u| u.relationship orelse "None" else "None";
+            const eq = std.mem.eql;
+            break :blk if (eq(u8, r, "Friend")) "Desfazer amizade" else if (eq(u8, r, "Incoming")) "Aceitar pedido de amizade" else if (eq(u8, r, "Outgoing")) "Cancelar pedido de amizade" else "Adicionar amigo";
+        },
+        .block => if (app.store.users.get(uid)) |u| (if (std.mem.eql(u8, u.relationship orelse "", "Blocked")) "Desbloquear" else "Bloquear") else "Bloquear",
         .timeout => "Castigar…",
         .untimeout => "Tirar o castigo",
         .kick => "Expulsar…",
@@ -235,6 +251,24 @@ fn activate(app: *App, it: Item) void {
                 .kick => .kick,
                 else => .ban,
             }, sid, uid);
+        },
+        .friend, .block => {
+            app.closeOverlay();
+            const u = app.store.users.get(uid) orelse return;
+            const r = u.relationship orelse "None";
+            const eq = std.mem.eql;
+            const op: @import("../net/api.zig").Client.RelOp = if (it == .block)
+                (if (eq(u8, r, "Blocked")) .unblock else .block)
+            else if (eq(u8, r, "Friend") or eq(u8, r, "Outgoing"))
+                .remove
+            else if (eq(u8, r, "Incoming"))
+                .accept
+            else
+                .request;
+            var nb: [80]u8 = undefined;
+            const name = std.fmt.bufPrint(&nb, "{s}#{s}", .{ u.username[0..@min(u.username.len, 64)], u.discriminator[0..@min(u.discriminator.len, 8)] }) catch return;
+            // o pedido vai por nome#1234 (como o for-web); o resto por id
+            app.relate(op, if (op == .request) name else uid, name);
         },
         .copy_id => {
             app.closeOverlay();

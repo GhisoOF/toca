@@ -297,7 +297,13 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
     if (eq(u8, t, "ServerRoleUpdate")) return .{ .role_update = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id"), .data = try P(ev.PartialRole, a, field(v, "data")) } };
     if (eq(u8, t, "ServerRoleDelete")) return .{ .role_delete = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id") } };
     if (eq(u8, t, "UserUpdate")) return .{ .user_update = .{ .id = try strField(a, v, "id"), .data = try P(ev.PartialUser, a, field(v, "data")), .clear = try clearList(a, v) } };
-    if (eq(u8, t, "UserRelationship")) return .{ .user_relationship = .{ .user = try P(model.User, a, field(v, "user")), .status = try strField(a, v, "status") } };
+    if (eq(u8, t, "UserRelationship")) {
+        // o backend atual manda {id, user} com o novo estado em user.relationship;
+        // versões antigas mandavam também "status"
+        const u = try P(model.User, a, field(v, "user"));
+        const st = strField(a, v, "status") catch (u.relationship orelse "None");
+        return .{ .user_relationship = .{ .user = u, .status = st } };
+    }
     if (eq(u8, t, "UserPresence")) {
         const on = field(v, "online");
         return .{ .user_update = .{ .id = try strField(a, v, "id"), .data = .{ .online = if (on == .bool) on.bool else null }, .clear = &.{} } };

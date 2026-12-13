@@ -461,6 +461,31 @@ pub const Client = struct {
         _ = try self.json(std.json.Value, arena, .PATCH, try self.url(&b, "/users/@me", .{}), body);
     }
 
+    pub const RelOp = enum { request, accept, remove, block, unblock };
+
+    /// Amizade e bloqueio (rotas em routes/users). `target`: id do usuário, ou
+    /// "nome#1234" no pedido de amizade.
+    pub fn relate(self: *Client, arena: std.mem.Allocator, op: RelOp, target: []const u8) !void {
+        var b: [1024]u8 = undefined;
+        switch (op) {
+            .request => {
+                const body = try std.json.Stringify.valueAlloc(arena, .{ .username = target }, .{});
+                _ = try self.json(std.json.Value, arena, .POST, try self.url(&b, "/users/friend", .{}), body);
+            },
+            .accept => _ = try self.json(std.json.Value, arena, .PUT, try self.url(&b, "/users/{s}/friend", .{target}), null),
+            .remove => _ = try self.json(std.json.Value, arena, .DELETE, try self.url(&b, "/users/{s}/friend", .{target}), null),
+            .block => _ = try self.json(std.json.Value, arena, .PUT, try self.url(&b, "/users/{s}/block", .{target}), null),
+            .unblock => _ = try self.json(std.json.Value, arena, .DELETE, try self.url(&b, "/users/{s}/block", .{target}), null),
+        }
+    }
+
+    /// Cria um grupo com amigos (POST /channels/create).
+    pub fn createGroup(self: *Client, arena: std.mem.Allocator, name: []const u8, users: []const []const u8) !model.Channel {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .name = name, .users = users }, .{});
+        return self.json(model.Channel, arena, .POST, try self.url(&b, "/channels/create", .{}), body);
+    }
+
     pub fn openDm(self: *Client, arena: std.mem.Allocator, user: []const u8) !model.Channel {
         var b: [1024]u8 = undefined;
         return self.json(model.Channel, arena, .GET, try self.url(&b, "/users/{s}/dm", .{user}), null);

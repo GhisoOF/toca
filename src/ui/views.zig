@@ -53,6 +53,7 @@ pub fn draw(app: *App) void {
         .notif_menu => @import("notifmenu.zig").draw(app),
         .settings => @import("settings_view.zig").draw(app),
         .search => @import("search_view.zig").draw(app),
+        .friends => @import("friends_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
         .accounts => @import("accounts_view.zig").draw(app),
         .discover => {
@@ -309,6 +310,8 @@ fn drawServers(app: *App, r: Rect) void {
                 mentions += app.store.mentions(ch._id);
             }
         }
+        // pedidos de amizade recebidos contam no badge (o Home do for-web)
+        mentions += @intCast(@import("friends_view.zig").incoming(app));
         var lb: [64]u8 = undefined;
         const l = std.fmt.bufPrint(&lb, "{s} Mensagens", .{t.glyph(.home)}) catch "DMs";
         _ = g.text(inner.x + 2, y, l, .{ .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel or unread }, .max = inner.w - 4 });

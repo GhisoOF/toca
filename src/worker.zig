@@ -28,6 +28,8 @@ pub const Job = struct {
         profile: []const u8,
         sync_unreads: void,
         pin: struct { channel: []const u8, id: []const u8, on: bool },
+        relate: struct { op: api_mod.Client.RelOp, target: []const u8, name: []const u8 = "" },
+        create_group: struct { name: []const u8, users: []const []const u8 },
         search: struct { channel: []const u8, query: []const u8, pinned: bool },
         /// chave `notifications` de /sync/settings
         fetch_notif: void,
@@ -61,6 +63,22 @@ pub const Job = struct {
 
 pub const ModOp = enum { kick, ban, timeout, untimeout };
 pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
+
+/// Erro do servidor em amizade/bloqueio/grupo, em português.
+fn relError(err: anyerror) []const u8 {
+    const t = api_mod.Client.lastError();
+    const eq = std.mem.eql;
+    if (eq(u8, t, "AlreadyFriends")) return "vocês já são amigos";
+    if (eq(u8, t, "AlreadySentRequest")) return "pedido já enviado";
+    if (eq(u8, t, "Blocked")) return "você bloqueou essa pessoa";
+    if (eq(u8, t, "BlockedByOther")) return "essa pessoa bloqueou você";
+    if (eq(u8, t, "TooManyPendingFriendRequests")) return "pedidos pendentes demais";
+    if (eq(u8, t, "NotFriends")) return "só dá para pôr amigos no grupo";
+    if (eq(u8, t, "NotFound") or eq(u8, t, "UnknownUser")) return "usuário não encontrado (use nome#1234)";
+    if (eq(u8, t, "InvalidProperty")) return "use nome#1234 (com o número)";
+    if (eq(u8, t, "IsBot")) return "bots não têm amigos";
+    return modError(err);
+}
 
 /// Erro do servidor numa ação de moderação, em português.
 fn modError(err: anyerror) []const u8 {
@@ -361,6 +379,31 @@ pub const Worker = struct {
                 api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice("não deu para salvar as notificações", @errorName(err), true);
                 return;
             },
+            .relate => |x| {
+                api.relate(a, x.op, x.target) catch |err| {
+                    self.notice(switch (x.op) {
+                        .request => "pedido de amizade",
+                        .accept => "aceitar",
+                        .remove => "amizade",
+                        .block => "bloquear",
+                        .unblock => "desbloquear",
+                    }, relError(err), true);
+                    return;
+                };
+                const who = if (x.name.len > 0) x.name else x.target;
+                const txt = switch (x.op) {
+                    .request => try std.fmt.allocPrint(a, "pedido de amizade enviado para {s}", .{who}),
+                    .accept => try std.fmt.allocPrint(a, "agora você e {s} são amigos", .{who}),
+                    .remove => try std.fmt.allocPrint(a, "amizade/pedido com {s} desfeito", .{who}),
+                    .block => try std.fmt.allocPrint(a, "{s} bloqueado(a)", .{who}),
+                    .unblock => try std.fmt.allocPrint(a, "{s} desbloqueado(a)", .{who}),
+                };
+                e.kind = .{ .notice = .{ .text = txt, .err = false } };
+            },
+            .create_group => |x| e.kind = .{ .dm_opened = api.createGroup(a, x.name, x.users) catch |err| {
+                self.notice("criar grupo", relError(err), true);
+                return;
+            } },
             .pin => |x| {
                 api.pin(a, x.channel, x.id, x.on) catch |err| self.notice(if (x.on) "não deu para fixar" else "não deu para desafixar", modError(err), true);
                 return;

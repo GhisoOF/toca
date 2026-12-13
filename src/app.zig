@@ -23,6 +23,7 @@ const notifmenu = @import("ui/notifmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
 const perms = @import("perms.zig");
+const friends_view = @import("ui/friends_view.zig");
 const accounts = @import("accounts.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
@@ -90,7 +91,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -128,6 +129,8 @@ pub const PromptAction = union(enum) {
     attach_file: void,
     invite_code: void,
     search: void,
+    add_friend: void,
+    group_name: void,
     react: void,
     status_text: void,
     preset_save: void,
@@ -320,6 +323,7 @@ pub const App = struct {
     nmenu: notifmenu.Menu = .{},
     settings: settings_view.State = .{},
     search: search_view.State = .{},
+    friends: friends_view.State = .{},
     sset: serversettings.State = .{},
     /// assistindo a prévia da própria transmissão (watching fica null)
     watching_self: bool = false,
@@ -1445,6 +1449,14 @@ pub const App = struct {
         return perms.has(perms.server(&self.store, sid, self.store.self_id, sys.nowMs()), .manage_messages);
     }
 
+    /// Amizade/bloqueio (`target`: id, ou nome#1234 no pedido).
+    pub fn relate(self: *App, op: @import("net/api.zig").Client.RelOp, target: []const u8, name: []const u8) void {
+        const j = self.worker.newJob() catch return;
+        const a = j.alloc();
+        j.kind = .{ .relate = .{ .op = op, .target = a.dupe(u8, target) catch return, .name = a.dupe(u8, name) catch return } };
+        self.worker.submit(j);
+    }
+
     /// `P`: fixa/desafixa a mensagem escolhida.
     fn togglePin(self: *App) void {
         const m = self.selectedMessage() orelse return;
@@ -1929,6 +1941,10 @@ pub const App = struct {
         }
         if (std.mem.eql(u8, cmd, "buscar") or std.mem.eql(u8, cmd, "search")) {
             if (rest.len > 0) search_view.start(self, rest, false) else self.openPrompt(.search, "Buscar neste canal", "");
+            return true;
+        }
+        if (std.mem.eql(u8, cmd, "amigos") or std.mem.eql(u8, cmd, "friends")) {
+            friends_view.open(self);
             return true;
         }
         if (std.mem.eql(u8, cmd, "fixadas") or std.mem.eql(u8, cmd, "pins")) {
@@ -2890,6 +2906,15 @@ pub const App = struct {
             .attach_file => if (txt.len > 0) self.attachFile(txt),
             .invite_code => self.previewInvite(txt),
             .search => search_view.start(self, txt, false),
+            .add_friend => if (txt.len > 0) self.relate(.request, txt, ""),
+            .group_name => if (txt.len > 0) {
+                const j = self.worker.newJob() catch return;
+                const a = j.alloc();
+                j.kind = .{ .create_group = .{ .name = a.dupe(u8, txt[0..@min(txt.len, 32)]) catch return, .users = friends_view.markedIds(self, a) } };
+                self.worker.submit(j);
+                self.friends.marked_n = 0;
+                self.setNotice("criando o grupo…", .{}, false);
+            },
             .react => self.react(txt),
             .status_text => {
                 const pres = if (self.store.me()) |u| (if (u.status) |s| s.presence orelse "Online" else "Online") else "Online";
@@ -3066,6 +3091,7 @@ pub const App = struct {
             return;
         }
         const hit = self.hitAt(cell.x, cell.y) orelse return;
+        if (self.overlay == .friends and hit == .list_item) return friends_view.click(self, hit.list_item, clicks >= 2);
         switch (hit) {
             .server => |s| {
                 // botão direito no ícone: menu do servidor (como no for-web)
@@ -3334,6 +3360,7 @@ pub const App = struct {
                 .moderate => moderation.onText(self, txt),
                 .server_settings => serversettings.onText(self, txt),
                 .accounts => accounts_view.onText(self, txt),
+                .friends => friends_view.onText(self, txt),
                 else => {},
             }
             return;
@@ -3534,6 +3561,7 @@ pub const App = struct {
             .notif_menu => notifmenu.onKey(self, key),
             .settings => settings_view.onKey(self, key),
             .search => search_view.onKey(self, key),
+            .friends => friends_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
             .accounts => accounts_view.onKey(self, key),
             .prompt => switch (key) {
@@ -3595,6 +3623,7 @@ pub const App = struct {
         notif_server,
         search,
         pinned,
+        friends,
         help,
         logout,
         quit,
@@ -3626,6 +3655,7 @@ pub const App = struct {
                 .notif_channel => "Notificações deste canal (nível, silenciar)…",
                 .search => "Buscar mensagens neste canal (Ctrl+F)…",
                 .pinned => "Mensagens fixadas deste canal",
+                .friends => "Amigos, pedidos e bloqueados…",
                 .notif_server => "Notificações deste servidor (nível, silenciar)…",
                 .help => "Atalhos de teclado",
                 .logout => "Sair da conta (logout)",
@@ -3666,6 +3696,7 @@ pub const App = struct {
             .settings => settings_view.open(self),
             .search => if (self.sel_channel != null) self.openPrompt(.search, "Buscar neste canal", ""),
             .pinned => search_view.start(self, "", true),
+            .friends => friends_view.open(self),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
             .help => self.openOverlay(.help),
