@@ -176,7 +176,7 @@ fn parseColour(s: ?[]const u8) ?Color {
     return color_mod.parseLenient(v);
 }
 
-fn parsePaint(s: ?[]const u8) ?Paint {
+pub fn parsePaint(s: ?[]const u8) ?Paint {
     return paint_mod.parse(s orelse return null);
 }
 

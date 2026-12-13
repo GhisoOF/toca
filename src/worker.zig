@@ -57,6 +57,7 @@ pub const Job = struct {
         moderate: struct { op: ModOp, server: []const u8, user: []const u8, name: []const u8 = "", reason: ?[]const u8 = null, seconds: u32 = 0 },
         leave_server: struct { server: []const u8, name: []const u8 = "", silent: bool },
         server_admin: struct { op: AdminOp, server: []const u8, arg: []const u8 = "" },
+        manage: struct { op: ManageOp, server: []const u8, target: []const u8 = "", body: []const u8 = "", path: []const u8 = "" },
         ack_server: []const u8,
         create_invite: []const u8,
         set_token: ?[]u8,
@@ -70,6 +71,113 @@ pub const Job = struct {
 
 pub const ModOp = enum { kick, ban, timeout, untimeout };
 pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
+
+/// Gestão do servidor (aba Canais/Cargos/Emojis/Visão geral). `target`: id do
+/// canal/cargo/membro/emoji; `body`: JSON pronto; `path`: arquivo local (ícone, emoji).
+pub const ManageOp = enum { edit_server, server_icon, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
+
+/// Executa uma ação de gestão. Devolve o evento a postar (aviso ou lista de
+/// emojis) ou null (já avisou o erro).
+fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8, target: []const u8, body: []const u8, path: []const u8) !?ev.Kind {
+    const api = &self.api;
+    var pb: [256]u8 = undefined;
+    const p = struct {
+        fn f(buf: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
+            return std.fmt.bufPrint(buf, fmt, args) catch "";
+        }
+    }.f;
+    const ok: []const u8 = switch (op) {
+        .edit_server => blk: {
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), body) catch |err| return self.manageFail("servidor", err);
+            break :blk "servidor atualizado";
+        },
+        .server_icon => blk: {
+            if (self.autumn.len == 0) return error.UploadUnavailable;
+            const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(2_500_000)) catch |err| {
+                self.notice("ícone", if (err == error.StreamTooLong) "imagem maior que 2,5 MB" else @errorName(err), true);
+                return null;
+            };
+            const id = api.uploadTag(a, self.autumn, "icons", std.fs.path.basename(path), data) catch |err| return self.manageFail("envio do ícone", err);
+            const b = try std.json.Stringify.valueAlloc(a, .{ .icon = id }, .{});
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail("ícone", err);
+            break :blk "ícone trocado";
+        },
+        .create_channel => blk: {
+            _ = api.call(a, .POST, p(&pb, "/servers/{s}/channels", .{sid}), body) catch |err| return self.manageFail("criar canal", err);
+            break :blk "canal criado";
+        },
+        .edit_channel => blk: {
+            _ = api.call(a, .PATCH, p(&pb, "/channels/{s}", .{target}), body) catch |err| return self.manageFail("canal", err);
+            break :blk "canal atualizado";
+        },
+        .delete_channel => blk: {
+            _ = api.call(a, .DELETE, p(&pb, "/channels/{s}", .{target}), null) catch |err| return self.manageFail("apagar canal", err);
+            break :blk "canal apagado";
+        },
+        .create_role => blk: {
+            _ = api.call(a, .POST, p(&pb, "/servers/{s}/roles", .{sid}), body) catch |err| return self.manageFail("criar cargo", err);
+            break :blk "cargo criado";
+        },
+        .edit_role => blk: {
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/roles/{s}", .{ sid, target }), body) catch |err| return self.manageFail("cargo", err);
+            break :blk "cargo atualizado";
+        },
+        .delete_role => blk: {
+            _ = api.call(a, .DELETE, p(&pb, "/servers/{s}/roles/{s}", .{ sid, target }), null) catch |err| return self.manageFail("apagar cargo", err);
+            break :blk "cargo apagado";
+        },
+        .role_perms => blk: {
+            _ = api.call(a, .PUT, p(&pb, "/servers/{s}/permissions/{s}", .{ sid, target }), body) catch |err| return self.manageFail("permissões", err);
+            break :blk "permissões salvas";
+        },
+        .edit_member => blk: {
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/members/{s}", .{ sid, target }), body) catch |err| return self.manageFail("membro", err);
+            break :blk "cargos do membro salvos";
+        },
+        .fetch_emojis => {
+            const list = api.json([]const model.Emoji, a, .GET, blk: {
+                var ub: [1024]u8 = undefined;
+                const s = std.fmt.bufPrint(&ub, "{s}/servers/{s}/emojis", .{ api.base, sid }) catch return null;
+                break :blk s;
+            }, null) catch |err| return self.manageFail("emojis", err);
+            return .{ .emojis_data = .{ .server = try a.dupe(u8, sid), .list = list } };
+        },
+        .create_emoji => blk: {
+            if (self.autumn.len == 0) return error.UploadUnavailable;
+            const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(500_000)) catch |err| {
+                self.notice("emoji", if (err == error.StreamTooLong) "imagem maior que 500 KB" else @errorName(err), true);
+                return null;
+            };
+            const id = api.uploadTag(a, self.autumn, "emojis", std.fs.path.basename(path), data) catch |err| return self.manageFail("envio do emoji", err);
+            const b = try std.json.Stringify.valueAlloc(a, .{ .name = target, .parent = .{ .type = "Server", .id = sid } }, .{});
+            _ = api.call(a, .PUT, p(&pb, "/custom/emoji/{s}", .{id}), b) catch |err| return self.manageFail("emoji", err);
+            break :blk "emoji criado";
+        },
+        .rename_emoji => blk: {
+            _ = api.call(a, .PATCH, p(&pb, "/custom/emoji/{s}", .{target}), body) catch |err| return self.manageFail("emoji", err);
+            break :blk "emoji renomeado";
+        },
+        .delete_emoji => blk: {
+            _ = api.call(a, .DELETE, p(&pb, "/custom/emoji/{s}", .{target}), null) catch |err| return self.manageFail("apagar emoji", err);
+            break :blk "emoji apagado";
+        },
+    };
+    self.notice(ok, "", false);
+    // emojis: a lista da aba é refeita
+    if (op == .create_emoji or op == .rename_emoji or op == .delete_emoji) return manageImpl(self, a, .fetch_emojis, sid, "", "", "");
+    return null;
+}
+
+fn manageError(err: anyerror) []const u8 {
+    const t = api_mod.Client.lastError();
+    const eq = std.mem.eql;
+    if (eq(u8, t, "TooManyChannels")) return "limite de canais do servidor";
+    if (eq(u8, t, "TooManyRoles")) return "limite de cargos do servidor";
+    if (eq(u8, t, "TooManyEmoji")) return "limite de emojis do servidor (100)";
+    if (eq(u8, t, "FailedValidation")) return "valor inválido (tamanho ou formato)";
+    if (eq(u8, t, "CannotGiveMissingPermissions")) return "você não pode dar permissões que não tem";
+    return modError(err);
+}
 
 /// Erro do servidor em amizade/bloqueio/grupo, em português.
 fn relError(err: anyerror) []const u8 {
@@ -159,6 +267,15 @@ pub const Worker = struct {
 
     pub fn submit(self: *Worker, j: *Job) void {
         self.jobs.push(j) catch self.freeJob(j);
+    }
+
+    fn manage(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8, target: []const u8, body: []const u8, path: []const u8) !?ev.Kind {
+        return manageImpl(self, a, op, sid, target, body, path);
+    }
+
+    fn manageFail(self: *Worker, what: []const u8, err: anyerror) ?ev.Kind {
+        self.notice(what, manageError(err), true);
+        return null;
     }
 
     fn freeJob(self: *Worker, j: *Job) void {
@@ -432,6 +549,9 @@ pub const Worker = struct {
                 };
                 self.notice(if (x.id == null) "outras sessões encerradas" else "sessão encerrada", "", false);
                 e.kind = .{ .sessions_data = api.sessions(a) catch return };
+            },
+            .manage => |x| {
+                if (try self.manage(a, x.op, x.server, x.target, x.body, x.path)) |k| e.kind = k else return;
             },
             .relate => |x| {
                 api.relate(a, x.op, x.target) catch |err| {

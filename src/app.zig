@@ -137,6 +137,7 @@ pub const PromptAction = union(enum) {
     avatar_path: void,
     session_name: void,
     session_password: void,
+    server_field: serversettings.Field,
     react: void,
     status_text: void,
     preset_save: void,
@@ -1026,7 +1027,7 @@ pub const App = struct {
         // conta fora da tela: só o que é dela (nada de call, diálogos ou
         // coisas que a pessoa pediu na outra conta e já deixou para trás)
         if (self.bg) switch (e.kind) {
-            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .bans_data, .invites_data, .profile, .screen_source, .search_results, .sessions_data => return,
+            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .bans_data, .invites_data, .profile, .screen_source, .search_results, .sessions_data, .emojis_data => return,
             else => {},
         };
         switch (e.kind) {
@@ -1253,6 +1254,7 @@ pub const App = struct {
             },
             .bans_data => |d| serversettings.onBans(self, d.server, d.data),
             .invites_data => |d| serversettings.onInvites(self, d.server, d.data),
+            .emojis_data => |d| serversettings.onEmojis(self, d.server, d.list),
             .invite_created => |code| {
                 var zb: [64]u8 = undefined;
                 if (code.len < zb.len) {
@@ -3007,6 +3009,7 @@ pub const App = struct {
                 self.overlay = .account;
             },
             .session_password => {},
+            .server_field => |f| serversettings.onPrompt(self, f, txt),
             .group_name => if (txt.len > 0) {
                 const j = self.worker.newJob() catch return;
                 const a = j.alloc();
@@ -3638,6 +3641,11 @@ pub const App = struct {
         if (self.overlay == .editor) return editor.onKey(self, key, ctrl, alt, shift);
         // capturando a tecla do push-to-talk: até o Esc vai para a tela de áudio
         if (self.overlay == .audio and self.asettings.capturing) return audio_settings.onKey(self, key);
+        // configurações do servidor: Esc sai das permissões / desarma antes de fechar
+        if (self.overlay == .server_settings and key == c.SDLK_ESCAPE and (self.sset.perms_mode or self.sset.armed)) {
+            self.sset.armed = false;
+            return serversettings.onKey(self, key);
+        }
         if (key == c.SDLK_ESCAPE) {
             const back = self.ed.return_to_editor;
             self.ed.return_to_editor = false;

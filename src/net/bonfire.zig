@@ -294,7 +294,13 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
     if (eq(u8, t, "ServerMemberUpdate")) return .{ .member_update = .{ .id = try P(model.MemberId, a, field(v, "id")), .data = try P(ev.PartialMember, a, field(v, "data")), .clear = try clearList(a, v) } };
     if (eq(u8, t, "ServerMemberJoin")) return .{ .member_join = .{ .server = try strField(a, v, "id"), .user = try strField(a, v, "user") } };
     if (eq(u8, t, "ServerMemberLeave")) return .{ .member_leave = .{ .server = try strField(a, v, "id"), .user = try strField(a, v, "user"), .reason = strField(a, v, "reason") catch "" } };
-    if (eq(u8, t, "ServerRoleUpdate")) return .{ .role_update = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id"), .data = try P(ev.PartialRole, a, field(v, "data")) } };
+    if (eq(u8, t, "ServerRoleUpdate")) {
+        var clear_colour = false;
+        for (try clearList(a, v)) |cl| if (eq(u8, cl, "Colour")) {
+            clear_colour = true;
+        };
+        return .{ .role_update = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id"), .data = try P(ev.PartialRole, a, field(v, "data")), .clear_colour = clear_colour } };
+    }
     if (eq(u8, t, "ServerRoleDelete")) return .{ .role_delete = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id") } };
     if (eq(u8, t, "UserUpdate")) return .{ .user_update = .{ .id = try strField(a, v, "id"), .data = try P(ev.PartialUser, a, field(v, "data")), .clear = try clearList(a, v) } };
     if (eq(u8, t, "UserRelationship")) {

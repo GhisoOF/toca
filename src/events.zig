@@ -76,7 +76,8 @@ pub const Kind = union(enum) {
     /// convite criado pelo menu do servidor (a área de transferência é na thread principal)
     invite_created: []const u8,
     member_leave: struct { server: []const u8, user: []const u8, reason: []const u8 = "" },
-    role_update: struct { server: []const u8, role_id: []const u8, data: PartialRole },
+    /// `clear_colour`: clear ["Colour"] (cor removida)
+    role_update: struct { server: []const u8, role_id: []const u8, data: PartialRole, clear_colour: bool = false },
     role_delete: struct { server: []const u8, role_id: []const u8 },
     user_update: struct { id: []const u8, data: PartialUser, clear: []const []const u8 },
     user_relationship: struct { user: model.User, status: []const u8 },
@@ -108,6 +109,8 @@ pub const Kind = union(enum) {
     notif_settings: []const u8,
     /// clique numa notificação do sistema (notify.zig): abrir o canal
     notify_open: []const u8,
+    /// GET /servers/{id}/emojis (aba Emojis das configurações)
+    emojis_data: struct { server: []const u8, list: []const model.Emoji },
     /// GET /auth/session/all
     sessions_data: []const @import("net/api.zig").Client.SessionInfo,
     /// resultado de /channels/{id}/search (busca ou fixadas)

@@ -508,7 +508,7 @@ pub const Store = struct {
                         try list.append(g, .{
                             .id = x.id,
                             .name = r.data.name orelse x.name,
-                            .colour = r.data.colour orelse x.colour,
+                            .colour = if (r.clear_colour) null else r.data.colour orelse x.colour,
                             .hoist = r.data.hoist orelse x.hoist,
                             .rank = r.data.rank orelse x.rank,
                             .permissions = r.data.permissions orelse x.permissions,

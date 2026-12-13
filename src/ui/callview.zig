@@ -22,8 +22,8 @@ pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_wat
 
 // ================================================================ menu
 
-pub const Item = enum { watch, volume, silence, profile, message, mention, friend, block, copy_id, timeout, untimeout, kick, ban };
-const max_items = 13;
+pub const Item = enum { watch, volume, silence, profile, message, mention, friend, block, copy_id, roles, timeout, untimeout, kick, ban };
+const max_items = 14;
 
 /// Estado do menu aberto (o id fica num buffer fixo: sobrevive a frames).
 pub const Menu = struct {
@@ -97,6 +97,10 @@ fn items(app: *App, uid: []const u8, buf: *[max_items]Item) []const Item {
     if (app.currentServer()) |sv| {
         const now = sys.nowMs();
         const me_id = app.store.self_id;
+        if (perms.has(perms.server(&app.store, sv._id, me_id, now), .assign_roles) and app.store.member(sv._id, uid) != null) {
+            buf[n] = .roles;
+            n += 1;
+        }
         if (perms.canActOn(&app.store, sv._id, me_id, uid, .timeout_members, now)) {
             const m = app.store.member(sv._id, uid);
             buf[n] = if (m != null and perms.timedOut(m.?, now)) .untimeout else .timeout;
@@ -142,6 +146,7 @@ fn label(app: *App, it: Item, uid: []const u8) []const u8 {
             break :blk if (eq(u8, r, "Friend")) "Desfazer amizade" else if (eq(u8, r, "Incoming")) "Aceitar pedido de amizade" else if (eq(u8, r, "Outgoing")) "Cancelar pedido de amizade" else "Adicionar amigo";
         },
         .block => if (app.store.users.get(uid)) |u| (if (std.mem.eql(u8, u.relationship orelse "", "Blocked")) "Desbloquear" else "Bloquear") else "Bloquear",
+        .roles => "Cargos…",
         .timeout => "Castigar…",
         .untimeout => "Tirar o castigo",
         .kick => "Expulsar…",
@@ -239,6 +244,13 @@ fn activate(app: *App, it: Item) void {
         .mention => {
             app.closeOverlay();
             app.mentionUser(uid);
+        },
+        .roles => {
+            const sv = app.currentServer() orelse return;
+            var sb: [32]u8 = undefined;
+            const sid = sb[0..@min(sv._id.len, 32)];
+            @memcpy(sid, sv._id[0..sid.len]);
+            @import("serversettings.zig").openMemberRoles(app, sid, uid);
         },
         .timeout, .untimeout, .kick, .ban => {
             const sv = app.currentServer() orelse return;

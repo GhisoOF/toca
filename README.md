@@ -36,6 +36,11 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
   status (online/ausente/ocupado/foco/invisível)
+- configurações do servidor (botão direito no ícone → Configurações): visão geral
+  editável (`n` nome, `d` descrição, `i` ícone), **canais** (criar texto/voz, renomear,
+  descrição, apagar), **cargos** (criar, renomear, cor — inclusive gradiente —,
+  destaque, permissões com permite/nega, apagar), **emojis** (enviar, renomear, apagar),
+  convites e banimentos; no menu do membro, **Cargos…** dá/tira cargos
 - editar o próprio perfil (nome de exibição, bio, avatar) e gerenciar sessões
 - amigos (pedidos, aceitar, recusar, desfazer), bloquear/desbloquear (também no menu do
   membro) e criar grupo com amigos; pedidos recebidos contam no badge de Mensagens
@@ -412,8 +417,8 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   janela, `j` no `Alt+A`, cada conta pode ficar numa call)
 - GIFs e imagens animadas não são exibidos (o Autumn só faz preview estático de
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
-- gerenciamento de servidor só cobre convites, banimentos e moderação (criar canais e
-  cargos: use o cliente web)
+- gestão de servidor sem categorias, ordem de canais/cargos, permissões por canal,
+  webhooks e banner (use o cliente web para isso)
 - notificações sem som (o for-web toca um som; aqui só a notificação do sistema e o piscar da janela)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
 

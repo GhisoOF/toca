@@ -526,6 +526,18 @@ pub const Client = struct {
         return self.json(void, arena, .DELETE, u, null);
     }
 
+    /// Chamada genérica de gestão (o caminho já com os ids; o corpo pronto).
+    pub fn call(self: *Client, arena: std.mem.Allocator, method: http.Method, path: []const u8, body: ?[]const u8) !std.json.Value {
+        var b: [1024]u8 = undefined;
+        if (method == .DELETE or method == .GET) {
+            if (method == .DELETE) {
+                try self.json(void, arena, method, try self.url(&b, "{s}", .{path}), body);
+                return .null;
+            }
+        }
+        return self.json(std.json.Value, arena, method, try self.url(&b, "{s}", .{path}), body);
+    }
+
     pub const RelOp = enum { request, accept, remove, block, unblock };
 
     /// Amizade e bloqueio (rotas em routes/users). `target`: id do usuário, ou
