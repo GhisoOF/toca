@@ -363,6 +363,33 @@ pub const Client = struct {
         return e.array.items[1].string;
     }
 
+    /// Várias chaves de uma vez: devolve o texto de cada uma (null = não existe).
+    pub fn fetchSettings(self: *Client, arena: std.mem.Allocator, comptime keys: []const []const u8) ![keys.len]?[]const u8 {
+        var b: [1024]u8 = undefined;
+        const body = try std.json.Stringify.valueAlloc(arena, .{ .keys = keys }, .{});
+        const v = try self.json(std.json.Value, arena, .POST, try self.url(&b, "/sync/settings/fetch", .{}), body);
+        var out: [keys.len]?[]const u8 = @splat(null);
+        if (v != .object) return out;
+        inline for (keys, 0..) |k, i| if (v.object.get(k)) |e| {
+            if (e == .array and e.array.items.len == 2 and e.array.items[1] == .string) out[i] = e.array.items[1].string;
+        };
+        return out;
+    }
+
+    /// Grava várias chaves num pedido só (`null` = não mexe).
+    pub fn setSettings(self: *Client, arena: std.mem.Allocator, keys: []const []const u8, values: []const ?[]const u8, timestamp_ms: i64) !void {
+        var b: [1024]u8 = undefined;
+        var out: std.Io.Writer.Allocating = .init(arena);
+        var w: std.json.Stringify = .{ .writer = &out.writer };
+        try w.beginObject();
+        for (keys, values) |k, v| if (v) |val| {
+            try w.objectField(k);
+            try w.write(val);
+        };
+        try w.endObject();
+        return self.json(void, arena, .POST, try self.url(&b, "/sync/settings/set?timestamp={d}", .{timestamp_ms}), out.written());
+    }
+
     /// Grava uma chave das configurações sincronizadas (o servidor avisa as
     /// outras sessões com `UserSettingsUpdate`).
     pub fn setSetting(self: *Client, arena: std.mem.Allocator, key: []const u8, value: []const u8, timestamp_ms: i64) !void {

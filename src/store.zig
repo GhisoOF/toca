@@ -6,6 +6,7 @@ const model = @import("net/model.zig");
 const ev = @import("events.zig");
 const deep = @import("util/deep.zig");
 const notif_prefs = @import("notif_prefs.zig");
+const folders = @import("folders.zig");
 
 pub const max_messages_per_channel = 1500;
 
@@ -99,6 +100,8 @@ pub const Store = struct {
     unreads_synced: bool = false,
     /// níveis/silêncios de notificação (sincronizados com o for-web)
     notif: notif_prefs.Prefs = .{},
+    /// pastas e ordem dos servidores (folders.zig, chaves sincronizadas)
+    sidebar: folders.Sidebar = .{},
     emojis: OwnedMap([]const u8) = .{},
     typing: std.StringHashMapUnmanaged(std.ArrayList(Typing)) = .empty,
     voice: OwnedMap([]const model.VoiceParticipant) = .{},
@@ -122,6 +125,7 @@ pub const Store = struct {
         self.messages.deinit(g);
         self.mention_count.deinit(g);
         self.notif.deinit(g);
+        self.sidebar.deinit(g);
         self.typing.deinit(g);
     }
 
@@ -140,6 +144,7 @@ pub const Store = struct {
         self.unreads = .{};
         self.unreads_synced = false;
         self.notif.deinit(g);
+        self.sidebar.deinit(g);
         self.emojis.deinit(g);
         self.emojis = .{};
         self.voice.deinit(g);
@@ -389,9 +394,12 @@ pub const Store = struct {
                 // buscadas de novo logo depois; sem isso um canal silenciado
                 // poderia notificar nesse meio tempo)
                 const keep_notif = self.notif;
+                const keep_sidebar = self.sidebar;
                 self.notif = .{};
+                self.sidebar = .{};
                 self.clear();
                 self.notif = keep_notif;
+                self.sidebar = keep_sidebar;
                 try self.setSelf(keep_self);
                 for (r.users) |u| try self.users.put(g, u._id, u);
                 for (r.channels) |c| try self.channels.put(g, c._id, c);
@@ -413,6 +421,16 @@ pub const Store = struct {
                 errdefer p.deinit(g);
                 self.notif.deinit(g);
                 self.notif = p;
+            },
+            .settings_sync => |s| {
+                if (s.notifications) |json| {
+                    var p = try notif_prefs.Prefs.parse(g, json, now_ms);
+                    errdefer p.deinit(g);
+                    self.notif.deinit(g);
+                    self.notif = p;
+                }
+                if (s.folders) |json| try self.sidebar.setFolders(g, json);
+                if (s.ordering) |json| try self.sidebar.setOrdering(g, json);
             },
             .unreads => |list| {
                 // a lista do servidor é a verdade: substitui o que havia

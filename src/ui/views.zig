@@ -2,6 +2,8 @@
 const std = @import("std");
 const c = @import("c");
 const appm = @import("../app.zig");
+const foldermenu = @import("foldermenu.zig");
+const folders_mod = @import("../folders.zig");
 const App = appm.App;
 const theme_mod = @import("../theme/theme.zig");
 const Color = @import("../theme/color.zig").Color;
@@ -56,6 +58,7 @@ pub fn draw(app: *App) void {
         .settings => @import("settings_view.zig").draw(app),
         .search => @import("search_view.zig").draw(app),
         .image_view => @import("imageview.zig").draw(app),
+        .folder_menu => @import("foldermenu.zig").draw(app),
         .friends => @import("friends_view.zig").draw(app),
         .account => @import("account_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
@@ -335,38 +338,112 @@ fn drawServers(app: *App, r: Rect) void {
     }
     g.hline(inner.x, y, inner.w, t.border.chars().h, t.tuiColor(.border));
     y += 1;
-    for (app.store.servers.items, 0..) |*s, i| {
+    // pastas e ordem (folders.zig, iguais às do for-web); o número de Alt+N
+    // segue a ordem da coluna
+    var pos: usize = 0;
+    for (foldermenu.entries(app)) |e| {
         if (y >= inner.y + inner.h) break;
-        const sel = app.sel_server == i;
-        if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
-        g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
-        var unread = false;
-        var mentions: u32 = 0;
-        const s_muted = app.store.notif.serverMute(s._id, now) != null;
-        if (!s_muted) for (s.channels) |cid| if (app.store.channels.get(cid)) |ch| {
-            if (app.store.notif.isMuted(ch, now)) continue;
-            if (app.store.isUnread(ch)) unread = true;
-            mentions += app.store.mentions(cid);
-        };
-        if (t.layout.show_avatars and app.media.mode != .off) {
-            // ícone 2×1 (ou iniciais) no lugar do número
-            drawThumb(app, inner.x + 1, y, .icons, s.icon, s._id, s.name);
-        } else {
-            var nb: [8]u8 = undefined;
-            const num = if (i < 9) std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch "" else " ";
-            _ = g.text(inner.x + 1, y, num, .{ .fg = t.get(.tertiary_foreground) });
+        switch (e) {
+            .server => |i| {
+                drawServerRow(app, inner, y, i, pos, null);
+                pos += 1;
+                y += 1;
+            },
+            .folder => |f| {
+                const fo = &app.store.sidebar.folders.items[f.idx];
+                drawFolderRow(app, inner, y, f.idx, fo, f.servers, now);
+                y += 1;
+                if (fo.collapsed) {
+                    pos += f.servers.len;
+                    continue;
+                }
+                const col = foldermenu.colour(app, fo);
+                for (f.servers) |i| {
+                    if (y >= inner.y + inner.h) break;
+                    drawServerRow(app, inner, y, i, pos, col);
+                    pos += 1;
+                    y += 1;
+                }
+            },
         }
-        const name_x: i32 = if (t.layout.show_avatars and app.media.mode != .off) 4 else 3;
-        _ = g.text(inner.x + name_x, y, s.name, .{
-            .fg = if (sel or unread) t.get(.foreground) else if (s_muted) t.get(.tertiary_foreground) else t.get(.secondary_foreground),
-            .style = .{ .bold = sel or unread },
-            .max = inner.w - name_x - @as(i32, if (mentions > 0) 3 else 0),
-        });
-        if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions) else if (unread) g.put(inner.x + inner.w - 1, y, width.firstCp(t.glyph(.unread)) orelse '*', t.tuiColor(.unread), null, .{});
-        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = i });
-        y += 1;
     }
     drawActions(app, inner, y);
+}
+
+/// Não lidas e menções de um servidor (silenciado não conta, como no for-web).
+fn serverUnread(app: *App, s: *const model.StoredServer, now: i64) struct { unread: bool, mentions: u32, muted: bool } {
+    const muted = app.store.notif.serverMute(s._id, now) != null;
+    var unread = false;
+    var mentions: u32 = 0;
+    if (!muted) for (s.channels) |cid| if (app.store.channels.get(cid)) |ch| {
+        if (app.store.notif.isMuted(ch, now)) continue;
+        if (app.store.isUnread(ch)) unread = true;
+        mentions += app.store.mentions(cid);
+    };
+    return .{ .unread = unread, .mentions = mentions, .muted = muted };
+}
+
+/// Linha de um servidor. `guide`: cor da pasta em que ele está (desenha a
+/// barra da pasta e recua um espaço); `pos`: posição na coluna (Alt+N).
+fn drawServerRow(app: *App, inner: Rect, y: i32, i: usize, pos: usize, guide: ?Color) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const s = &app.store.servers.items[i];
+    const sel = app.sel_server == i;
+    if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+    g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
+    const ind: i32 = if (guide != null) 1 else 0;
+    if (guide) |gc| g.put(inner.x + 1, y, '│', gc, null, .{});
+    const u = serverUnread(app, s, sys.nowMs());
+    const thumbs = t.layout.show_avatars and app.media.mode != .off;
+    if (thumbs) {
+        // ícone 2×1 (ou iniciais) no lugar do número
+        drawThumb(app, inner.x + 1 + ind, y, .icons, s.icon, s._id, s.name);
+    } else {
+        var nb: [8]u8 = undefined;
+        const num = if (pos < 9) std.fmt.bufPrint(&nb, "{d}", .{pos + 1}) catch "" else " ";
+        _ = g.text(inner.x + 1 + ind, y, num, .{ .fg = t.get(.tertiary_foreground) });
+    }
+    const name_x: i32 = (if (thumbs) @as(i32, 4) else 3) + ind;
+    _ = g.text(inner.x + name_x, y, s.name, .{
+        .fg = if (sel or u.unread) t.get(.foreground) else if (u.muted) t.get(.tertiary_foreground) else t.get(.secondary_foreground),
+        .style = .{ .bold = sel or u.unread },
+        .max = inner.w - name_x - @as(i32, if (u.mentions > 0) 3 else 0),
+    });
+    if (u.mentions > 0) badge(app, inner.x + inner.w - 1, y, u.mentions) else if (u.unread) g.put(inner.x + inner.w - 1, y, width.firstCp(t.glyph(.unread)) orelse '*', t.tuiColor(.unread), null, .{});
+    app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .server = i });
+}
+
+/// Linha da pasta: ▾/▸, nome na cor dela, quantos servidores e a soma de
+/// menções. Recolhida com o servidor aberto dentro: fica marcada.
+fn drawFolderRow(app: *App, inner: Rect, y: i32, idx: usize, f: *const folders_mod.Folder, servers: []const usize, now: i64) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const col = foldermenu.colour(app, f);
+    var unread = false;
+    var mentions: u32 = 0;
+    var holds_sel = false;
+    for (servers) |i| {
+        const u = serverUnread(app, &app.store.servers.items[i], now);
+        unread = unread or u.unread;
+        mentions += u.mentions;
+        if (app.sel_server == i) holds_sel = true;
+    }
+    const sel = holds_sel and f.collapsed;
+    if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
+    g.put(inner.x, y, if (sel) '▌' else ' ', t.get(.accent), null, .{});
+    _ = g.text(inner.x + 1, y, if (f.collapsed) "▸" else "▾", .{ .fg = col, .style = .{ .bold = true } });
+    var nb: [16]u8 = undefined;
+    const count = std.fmt.bufPrint(&nb, " {d}", .{servers.len}) catch "";
+    const name = if (f.name.len > 0) f.name else "pasta";
+    const right_w: i32 = if (mentions > 0) 3 else if (unread and f.collapsed) 1 else 0;
+    const used = g.text(inner.x + 3, y, name, .{ .fg = col, .style = .{ .bold = true }, .max = inner.w - 3 - right_w - @as(i32, @intCast(count.len)) });
+    _ = g.text(inner.x + 3 + used, y, count, .{ .fg = t.get(.tertiary_foreground) });
+    // expandida, cada servidor mostra o próprio; recolhida, a pasta resume
+    if (f.collapsed) {
+        if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions) else if (unread) g.put(inner.x + inner.w - 1, y, width.firstCp(t.glyph(.unread)) orelse '*', t.tuiColor(.unread), null, .{});
+    }
+    app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .folder = idx });
 }
 
 /// Ações clicáveis no espaço vazio embaixo da lista de servidores, cada uma

@@ -107,6 +107,9 @@ pub const Kind = union(enum) {
     /// chave `notifications` das configurações sincronizadas (JSON em texto,
     /// formato do for-web): `/sync/settings/fetch` ou `UserSettingsUpdate`
     notif_settings: []const u8,
+    /// configurações sincronizadas que chegaram (`UserSettingsUpdate` ou a
+    /// busca depois do Ready): JSON em texto de cada chave que veio
+    settings_sync: struct { notifications: ?[]const u8 = null, ordering: ?[]const u8 = null, folders: ?[]const u8 = null },
     /// clique numa notificação do sistema (notify.zig): abrir o canal
     notify_open: []const u8,
     /// GET /servers/{id}/emojis (aba Emojis das configurações)

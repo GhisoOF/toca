@@ -94,6 +94,12 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   só com o que você pode usar: marcar como lido, criar convite (copiado para a área de
   transferência), configurações, copiar ID e **sair do servidor** (com "não avisar os
   outros"; o dono não sai — no Stoat ele só pode apagar o servidor)
+- **pastas de servidores**, sincronizadas com o cliente oficial (chaves `ordering` e
+  `server-folders` de `/sync/settings`, mesmo formato do for-web): no menu do servidor,
+  "Mover para pasta…" (nome existente junta, nome novo cria), "Tirar da pasta" e
+  subir/descer; `/pasta nome` move o servidor aberto. Clique na pasta recolhe/expande;
+  botão direito nela renomeia, move, marca tudo como lido ou apaga (os servidores ficam).
+  A cor da pasta definida no cliente oficial aparece no nome; recolhida, ela soma as menções
 - **configurações do servidor**: visão geral (nome, dono, membros, descrição e o que você
   pode fazer), **convites** (quem criou, canal, usos; `Enter` duas vezes revoga, `c` copia
   o código — precisa de "Gerenciar servidor") e **banimentos** (com o motivo; `Enter` duas
@@ -239,7 +245,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `F2` / `Ctrl+T` | editor de temas |
 | `F1` / `?` | todos os atalhos |
 | `Alt+↑/↓`, `J`/`K` | canal anterior/próximo |
-| `Alt+Shift+↑/↓`, `[`/`]` | servidor anterior/próximo |
+| `Alt+Shift+↑/↓`, `[`/`]`, `Alt+1…9` | servidor anterior/próximo, n-ésimo (na ordem da coluna, contando os de dentro das pastas) |
 | `Alt+0..9` | DMs / servidor N |
 | `Tab` / `Esc` | alterna INSERT (digitar) e NORMAL (navegar) |
 | `Enter` / `Shift+Enter` | enviar / nova linha |

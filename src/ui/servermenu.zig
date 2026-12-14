@@ -10,9 +10,10 @@ const Color = @import("../theme/color.zig").Color;
 const perms = @import("../perms.zig");
 const sys = @import("../util/sys.zig");
 const moderation = @import("moderation.zig");
+const foldermenu = @import("foldermenu.zig");
 
-pub const Item = enum { mark_read, notifications, invite, settings, copy_id, leave };
-const max_items = 6;
+pub const Item = enum { mark_read, notifications, invite, settings, move_folder, leave_folder, move_up, move_down, copy_id, leave };
+const max_items = std.enums.values(Item).len;
 const menu_w = 30;
 
 pub const Menu = struct {
@@ -60,6 +61,17 @@ fn items(app: *App, buf: *[max_items]Item) []const Item {
         buf[n] = .settings;
         n += 1;
     }
+    // pastas e ordem (folders.zig): sincronizadas com o for-web
+    buf[n] = .move_folder;
+    n += 1;
+    if (app.store.sidebar.folderOf(sid) != null) {
+        buf[n] = .leave_folder;
+        n += 1;
+    }
+    buf[n] = .move_up;
+    n += 1;
+    buf[n] = .move_down;
+    n += 1;
     buf[n] = .copy_id;
     n += 1;
     // o dono não sai: no Stoat ele só pode apagar o servidor
@@ -88,6 +100,10 @@ fn label(it: Item) []const u8 {
         .notifications => "Notificações…",
         .invite => "Criar convite",
         .settings => "Configurações do servidor",
+        .move_folder => "Mover para pasta…",
+        .leave_folder => "Tirar da pasta",
+        .move_up => "Mover para cima",
+        .move_down => "Mover para baixo",
         .copy_id => "Copiar ID",
         .leave => "Sair do servidor…",
     };
@@ -137,6 +153,10 @@ fn activate(app: *App, it: Item) void {
         .notifications => @import("notifmenu.zig").open(app, .server, sid, app.smenu.ax, app.smenu.ay),
         .invite => app.createServerInvite(sid),
         .settings => @import("serversettings.zig").open(app, sid),
+        .move_folder => foldermenu.promptMove(app, sid),
+        .leave_folder => foldermenu.removeServer(app, sid),
+        .move_up => foldermenu.moveEntry(app, sid, -1),
+        .move_down => foldermenu.moveEntry(app, sid, 1),
         .copy_id => {
             var zb: [33]u8 = undefined;
             @memcpy(zb[0..sid.len], sid);

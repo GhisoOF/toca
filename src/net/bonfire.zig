@@ -315,12 +315,24 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
         return .{ .user_update = .{ .id = try strField(a, v, "id"), .data = .{ .online = if (on == .bool) on.bool else null }, .clear = &.{} } };
     }
     if (eq(u8, t, "UserSettingsUpdate")) {
-        // {"update": {"notifications": [timestamp, "json"]}} — só essa chave interessa
+        // {"update": {"notifications": [timestamp, "json"], "ordering": […]}}
         const up = field(v, "update");
         if (up != .object) return null;
-        const n = up.object.get("notifications") orelse return null;
-        if (n != .array or n.array.items.len != 2 or n.array.items[1] != .string) return null;
-        return .{ .notif_settings = try a.dupe(u8, n.array.items[1].string) };
+        const S = struct {
+            fn get(al: std.mem.Allocator, o: std.json.ObjectMap, k: []const u8) !?[]const u8 {
+                const n = o.get(k) orelse return null;
+                if (n != .array or n.array.items.len != 2 or n.array.items[1] != .string) return null;
+                return try al.dupe(u8, n.array.items[1].string);
+            }
+        };
+        const r: ev.Kind = .{ .settings_sync = .{
+            .notifications = try S.get(a, up.object, "notifications"),
+            .ordering = try S.get(a, up.object, "ordering"),
+            .folders = try S.get(a, up.object, "server-folders"),
+        } };
+        const s = r.settings_sync;
+        if (s.notifications == null and s.ordering == null and s.folders == null) return null;
+        return r;
     }
     if (eq(u8, t, "EmojiCreate")) return .{ .emoji_create = try P(model.Emoji, a, v) };
     if (eq(u8, t, "EmojiDelete")) return .{ .emoji_delete = try strField(a, v, "id") };
@@ -360,4 +372,21 @@ test "toKind: Ready, Message e evento desconhecido" {
     // malformado: falta canal -> ignorado sem erro
     const bad = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"type\":\"MessageDelete\",\"id\":\"x\"}", .{});
     try std.testing.expect((try toKind(a, "MessageDelete", bad)) == null);
+}
+
+test "toKind: UserSettingsUpdate com pastas" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\{"type":"UserSettingsUpdate","id":"U1","update":{"server-folders":[1700000000000,"{\"folders\":[]}"],"ordering":[1,"{}"],"outra":[1,"x"]}}
+    , .{});
+    const k = (try toKind(a, "UserSettingsUpdate", v)).?;
+    try std.testing.expectEqualStrings("{\"folders\":[]}", k.settings_sync.folders.?);
+    try std.testing.expectEqualStrings("{}", k.settings_sync.ordering.?);
+    try std.testing.expect(k.settings_sync.notifications == null);
+    const so_outra = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\{"type":"UserSettingsUpdate","update":{"appearance":[1,"{}"]}}
+    , .{});
+    try std.testing.expect((try toKind(a, "UserSettingsUpdate", so_outra)) == null);
 }

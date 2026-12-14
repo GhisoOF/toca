@@ -39,6 +39,9 @@ pub const Job = struct {
         /// chave `notifications` de /sync/settings
         fetch_notif: void,
         save_notif: struct { json: []const u8, ts: i64 },
+        /// chaves `ordering` e `server-folders` (folders.zig)
+        fetch_sidebar: void,
+        save_sidebar: struct { ordering: []const u8, folders: []const u8, ts: i64 },
         discover: discover.Kind,
         invite_preview: []const u8,
         invite_join: []const u8,
@@ -497,6 +500,18 @@ pub const Worker = struct {
                     return;
                 };
                 e.kind = .{ .notif_settings = s orelse "{}" };
+            },
+            .fetch_sidebar => {
+                const r = api.fetchSettings(a, &.{ "ordering", "server-folders" }) catch |err| {
+                    self.notice("pastas de servidores", @errorName(err), true);
+                    return;
+                };
+                if (r[0] == null and r[1] == null) return;
+                e.kind = .{ .settings_sync = .{ .ordering = r[0], .folders = r[1] } };
+            },
+            .save_sidebar => |x| {
+                api.setSettings(a, &.{ "ordering", "server-folders" }, &.{ x.ordering, x.folders }, x.ts) catch |err| self.notice("não deu para salvar as pastas", @errorName(err), true);
+                return;
             },
             .save_notif => |x| {
                 api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice("não deu para salvar as notificações", @errorName(err), true);

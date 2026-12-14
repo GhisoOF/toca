@@ -25,6 +25,7 @@ const msgmenu = @import("ui/msgmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
 const imageview = @import("ui/imageview.zig");
+const foldermenu = @import("ui/foldermenu.zig");
 const perms = @import("perms.zig");
 const friends_view = @import("ui/friends_view.zig");
 const account_view = @import("ui/account_view.zig");
@@ -101,10 +102,12 @@ pub const HitAction = union(enum) {
     insert_slash: void,
     /// imagem inline: abre o visualizador (mensagem como msg_sel, n-ésima imagem)
     image: struct { msg: usize, n: u16 },
+    /// pasta de servidores (índice em store.sidebar.folders): recolhe/expande
+    folder: usize,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu, image_view };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu, image_view, folder_menu };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -160,6 +163,9 @@ pub const PromptAction = union(enum) {
     glyph: theme_mod.Glyph,
     font_family: void,
     color_hex: editor.ColorRef,
+    /// "Mover para pasta…" (servidor em fmenu) e renomear pasta
+    folder_move: void,
+    folder_rename: void,
 };
 
 pub const Notice = struct { text: [200]u8 = undefined, len: usize = 0, err: bool = false, at: i64 = 0 };
@@ -339,6 +345,8 @@ pub const App = struct {
     moder: moderation.State = .{},
     /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
     smenu: servermenu.Menu = .{},
+    /// menu da pasta de servidores e alvo dos prompts de pasta
+    fmenu: foldermenu.Menu = .{},
     nmenu: notifmenu.Menu = .{},
     mmenu: msgmenu.Menu = .{},
     settings: settings_view.State = .{},
@@ -1115,7 +1123,7 @@ pub const App = struct {
             .ready => {
                 self.store.apply(&e.kind, now) catch {};
                 // o Ready não traz não lidas/menções por padrão: busca à parte
-                inline for (.{ .sync_unreads, .fetch_notif }) |k| {
+                inline for (.{ .sync_unreads, .fetch_notif, .fetch_sidebar }) |k| {
                     if (self.worker.newJob()) |j| {
                         j.kind = k;
                         self.worker.submit(j);
@@ -1714,11 +1722,16 @@ pub const App = struct {
         self.openChannel(list[@intCast(next)]._id);
     }
 
+    /// Próximo/anterior na ordem da coluna (com pastas; foldermenu.order).
     fn moveServer(self: *App, delta: i32) void {
-        const n: i32 = @intCast(self.store.servers.items.len + 1); // +1 = DMs
-        var cur: i32 = if (self.sel_server) |i| @as(i32, @intCast(i)) + 1 else 0;
+        const ord = foldermenu.order(self);
+        const n: i32 = @intCast(ord.len + 1); // +1 = DMs
+        var cur: i32 = 0;
+        if (self.sel_server) |s| for (ord, 0..) |x, i| if (x == s) {
+            cur = @intCast(i + 1);
+        };
         cur = @mod(cur + delta, n);
-        self.selectServer(if (cur == 0) null else @intCast(cur - 1));
+        self.selectServer(if (cur == 0) null else ord[@intCast(cur - 1)]);
     }
 
     // ================================================================ mensagens
@@ -3027,6 +3040,8 @@ pub const App = struct {
                 self.setNotice("criando o grupo…", .{}, false);
             },
             .react => self.react(txt),
+            .folder_move => foldermenu.onPrompt(self, false, txt),
+            .folder_rename => foldermenu.onPrompt(self, true, txt),
             .status_text => {
                 const pres = if (self.store.me()) |u| (if (u.status) |s| s.presence orelse "Online" else "Online") else "Online";
                 self.setStatus(pres, if (txt.len > 0) txt else null);
@@ -3194,6 +3209,11 @@ pub const App = struct {
             if (h != null and h.? == .menu_item) return servermenu.click(self, h.?.menu_item);
             return self.closeOverlay();
         }
+        if (self.overlay == .folder_menu) {
+            const h = self.hitAt(cell.x, cell.y);
+            if (h != null and h.? == .menu_item) return foldermenu.click(self, h.?.menu_item);
+            return self.closeOverlay();
+        }
         if (self.overlay == .msg_menu) {
             const h = self.hitAt(cell.x, cell.y);
             if (h != null and h.? == .menu_item) return msgmenu.click(self, h.?.menu_item);
@@ -3241,6 +3261,11 @@ pub const App = struct {
                 // botão direito: menu da mensagem (com os atalhos); duplo clique responde
                 if (button == c.SDL_BUTTON_RIGHT) return msgmenu.open(self, idx, cell.x + 1, cell.y);
                 if (clicks >= 2) self.startReply();
+            },
+            .folder => |fi| {
+                if (right) return foldermenu.open(self, fi, cell.x + 1, cell.y);
+                self.focus = .servers;
+                foldermenu.toggle(self, fi);
             },
             .image => |im| {
                 self.focus = .messages;
@@ -3395,7 +3420,8 @@ pub const App = struct {
             c.SDLK_0 => return self.selectServer(null),
             c.SDLK_1...c.SDLK_9 => {
                 const i: usize = @intCast(key - c.SDLK_1);
-                if (i < self.store.servers.items.len) self.selectServer(i);
+                const ord = foldermenu.order(self);
+                if (i < ord.len) self.selectServer(ord[i]);
                 return;
             },
             c.SDLK_m => return self.toggleMute(),
@@ -3719,6 +3745,7 @@ pub const App = struct {
             .settings => settings_view.onKey(self, key),
             .search => search_view.onKey(self, key),
             .image_view => imageview.onKey(self, key),
+            .folder_menu => foldermenu.onKey(self, key),
             .account => account_view.onKey(self, key),
             .friends => friends_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
@@ -3791,6 +3818,7 @@ pub const App = struct {
             .deafen => self.toggleDeafen(),
             .screen_share => self.toggleScreenShare(),
             .camera => self.toggleCamera(),
+            .folder => foldermenu.command(self, arg),
             .copy_channel_id => if (self.sel_channel) |ch| {
                 const z = self.fa().dupeSentinel(u8, ch, 0) catch return;
                 _ = c.SDL_SetClipboardText(z.ptr);

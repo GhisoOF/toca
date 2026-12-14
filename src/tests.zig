@@ -18,6 +18,7 @@ test {
     _ = @import("store.zig");
     _ = @import("ui/complete.zig");
     _ = @import("notif_prefs.zig");
+    _ = @import("folders.zig");
     _ = @import("notify.zig");
     _ = @import("commands.zig");
     _ = @import("ui/width.zig");
