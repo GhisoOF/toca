@@ -36,6 +36,7 @@ test {
     _ = @import("media/lru.zig");
     _ = @import("media/service.zig");
     _ = @import("ui/media.zig");
+    _ = @import("ui/imageview.zig");
     _ = @import("ui/video.zig");
     _ = @import("ui/audio_settings.zig");
     _ = @import("voice/proto.zig");

@@ -55,6 +55,7 @@ pub fn draw(app: *App) void {
         .msg_menu => @import("msgmenu.zig").draw(app),
         .settings => @import("settings_view.zig").draw(app),
         .search => @import("search_view.zig").draw(app),
+        .image_view => @import("imageview.zig").draw(app),
         .friends => @import("friends_view.zig").draw(app),
         .account => @import("account_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
@@ -609,7 +610,7 @@ fn upperAscii(buf: []u8, s: []const u8) []const u8 {
 /// `img`: chave de uma imagem pronta que ocupa as colunas do texto (só espaços).
 const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{}, img: ?[]const u8 = null };
 /// Faixa de um anexo de imagem: esta linha mostra a faixa `band` de `bands`.
-const ImgRow = struct { key: ?[]const u8, cols: i32, band: u16, bands: u16 };
+const ImgRow = struct { key: ?[]const u8, cols: i32, band: u16, bands: u16, n: u16 = 0 };
 const VRow = struct { segs: []const Seg, indent: i32 = 0, bg: ?Color = null, gap: bool = false, img: ?ImgRow = null };
 
 /// Monta linhas visuais (com quebra de palavra) a partir de segmentos.
@@ -694,13 +695,13 @@ const RowBuilder = struct {
     }
 
     /// Bloco de `rows` linhas para um anexo de imagem (key null = reservado/carregando).
-    fn imageRows(self: *RowBuilder, key: ?[]const u8, cols: i32, rows: i32) void {
+    fn imageRows(self: *RowBuilder, key: ?[]const u8, cols: i32, rows: i32, n: u16) void {
         if (self.cur.items.len > 0) self.newline();
         var i: i32 = 0;
         while (i < rows) : (i += 1) self.rows.append(self.a, .{
             .segs = &.{},
             .indent = self.indent,
-            .img = .{ .key = key, .cols = cols, .band = @intCast(i), .bands = @intCast(rows) },
+            .img = .{ .key = key, .cols = cols, .band = @intCast(i), .bands = @intCast(rows), .n = n },
         }) catch {};
     }
 
@@ -855,24 +856,24 @@ fn pushAvatar(app: *App, rb: *RowBuilder, m: *const model.Message, server_id: ?[
 }
 
 /// Anexo de imagem inline (depois da linha com o nome do arquivo).
-fn layoutImage(app: *App, rb: *RowBuilder, f: *const model.File) void {
+fn layoutImage(app: *App, rb: *RowBuilder, f: *const model.File, n: u16) void {
     const t = &app.theme;
     const dim = t.get(.tertiary_foreground);
     const sz = f.imageSize() orelse return;
     const cells = media.attachmentCells(sz.w, sz.h, app.font.cell_w, app.font.cell_h, t.layout.image_max_rows, rb.w - rb.indent - 1);
     if (cells.rows == 0) return;
     switch (app.media.lookup(.attachments, f._id)) {
-        .ready => |r| rb.imageRows(r.key, cells.cols, cells.rows),
+        .ready => |r| rb.imageRows(r.key, cells.cols, cells.rows, n),
         .loading => {
             // reserva o espaço (a tela não pula quando a imagem chega)
-            rb.imageRows(null, cells.cols, cells.rows);
+            rb.imageRows(null, cells.cols, cells.rows, n);
         },
         .failed => |why| {
             rb.push(.{ .text = std.fmt.allocPrint(rb.a, "  ▫ imagem não exibida: {s}", .{why}) catch "", .fg = dim, .style = .{ .italic = true } });
             rb.newline();
         },
         .hidden => {
-            rb.push(.{ .text = "  ▸ imagem oculta — v para ver", .fg = t.get(.accent), .style = .{ .italic = true } });
+            rb.push(.{ .text = "  ▸ imagem oculta — v ou clique para ver", .fg = t.get(.accent), .style = .{ .italic = true } });
             rb.newline();
         },
         .off => {},
@@ -962,6 +963,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         rb.row_bg = null;
     } else if (compact) rb.newline() else {} else if (compact) rb.newline();
 
+    var n_img: u16 = 0;
     for (m.attachments orelse &.{}) |f| {
         var sb: [32]u8 = undefined;
         rb.push(.{ .text = t.glyph(.attachment), .fg = t.get(.accent) });
@@ -970,7 +972,9 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         if (f.size > 0) rb.push(.{ .text = std.fmt.allocPrint(a, "  {s}", .{sys.fmtSize(&sb, f.size)}) catch "", .fg = dim });
         if (f.content_type.len > 0) rb.push(.{ .text = std.fmt.allocPrint(a, "  {s}", .{f.content_type}) catch "", .fg = dim });
         rb.newline();
-        layoutImage(app, rb, &f);
+        layoutImage(app, rb, &f, n_img);
+        // mesma contagem do visualizador (só anexos com id e tamanho de imagem)
+        if (f._id.len > 0 and f.imageSize() != null) n_img += 1;
     }
     // só anexo (sem texto): a marca de falha não sairia junto do corpo
     if (m.failed and (m.content == null or m.content.?.len == 0)) {
@@ -1728,6 +1732,8 @@ fn drawMessages(app: *App, r: Rect) void {
         };
         var k = b.rows.len;
         const block_bottom = y;
+        // linhas de imagem: clique abre o visualizador (hit por cima do da mensagem)
+        var img_hits: std.ArrayList(appm.Hit) = .empty;
         while (k > 0) {
             k -= 1;
             if (y < r.y) break;
@@ -1739,6 +1745,7 @@ fn drawMessages(app: *App, r: Rect) void {
                 var x = r.x + 1 + row.indent;
                 if (row.img) |im| if (im.key) |ik| {
                     g.image(.{ .key = ik, .rect = .{ .x = x, .y = y, .w = im.cols, .h = 1 }, .band = im.band, .bands = im.bands, .total_w = im.cols });
+                    img_hits.append(app.fa(), .{ .rect = .{ .x = x, .y = y, .w = im.cols, .h = 1 }, .action = .{ .image = .{ .msg = msgs.len - 1 - b.idx, .n = im.n } } }) catch {};
                 } else if (im.band == 0) {
                     _ = g.text(x, y, "carregando imagem…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = im.cols });
                 };
@@ -1758,6 +1765,7 @@ fn drawMessages(app: *App, r: Rect) void {
         const vis_top = @max(top, r.y);
         const vis_bot = @min(block_bottom, r.y + r.h - 1);
         if (vis_bot >= vis_top) app.addHit(.{ .x = r.x, .y = vis_top, .w = text_w + 1, .h = vis_bot - vis_top + 1 }, .{ .message = msgs.len - 1 - b.idx });
+        for (img_hits.items) |h| app.addHit(h.rect, h.action);
         if (y < r.y) break;
     }
     if (cm != null and cm.?.loading and app.scroll >= app.max_scroll - 1) {
@@ -2470,7 +2478,7 @@ fn drawHelp(app: *App) void {
         .{ "PgUp / PgDn", "rolar histórico" },
         .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
-        .{ "v (NORMAL)", "mostrar imagens da mensagem (media: click)" },
+        .{ "v (NORMAL) / clique", "ver a imagem grande (←/→ outras do canal, o abre o original)" },
         .{ "s  u (NORMAL)", "revelar spoiler  ir à mensagem respondida" },
         .{ "P (NORMAL)  Ctrl+F", "fixar/desafixar  buscar (/buscar, /fixadas)" },
         .{ "p (NORMAL) / clique", "perfil do autor / do membro" },

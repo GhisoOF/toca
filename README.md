@@ -254,6 +254,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
 | `/amigos` | amigos, pedidos e bloqueados: Enter DM/aceita, `x` desfaz/recusa/desbloqueia, `b` bloqueia, `n` pedido (nome#1234), Espaço + `g` cria grupo |
 | `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |
+| clique na imagem / NORMAL: `v` | ver a imagem grande: `←`/`→` (ou roda do mouse, clique nas metades) passam pelas imagens do canal, `o`/`Enter` abre o original no navegador, `Esc` fecha |
 | NORMAL: `s`, `u` | revelar/esconder spoiler, ir até a mensagem respondida (busca no histórico) |
 | `Ctrl+O` ou `/anexar caminho` | enviar arquivo (`Tab` completa o caminho) |
 | arrastar um arquivo para a janela | enviar arquivo |
@@ -322,7 +323,7 @@ notificações (dica `sound-name`; quem toca é ele, conforme o tema de sons do 
 conta, se for de outra).
 
 `media`: `"on"` mostra imagens, `"click"` mostra avatares/ícones/emojis mas deixa os
-anexos ocultos até você selecionar a mensagem e apertar `v`, `"off"` não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
+anexos ocultos até você clicar ou selecionar a mensagem e apertar `v` (que também abre a imagem grande), `"off"` não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).
 
 Voz: `mic_gain`/`out_volume` em % (0–200); `mic_device`/`out_device` pelo nome que o
 SDL lista (`null` = padrão do sistema; se o dispositivo sumir, volta ao padrão);

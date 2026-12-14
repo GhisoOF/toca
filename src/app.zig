@@ -24,6 +24,7 @@ const notifmenu = @import("ui/notifmenu.zig");
 const msgmenu = @import("ui/msgmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
+const imageview = @import("ui/imageview.zig");
 const perms = @import("perms.zig");
 const friends_view = @import("ui/friends_view.zig");
 const account_view = @import("ui/account_view.zig");
@@ -98,10 +99,12 @@ pub const HitAction = union(enum) {
     open_palette: void,
     /// botão "/ comandos": começa um / no campo (abre a lista)
     insert_slash: void,
+    /// imagem inline: abre o visualizador (mensagem como msg_sel, n-ésima imagem)
+    image: struct { msg: usize, n: u16 },
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu, image_view };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -340,6 +343,8 @@ pub const App = struct {
     mmenu: msgmenu.Menu = .{},
     settings: settings_view.State = .{},
     search: search_view.State = .{},
+    /// visualizador de imagem (overlay .image_view)
+    viewer: imageview.State = .{},
     friends: friends_view.State = .{},
     account: account_view.State = .{},
     sset: serversettings.State = .{},
@@ -3204,6 +3209,7 @@ pub const App = struct {
             if (h != null and h.? == .menu_item) return accounts_view.click(self, h.?.menu_item);
             return self.closeOverlay();
         }
+        if (self.overlay == .image_view) return imageview.click(self, cell.x, cell.y);
         if (self.overlay == .server_settings) {
             const h = self.hitAt(cell.x, cell.y) orelse return;
             if (h == .list_item) serversettings.click(self, h.list_item);
@@ -3235,6 +3241,13 @@ pub const App = struct {
                 // botão direito: menu da mensagem (com os atalhos); duplo clique responde
                 if (button == c.SDL_BUTTON_RIGHT) return msgmenu.open(self, idx, cell.x + 1, cell.y);
                 if (clicks >= 2) self.startReply();
+            },
+            .image => |im| {
+                self.focus = .messages;
+                self.mode = .normal;
+                self.msg_sel = im.msg;
+                if (right) return msgmenu.open(self, im.msg, cell.x + 1, cell.y);
+                imageview.openAt(self, im.msg, im.n);
             },
             .input => self.focusInput(),
             .completion => |i| {
@@ -3305,6 +3318,7 @@ pub const App = struct {
             return;
         }
         if (self.overlay == .user_menu) return callview.onWheel(self, dy);
+        if (self.overlay == .image_view) return imageview.wheel(self, dy);
         const cell = self.cellAt(wx, wy);
         if (self.hitAt(cell.x, cell.y)) |h| switch (h) {
             .server, .channel => {
@@ -3537,7 +3551,11 @@ pub const App = struct {
             '+' => if (self.selectedMessage() != null) self.openPrompt(.react, "Reagir com (emoji ou :nome:)", ""),
             'y' => self.copySelected(),
             'o' => self.openLinks(),
-            'v' => if (self.selectedMessage()) |m| self.media.reveal(m.attachments orelse &.{}),
+            // abre a imagem grande (no modo "click" também libera as do chat)
+            'v' => if (self.selectedMessage()) |m| {
+                self.media.reveal(m.attachments orelse &.{});
+                imageview.openAt(self, self.msg_sel.?, 0);
+            },
             's' => self.toggleSpoilers(),
             'm' => self.openMessageMenu(),
             'u' => self.jumpToReply(),
@@ -3700,6 +3718,7 @@ pub const App = struct {
             .msg_menu => msgmenu.onKey(self, key),
             .settings => settings_view.onKey(self, key),
             .search => search_view.onKey(self, key),
+            .image_view => imageview.onKey(self, key),
             .account => account_view.onKey(self, key),
             .friends => friends_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),

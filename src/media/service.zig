@@ -31,6 +31,14 @@ pub const Tag = enum {
     emojis,
     banners,
     backgrounds,
+    /// o mesmo preview de `attachments` (até 1280 px no Autumn), decodificado
+    /// no tamanho grande para o visualizador (imageview.zig)
+    attachments_full,
+
+    /// Tag na URL do Autumn e no cache em disco (os bytes são os mesmos).
+    pub fn wire(t: Tag) Tag {
+        return if (t == .attachments_full) .attachments else t;
+    }
 
     /// Tamanho máximo do RGBA que guardamos (a UI reduz na hora de desenhar).
     pub fn maxSize(t: Tag) struct { w: u16, h: u16 } {
@@ -39,6 +47,7 @@ pub const Tag = enum {
             .attachments => .{ .w = 960, .h = 720 },
             .banners => .{ .w = 480, .h = 480 },
             .backgrounds => .{ .w = 1280, .h = 720 },
+            .attachments_full => .{ .w = 1280, .h = 1280 },
         };
     }
 };
@@ -53,7 +62,7 @@ pub fn key(buf: []u8, r: Request) ?[]const u8 {
 /// URL do preview: `{autumn}/{tag}/{id}` (sem nome de arquivo = preview).
 pub fn previewUrl(buf: []u8, autumn: []const u8, r: Request) ?[]const u8 {
     if (!cache_mod.validKey(r.id)) return null;
-    return std.fmt.bufPrint(buf, "{s}/{s}/{s}", .{ std.mem.trimEnd(u8, autumn, "/"), @tagName(r.tag), r.id }) catch null;
+    return std.fmt.bufPrint(buf, "{s}/{s}/{s}", .{ std.mem.trimEnd(u8, autumn, "/"), @tagName(r.tag.wire()), r.id }) catch null;
 }
 
 /// threads de download+decodificação (cada uma com um helper isolado)
@@ -170,7 +179,10 @@ pub const Service = struct {
     fn handle(self: *Service, w: *Worker, r: Request) void {
         var kb: [128]u8 = undefined;
         const k = key(&kb, r) orelse return;
-        const data = self.disk.get(self.gpa, k, max_download) orelse self.download(w, r, k) catch |err| {
+        // cache em disco pela tag da URL: o visualizador reaproveita os bytes
+        var db: [128]u8 = undefined;
+        const dk = key(&db, .{ .tag = r.tag.wire(), .id = r.id }) orelse return;
+        const data = self.disk.get(self.gpa, dk, max_download) orelse self.download(w, r, dk) catch |err| {
             return self.failed(k, switch (err) {
                 error.Animated => "animado",
                 error.TooLarge => "grande demais",
@@ -237,4 +249,7 @@ test "url do preview e chave" {
     var kb: [128]u8 = undefined;
     try std.testing.expectEqualStrings("emojis-01XYZ", key(&kb, .{ .tag = .emojis, .id = "01XYZ" }).?);
     try std.testing.expectEqual(@as(u16, 64), Tag.avatars.maxSize().w);
+    // versão grande: mesma URL, chave própria na memória
+    try std.testing.expectEqualStrings("https://x/attachments/01AB", previewUrl(&b, "https://x", .{ .tag = .attachments_full, .id = "01AB" }).?);
+    try std.testing.expectEqualStrings("attachments_full-01AB", key(&kb, .{ .tag = .attachments_full, .id = "01AB" }).?);
 }

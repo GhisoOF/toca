@@ -63,7 +63,10 @@ fn items(app: *App, buf: *[max_items]Item) []const Item {
     if (mine or canManage(app)) add(buf, &n, .delete);
     if (content.len > 0) add(buf, &n, .copy);
     if (std.mem.find(u8, content, "http") != null or nfiles > 0) add(buf, &n, .links);
-    if (nfiles > 0 and app.media.mode != .on) add(buf, &n, .images);
+    const has_img = for (m.attachments orelse &.{}) |f| {
+        if (f._id.len > 0 and f.imageSize() != null) break true;
+    } else false;
+    if (has_img and app.media.mode != .off) add(buf, &n, .images);
     if (std.mem.find(u8, content, "||") != null) add(buf, &n, .spoiler);
     if (if (m.replies) |rp| rp.len > 0 else false) add(buf, &n, .goto_reply);
     if (m.system == null and (!in_server or canManage(app))) add(buf, &n, .pin);
@@ -83,7 +86,7 @@ fn label(app: *App, it: Item) []const u8 {
         .delete => "Apagar…",
         .copy => "Copiar texto",
         .links => "Abrir link ou anexo…",
-        .images => "Mostrar imagens",
+        .images => "Ver imagem grande",
         .spoiler => if (message(app)) |m| (if (app.revealed.contains(m._id)) "Esconder spoiler" else "Revelar spoiler") else "Spoiler",
         .goto_reply => "Ir à mensagem respondida",
         .pin => if (message(app)) |m| (if (m.pinned) "Desafixar" else "Fixar") else "Fixar",
