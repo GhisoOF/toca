@@ -36,6 +36,8 @@ pub const Job = struct {
         relate: struct { op: api_mod.Client.RelOp, target: []const u8, name: []const u8 = "" },
         create_group: struct { name: []const u8, users: []const []const u8 },
         search: struct { channel: []const u8, query: []const u8, pinned: bool },
+        /// uma página (100) de um canal, filtrada pelo autor (server_search.zig)
+        server_search: struct { token: u32, channel: []const u8, author: []const u8, query: ?[]const u8, before: ?[]const u8 },
         /// chave `notifications` de /sync/settings
         fetch_notif: void,
         save_notif: struct { json: []const u8, ts: i64 },
@@ -604,6 +606,26 @@ pub const Worker = struct {
                     return;
                 },
             } },
+            .server_search => |x| {
+                const ch = try a.dupe(u8, x.channel);
+                const res = (if (x.query) |q| api.searchPage(a, x.channel, q, x.before) else api.fetchMessages(a, x.channel, x.before, 100)) catch {
+                    // sem permissão de ler o histórico, por exemplo: pula o canal
+                    e.kind = .{ .server_search_page = .{ .token = x.token, .channel = ch, .data = .{}, .scanned = 0, .next = null, .failed = true } };
+                    posted = true;
+                    self.sink.post(e);
+                    return;
+                };
+                var keep: std.ArrayList(model.WireMessage) = .empty;
+                for (res.messages) |m| if (std.mem.eql(u8, m.author, x.author)) try keep.append(a, m);
+                const n = res.messages.len;
+                e.kind = .{ .server_search_page = .{
+                    .token = x.token,
+                    .channel = ch,
+                    .data = .{ .messages = keep.items, .users = res.users, .members = res.members },
+                    .scanned = @intCast(n),
+                    .next = if (n >= 100) res.messages[n - 1]._id else null,
+                } };
+            },
             .sync_unreads => e.kind = .{ .unreads = api.syncUnreads(a) catch |err| {
                 self.notice("não lidas", @errorName(err), true);
                 return;

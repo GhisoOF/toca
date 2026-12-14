@@ -257,6 +257,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | botão direito na mensagem / NORMAL: `m` | menu da mensagem com o atalho de cada ação |
 | coluna da esquerda, embaixo dos servidores / barra de status | **ações** clicáveis com o atalho ao lado (comandos, ir para, buscar, anexar, fixadas, notificações, amigos, conta, config, tema, todos, ajuda); `^K` `^P` `F4` `F2` `F1` da barra também clicam |
 | `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
+| `/de @membro [texto]` / botão direito no membro → "Mensagens no servidor" | mensagens de um membro em todos os canais do servidor, com texto opcional; o Stoat não filtra por autor, então o toca percorre os canais (até as 1000 mais recentes de cada um; com texto, usa a busca do canal) e mostra o progresso; Enter abre o canal na mensagem |
 | `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
 | `/amigos` | amigos, pedidos e bloqueados: Enter DM/aceita, `x` desfaz/recusa/desbloqueia, `b` bloqueia, `n` pedido (nome#1234), Espaço + `g` cria grupo |
 | `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |

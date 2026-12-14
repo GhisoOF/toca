@@ -612,6 +612,10 @@ pub const Store = struct {
                 for (r.data.users) |u| try self.users.put(g, u._id, u);
                 for (r.data.members) |m| try self.putMember(m);
             },
+            .server_search_page => |r| {
+                for (r.data.users) |u| try self.users.put(g, u._id, u);
+                for (r.data.members) |m| try self.putMember(m);
+            },
             .members => |m| {
                 for (m.data.users) |u| try self.users.put(g, u._id, u);
                 for (m.data.members) |x| try self.putMember(x);

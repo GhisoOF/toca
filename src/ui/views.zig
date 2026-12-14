@@ -59,6 +59,7 @@ pub fn draw(app: *App) void {
         .search => @import("search_view.zig").draw(app),
         .image_view => @import("imageview.zig").draw(app),
         .folder_menu => @import("foldermenu.zig").draw(app),
+        .server_search => @import("server_search.zig").draw(app),
         .friends => @import("friends_view.zig").draw(app),
         .account => @import("account_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),

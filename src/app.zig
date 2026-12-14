@@ -26,6 +26,7 @@ const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
 const imageview = @import("ui/imageview.zig");
 const foldermenu = @import("ui/foldermenu.zig");
+const server_search = @import("ui/server_search.zig");
 const perms = @import("perms.zig");
 const friends_view = @import("ui/friends_view.zig");
 const account_view = @import("ui/account_view.zig");
@@ -107,7 +108,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu, image_view, folder_menu };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu, image_view, folder_menu, server_search };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -166,6 +167,8 @@ pub const PromptAction = union(enum) {
     /// "Mover para pasta…" (servidor em fmenu) e renomear pasta
     folder_move: void,
     folder_rename: void,
+    /// "/de" sem argumento: @membro [texto]
+    server_search: void,
 };
 
 pub const Notice = struct { text: [200]u8 = undefined, len: usize = 0, err: bool = false, at: i64 = 0 };
@@ -353,6 +356,8 @@ pub const App = struct {
     search: search_view.State = .{},
     /// visualizador de imagem (overlay .image_view)
     viewer: imageview.State = .{},
+    /// busca das mensagens de um membro no servidor (overlay .server_search)
+    ssearch: server_search.State = .{},
     friends: friends_view.State = .{},
     account: account_view.State = .{},
     sset: serversettings.State = .{},
@@ -525,6 +530,7 @@ pub const App = struct {
         self.overlay_input.deinit();
         self.comp_arena.deinit();
         search_view.free(self);
+        server_search.free(self);
         account_view.free(self);
         var rit = self.revealed.keyIterator();
         while (rit.next()) |k| g.free(k.*);
@@ -1025,6 +1031,7 @@ pub const App = struct {
         };
         switch (e.kind) {
             .search_results => return search_view.apply(self, e),
+            .server_search_page => return server_search.apply(self, e),
             .sessions_data => return account_view.apply(self, e),
             .discover_data => |d| {
                 const i = @backingInt(d.kind);
@@ -1050,7 +1057,7 @@ pub const App = struct {
         // conta fora da tela: só o que é dela (nada de call, diálogos ou
         // coisas que a pessoa pediu na outra conta e já deixou para trás)
         if (self.bg) switch (e.kind) {
-            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .clipboard_file, .clipboard_text, .bans_data, .invites_data, .profile, .screen_source, .search_results, .sessions_data, .emojis_data => return,
+            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .clipboard_file, .clipboard_text, .bans_data, .invites_data, .profile, .screen_source, .search_results, .server_search_page, .sessions_data, .emojis_data => return,
             else => {},
         };
         switch (e.kind) {
@@ -1628,11 +1635,12 @@ pub const App = struct {
         if (self.selectIfLoaded(id)) return self.endJump();
         const ch = self.sel_channel orelse return self.endJump();
         const cm = self.store.messages.get(ch) orelse return self.endJump();
+        // canal recém-aberto (busca no servidor): espera a primeira página
+        if (cm.loading) return;
         if (!cm.has_more or self.jump_pages >= 20 or cm.list.items.len == 0) {
             self.setNotice("mensagem antiga demais (ou apagada)", .{}, true);
             return self.endJump();
         }
-        if (cm.loading) return;
         self.jump_pages += 1;
         self.setNotice("procurando a mensagem no histórico…", .{}, false);
         self.requestHistory(ch, cm.list.items[0]._id);
@@ -2941,6 +2949,7 @@ pub const App = struct {
     pub fn closeOverlay(self: *App) void {
         if (self.overlay == .audio) audio_settings.close(self);
         if (self.overlay == .search) search_view.free(self);
+        if (self.overlay == .server_search) server_search.free(self);
         if (self.overlay == .account) account_view.free(self);
         self.overlay_input.mask = false;
         if (self.overlay == .editor) {
@@ -3042,6 +3051,7 @@ pub const App = struct {
             .react => self.react(txt),
             .folder_move => foldermenu.onPrompt(self, false, txt),
             .folder_rename => foldermenu.onPrompt(self, true, txt),
+            .server_search => server_search.command(self, txt),
             .status_text => {
                 const pres = if (self.store.me()) |u| (if (u.status) |s| s.presence orelse "Online" else "Online") else "Online";
                 self.setStatus(pres, if (txt.len > 0) txt else null);
@@ -3746,6 +3756,7 @@ pub const App = struct {
             .search => search_view.onKey(self, key),
             .image_view => imageview.onKey(self, key),
             .folder_menu => foldermenu.onKey(self, key),
+            .server_search => server_search.onKey(self, key),
             .account => account_view.onKey(self, key),
             .friends => friends_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
@@ -3819,6 +3830,7 @@ pub const App = struct {
             .screen_share => self.toggleScreenShare(),
             .camera => self.toggleCamera(),
             .folder => foldermenu.command(self, arg),
+            .search_user => server_search.command(self, arg),
             .copy_channel_id => if (self.sel_channel) |ch| {
                 const z = self.fa().dupeSentinel(u8, ch, 0) catch return;
                 _ = c.SDL_SetClipboardText(z.ptr);

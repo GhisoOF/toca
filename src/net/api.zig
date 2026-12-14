@@ -290,6 +290,17 @@ pub const Client = struct {
         return self.json(model.MessagesWithUsers, arena, .POST, try self.url(&b, "/channels/{s}/search", .{channel}), body);
     }
 
+    /// Página de busca por texto, da mais nova para a mais velha (para
+    /// paginar com `before`; a busca do canal usa "Relevance").
+    pub fn searchPage(self: *Client, arena: std.mem.Allocator, channel: []const u8, query: []const u8, before: ?[]const u8) !model.MessagesWithUsers {
+        var b: [1024]u8 = undefined;
+        const body = if (before) |bf|
+            try std.json.Stringify.valueAlloc(arena, .{ .query = query, .limit = 100, .before = bf, .sort = "Latest", .include_users = true }, .{})
+        else
+            try std.json.Stringify.valueAlloc(arena, .{ .query = query, .limit = 100, .sort = "Latest", .include_users = true }, .{});
+        return self.json(model.MessagesWithUsers, arena, .POST, try self.url(&b, "/channels/{s}/search", .{channel}), body);
+    }
+
     pub const Reply = struct { id: []const u8, mention: bool };
 
     pub fn sendMessage(self: *Client, arena: std.mem.Allocator, channel: []const u8, content: []const u8, nonce: []const u8, replies: []const Reply, attachments: []const []const u8) !model.WireMessage {

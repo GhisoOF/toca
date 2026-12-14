@@ -22,8 +22,8 @@ pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_wat
 
 // ================================================================ menu
 
-pub const Item = enum { watch, volume, silence, profile, message, mention, friend, block, copy_id, roles, timeout, untimeout, kick, ban };
-const max_items = 14;
+pub const Item = enum { watch, volume, silence, profile, message, mention, search_msgs, friend, block, copy_id, roles, timeout, untimeout, kick, ban };
+const max_items = std.enums.values(Item).len;
 
 /// Estado do menu aberto (o id fica num buffer fixo: sobrevive a frames).
 pub const Menu = struct {
@@ -82,6 +82,11 @@ fn items(app: *App, uid: []const u8, buf: *[max_items]Item) []const Item {
     }
     buf[n] = .mention;
     n += 1;
+    // mensagens dele(a) no servidor aberto (server_search.zig)
+    if (app.currentServer() != null) {
+        buf[n] = .search_msgs;
+        n += 1;
+    }
     // amizade e bloqueio (bots não têm amigos)
     if (!me) if (app.store.users.get(uid)) |u| {
         if (u.bot == null and !std.mem.eql(u8, u.relationship orelse "", "Blocked") and !std.mem.eql(u8, u.relationship orelse "", "BlockedOther")) {
@@ -139,6 +144,7 @@ fn label(app: *App, it: Item, uid: []const u8) []const u8 {
         .profile => "Ver perfil",
         .message => "Mandar mensagem",
         .mention => "Mencionar",
+        .search_msgs => "Mensagens no servidor",
         .copy_id => "Copiar ID",
         .friend => blk: {
             const r = if (app.store.users.get(uid)) |u| u.relationship orelse "None" else "None";
@@ -244,6 +250,14 @@ fn activate(app: *App, it: Item) void {
         .mention => {
             app.closeOverlay();
             app.mentionUser(uid);
+        },
+        .search_msgs => {
+            app.closeOverlay();
+            const sv = app.currentServer() orelse return;
+            var sb: [32]u8 = undefined;
+            const sid = sb[0..@min(sv._id.len, 32)];
+            @memcpy(sid, sv._id[0..sid.len]);
+            @import("server_search.zig").start(app, sid, uid, "");
         },
         .roles => {
             const sv = app.currentServer() orelse return;

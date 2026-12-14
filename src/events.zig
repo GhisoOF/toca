@@ -118,6 +118,9 @@ pub const Kind = union(enum) {
     sessions_data: []const @import("net/api.zig").Client.SessionInfo,
     /// resultado de /channels/{id}/search (busca ou fixadas)
     search_results: struct { channel: []const u8, query: []const u8, pinned: bool, data: model.MessagesWithUsers },
+    /// uma página da busca por autor no servidor (server_search.zig): só as
+    /// mensagens dele; `next` = cursor da próxima página (null = acabou o canal)
+    server_search_page: struct { token: u32, channel: []const u8, data: model.MessagesWithUsers, scanned: u32, next: ?[]const u8, failed: bool = false },
     // ---- Discover / convites (net/discover.zig)
     discover_data: struct {
         kind: discover.Kind,
