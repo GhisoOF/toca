@@ -6,6 +6,7 @@ test {
     _ = @import("theme/presets.zig");
     _ = @import("theme/library.zig");
     _ = @import("util/paths.zig");
+    _ = @import("clipboard.zig");
     _ = @import("util/deep.zig");
     _ = @import("util/queue.zig");
     _ = @import("util/sys.zig");

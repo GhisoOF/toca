@@ -127,8 +127,12 @@ pub const Kind = union(enum) {
     invite_preview: discover.InvitePreview,
     invite_joined: struct { server_id: ?[]const u8, name: []const u8 },
     bot_preview: discover.PublicBot,
-    /// PNG lido da área de transferência (Ctrl+V sem texto / Ctrl+Shift+V)
+    /// imagem lida da área de transferência (Ctrl+V; clipboard.zig)
     clipboard_image: struct { data: []const u8, name: []const u8 },
+    /// Ctrl+V com um arquivo copiado (text/uri-list): caminho local
+    clipboard_file: []const u8,
+    /// Ctrl+V sem imagem nem arquivo: cola o texto (o SDL lê)
+    clipboard_text: void,
     notice: struct { text: []const u8, err: bool },
 
     // ---- voz

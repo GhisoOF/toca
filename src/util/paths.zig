@@ -88,6 +88,50 @@ pub fn expandUser(gpa: std.mem.Allocator, home: []const u8, p: []const u8) ![]u8
     return gpa.dupe(u8, t);
 }
 
+/// Limpa o que foi digitado/colado no prompt de anexo. O prompt já vem com
+/// "~/"; colar um caminho absoluto ou uma URI depois dele dava "~//home/…" e
+/// "não existe". Também tira aspas em volta ('…' ou "…", como gerenciadores de
+/// arquivos e terminais copiam) e desfaz "\ " escapado do shell. Alocado em `gpa`.
+pub fn cleanTyped(gpa: std.mem.Allocator, s: []const u8) ![]u8 {
+    var t = std.mem.trim(u8, s, " \t\r\n");
+    if (std.mem.startsWith(u8, t, "~/")) {
+        const rest = std.mem.trimStart(u8, t[2..], " ");
+        if (rest.len > 0 and (rest[0] == '/' or rest[0] == '\'' or rest[0] == '"' or std.mem.startsWith(u8, rest, "file:") or std.mem.startsWith(u8, rest, "~/")))
+            t = rest;
+    }
+    if (t.len >= 2 and (t[0] == '\'' or t[0] == '"') and t[t.len - 1] == t[0])
+        return gpa.dupe(u8, t[1 .. t.len - 1]);
+    if (std.mem.findScalar(u8, t, '\\') == null) return gpa.dupe(u8, t);
+    const out = try gpa.alloc(u8, t.len);
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < t.len) : (i += 1) {
+        if (t[i] == '\\' and i + 1 < t.len) i += 1;
+        out[n] = t[i];
+        n += 1;
+    }
+    return gpa.realloc(out, n);
+}
+
+test "cleanTyped" {
+    const a = std.testing.allocator;
+    const cases = .{
+        .{ "~//home/eu/a.png", "/home/eu/a.png" },
+        .{ "~/file:///tmp/a%20b.png", "file:///tmp/a%20b.png" },
+        .{ "~/'/tmp/foto 1.png'", "/tmp/foto 1.png" },
+        .{ "\"/tmp/x y.jpg\"", "/tmp/x y.jpg" },
+        .{ "/tmp/foto\\ 1.png", "/tmp/foto 1.png" },
+        .{ "~/Imagens/a.png", "~/Imagens/a.png" },
+        .{ "~/~/Imagens/a.png", "~/Imagens/a.png" },
+        .{ "  ~/a.png\n", "~/a.png" },
+    };
+    inline for (cases) |cs| {
+        const r = try cleanTyped(a, cs[0]);
+        defer a.free(r);
+        try std.testing.expectEqualStrings(cs[1], r);
+    }
+}
+
 /// "file:///a%20b.png" (ou "file://localhost/…") → "/a b.png", decodificado em
 /// `gpa`. Outro esquema → null; texto sem "file:" volta como veio. Serve para
 /// o que vem de arrastar/colar, que às vezes chega como URI em vez de caminho.

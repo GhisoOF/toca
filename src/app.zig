@@ -8,6 +8,7 @@ const Library = @import("theme/library.zig").Library;
 const presets = @import("theme/presets.zig");
 const Color = @import("theme/color.zig").Color;
 const paths_mod = @import("util/paths.zig");
+const clipboard = @import("clipboard.zig");
 const Queue = @import("util/queue.zig").Queue;
 const sys = @import("util/sys.zig");
 const crash = @import("util/crash.zig");
@@ -1036,7 +1037,7 @@ pub const App = struct {
         // conta fora da tela: só o que é dela (nada de call, diálogos ou
         // coisas que a pessoa pediu na outra conta e já deixou para trás)
         if (self.bg) switch (e.kind) {
-            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .bans_data, .invites_data, .profile, .screen_source, .search_results, .sessions_data, .emojis_data => return,
+            .voice_token, .voice_status, .voice_failed, .voice_video, .voice_speaking, .invite_preview, .bot_preview, .dm_opened, .clipboard_image, .clipboard_file, .clipboard_text, .bans_data, .invites_data, .profile, .screen_source, .search_results, .sessions_data, .emojis_data => return,
             else => {},
         };
         switch (e.kind) {
@@ -1223,6 +1224,8 @@ pub const App = struct {
                 const copy = self.gpa.dupe(u8, ci.data) catch return;
                 self.stageBytes(ci.name, copy);
             },
+            .clipboard_file => |p| self.attachFile(p),
+            .clipboard_text => if (self.screen == .main and self.overlay == .none and self.mode == .insert) self.paste(&self.input),
             .upload_progress => |up| if (std.mem.eql(u8, up.nonce, self.upload_nonce[0..self.upload_nonce_len])) {
                 const pct = if (up.total > 0) up.sent * 100 / up.total else 0;
                 var sb: [32]u8 = undefined;
@@ -2036,6 +2039,13 @@ pub const App = struct {
         return true;
     }
 
+    /// Prompt e `/anexar`: o digitado passa por paths.cleanTyped ("~/" do
+    /// prompt antes de caminho absoluto, aspas, "\\ ").
+    fn attachTyped(self: *App, raw: []const u8) void {
+        const t = paths_mod.cleanTyped(self.fa(), raw) catch return self.badPathNotice(raw);
+        self.attachFile(t);
+    }
+
     /// Prompt / `/anexar` / arrastar: lê o arquivo (até 20 MB) e pede confirmação.
     pub fn attachFile(self: *App, raw_path: []const u8) void {
         std.log.debug("anexar: {d} bytes recebidos", .{raw_path.len});
@@ -2054,6 +2064,16 @@ pub const App = struct {
             return;
         };
         self.stageBytes(std.fs.path.basename(path), data);
+    }
+
+    /// Arquivo solto na janela: anexa no canal aberto. Com o prompt de anexo
+    /// aberto, ele é fechado; com outra janela por cima, só avisa (antes o
+    /// arquivo era ignorado em silêncio).
+    fn onDrop(self: *App, path: []const u8) void {
+        if (self.screen != .main) return;
+        if (self.overlay == .prompt and self.prompt != null and self.prompt.? == .attach_file) self.closeOverlay();
+        if (self.overlay != .none) return self.setNotice("feche a janela aberta (Esc) para anexar o arquivo", .{}, true);
+        self.attachFile(path);
     }
 
     /// "caminho inválido" mostrando o que chegou (higienizado e cortado), para
@@ -2143,13 +2163,11 @@ pub const App = struct {
         self.setNotice("enviando {s}…", .{st.name}, false);
     }
 
-    /// Ctrl+V sem texto na área de transferência / Ctrl+Shift+V: imagem.
-    fn pasteImage(self: *App) void {
-        if (self.sel_channel == null) return;
-        const j = self.worker.newJob() catch return;
-        j.kind = .{ .clipboard_image = .{ .wayland = self.env.get("WAYLAND_DISPLAY") != null } };
-        self.worker.submit(j);
-        self.setNotice("lendo imagem da área de transferência…", .{}, false);
+    /// Ctrl+V: a thread de clipboard.zig olha os tipos e devolve imagem,
+    /// arquivo copiado ou "cola o texto" (evento clipboard_*).
+    fn pasteSmart(self: *App) void {
+        if (self.sel_channel == null) return self.paste(&self.input);
+        clipboard.pasteAsync(self.gpa, self.sink(), self.env.get("WAYLAND_DISPLAY") != null) catch self.paste(&self.input);
     }
 
     /// Tab no prompt de anexo: completa o caminho (como num shell).
@@ -2985,7 +3003,7 @@ pub const App = struct {
         self.overlay = .none;
         self.overlay_input.wipe();
         switch (action) {
-            .attach_file => if (txt.len > 0) self.attachFile(txt),
+            .attach_file => if (txt.len > 0) self.attachTyped(txt),
             .invite_code => self.previewInvite(txt),
             .search => search_view.start(self, txt, false),
             .add_friend => if (txt.len > 0) self.relate(.request, txt, ""),
@@ -3085,7 +3103,15 @@ pub const App = struct {
                 // arrastar e soltar um arquivo na janela: confirmação de envio
                 const f = e.drop.file orelse return;
                 defer c.SDL_free(f);
-                if (self.screen == .main and self.overlay == .none) self.attachFile(std.mem.span(f));
+                self.onDrop(std.mem.span(f));
+                self.dirty = true;
+            },
+            c.SDL_DROPTEXT => {
+                // alguns gerenciadores mandam a URI como texto (file:///…)
+                const f = e.drop.file orelse return;
+                defer c.SDL_free(f);
+                const s = std.mem.span(f);
+                if (clipboard.firstFile(self.fa(), s) catch null) |p| self.onDrop(p) else if (self.screen == .main and self.overlay == .none) self.input.insert(s);
                 self.dirty = true;
             },
             c.SDL_KEYUP => self.pttEvent(e.key.keysym.sym, false, false),
@@ -3558,7 +3584,8 @@ pub const App = struct {
                 c.SDLK_e => in.end(),
                 c.SDLK_u => in.killToStart(),
                 c.SDLK_w => in.killWord(),
-                c.SDLK_v => if (shift or c.SDL_HasClipboardText() == c.SDL_FALSE) self.pasteImage() else self.paste(in),
+                // Ctrl+Shift+V: só texto; Ctrl+V: imagem/arquivo copiado/texto
+                c.SDLK_v => if (shift) self.paste(in) else self.pasteSmart(),
                 c.SDLK_l => {
                     self.wipeInput();
                     self.cancelReplyEdit();
@@ -3735,7 +3762,7 @@ pub const App = struct {
                 const pres = if (self.store.me()) |u| (if (u.status) |st| st.presence orelse "Online" else "Online") else "Online";
                 self.setStatus(pres, arg);
             } else self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
-            .attach => if (arg.len > 0) self.attachFile(arg) else self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            .attach => if (arg.len > 0) self.attachTyped(arg) else self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
             .discover => self.openDiscover(),
             .invite => if (arg.len > 0) self.previewInvite(arg) else self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", ""),
             .discover_web => sys.openUrl("https://stt.gg/discover") catch |err| self.setNotice("não abriu: {s}", .{@errorName(err)}, true),

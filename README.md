@@ -63,8 +63,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
   (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção
   mantida) e emojis do servidor — decodificados num processo isolado (ver Segurança)
-- **enviar arquivos**: `Ctrl+O` (com `Tab` completando o caminho), arrastar para a janela
-  ou colar uma imagem (`wl-paste` no Wayland, `xclip` no X11); antes de enviar aparece
+- **enviar arquivos**: `Ctrl+O` (com `Tab` completando o caminho; aceita caminho absoluto,
+  `file://` e aspas colados depois do `~/`), arrastar para a janela ou `Ctrl+V` com uma
+  imagem (PNG, JPEG, WebP, GIF) ou um arquivo copiado no gerenciador de arquivos
+  (`wl-paste` no Wayland, `xclip` no X11); antes de enviar aparece
   uma confirmação com nome, tamanho e prévia, e a barra de status mostra o progresso
 
 **Voz** (LiveKit, o mesmo backend do Stoat)
@@ -255,7 +257,8 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | NORMAL: `s`, `u` | revelar/esconder spoiler, ir até a mensagem respondida (busca no histórico) |
 | `Ctrl+O` ou `/anexar caminho` | enviar arquivo (`Tab` completa o caminho) |
 | arrastar um arquivo para a janela | enviar arquivo |
-| `Ctrl+V` sem texto copiado / `Ctrl+Shift+V` | colar imagem da área de transferência |
+| `Ctrl+V` | colar: imagem ou arquivo copiado vira anexo; senão, texto |
+| `Ctrl+Shift+V` | colar só o texto |
 | `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
 | `Ctrl+M`/`Alt+M`, `Alt+D` | mutar, ensurdecer |
 | `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |

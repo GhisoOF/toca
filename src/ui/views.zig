@@ -2478,7 +2478,7 @@ fn drawHelp(app: *App) void {
         .{ "m / botão direito", "menu da mensagem (mostra a tecla de cada ação)" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "Ctrl+O  /anexar", "enviar arquivo (Tab completa o caminho)" },
-        .{ "Ctrl+V / Ctrl+Shift+V", "colar texto / imagem (ou arraste um arquivo)" },
+        .{ "Ctrl+V / Ctrl+Shift+V", "colar imagem/arquivo (ou texto) / só texto" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
         .{ "Enter (tela da call)", "menu do participante escolhido" },

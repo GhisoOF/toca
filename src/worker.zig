@@ -22,8 +22,6 @@ pub const Job = struct {
         members: struct { server: []const u8, online_only: bool },
         /// `file`: caminho a ler; `data`+`filename`: bytes já em memória (colados/confirmados)
         send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, data: ?[]const u8 = null, filename: ?[]const u8 = null },
-        /// lê uma imagem da área de transferência (wl-paste no Wayland, xclip no X11)
-        clipboard_image: struct { wayland: bool },
         member: struct { server: []const u8, user: []const u8, want_user: bool = false },
         profile: []const u8,
         sync_unreads: void,
@@ -667,19 +665,6 @@ pub const Worker = struct {
                 const bio = if (p.content) |c2| try a.dupe(u8, c2[0..@min(c2.len, 4000)]) else null;
                 e.kind = .{ .profile = .{ .user = try a.dupe(u8, uid), .bio = bio } };
             },
-            .clipboard_image => |x| {
-                const data = clipboardImage(self.gpa, x.wayland) catch |err| {
-                    self.notice(switch (err) {
-                        error.NoImage => "a área de transferência não tem imagem",
-                        error.SpawnFailed => if (x.wayland) "precisa do wl-paste (gui-apps/wl-clipboard)" else "precisa do xclip (x11-misc/xclip)",
-                        error.TooLarge => "imagem da área de transferência grande demais (máx. 20 MB)",
-                        else => "não consegui ler a área de transferência",
-                    }, "", true);
-                    return;
-                };
-                defer self.gpa.free(data);
-                e.kind = .{ .clipboard_image = .{ .data = try a.dupe(u8, data), .name = try a.dupe(u8, "colado.png") } };
-            },
             .join_call => |x| {
                 const node = @import("voice/nodes.zig").pickFastest(self.io, x.nodes);
                 const tok = api.joinCall(a, x.channel, node) catch |err| {
@@ -770,29 +755,6 @@ const UploadProgress = struct {
         self.worker.sink.post(e);
     }
 };
-
-pub const max_clipboard = 20 * 1024 * 1024;
-
-/// PNG da área de transferência via argv direto (sem shell), com limite.
-fn clipboardImage(gpa: std.mem.Allocator, wayland: bool) ![]u8 {
-    const sys = @import("util/sys.zig");
-    const types = if (wayland)
-        sys.captureOutput(gpa, &.{ "wl-paste", "--list-types" }, 64 * 1024, 3000)
-    else
-        sys.captureOutput(gpa, &.{ "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o" }, 64 * 1024, 3000);
-    const t = types catch |e| return if (e == error.CommandFailed) error.NoImage else e;
-    defer gpa.free(t);
-    if (std.mem.find(u8, t, "image/png") == null) return error.NoImage;
-    const data = if (wayland)
-        try sys.captureOutput(gpa, &.{ "wl-paste", "--no-newline", "--type", "image/png" }, max_clipboard, 5000)
-    else
-        try sys.captureOutput(gpa, &.{ "xclip", "-selection", "clipboard", "-t", "image/png", "-o" }, max_clipboard, 5000);
-    if (data.len < 8 or !std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n")) {
-        gpa.free(data);
-        return error.NoImage;
-    }
-    return data;
-}
 
 fn failText(a: std.mem.Allocator, err: anyerror) ![]const u8 {
     const detail = api_mod.Client.lastError();
