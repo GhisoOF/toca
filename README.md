@@ -67,8 +67,9 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   `file://` e aspas colados depois do `~/`), arrastar para a janela ou `Ctrl+V` com uma
   imagem (PNG, JPEG, WebP, GIF) ou um arquivo copiado no gerenciador de arquivos
   (`wl-paste` no Wayland, `xclip` no X11); o arquivo fica **anexado acima do campo**
-  (prévia, nome, tamanho e ✕), você escreve o texto e o `Enter` envia os dois juntos;
-  `Backspace` com o campo vazio (ou o ✕) tira o anexo; a barra de status mostra o progresso
+  (prévia, nome, tamanho e ✕); dá para juntar **até 5 anexos** (o limite do Stoat), você
+  escreve o texto e o `Enter` envia tudo numa mensagem só; `Backspace` com o campo vazio
+  tira o último anexo e o ✕ tira aquele; a barra de status mostra o progresso
 - **selecionar texto**: arraste com o mouse sobre as mensagens (pode passar de uma
   mensagem para outra; na borda do chat ele rola). Ao soltar, o trecho vai para a área de
   transferência e para a seleção do botão do meio; linhas quebradas pela largura da janela
@@ -270,7 +271,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | NORMAL: `s`, `u` | revelar/esconder spoiler, ir até a mensagem respondida (busca no histórico) |
 | `Ctrl+O` ou `/anexar caminho` | anexar arquivo (`Tab` completa o caminho); `Enter` envia com o texto do campo |
 | arrastar um arquivo para a janela | anexar arquivo |
-| `Backspace` com o campo vazio | tirar o anexo |
+| `Backspace` com o campo vazio | tirar o último anexo (até 5 por mensagem) |
 | arrastar o mouse sobre as mensagens | selecionar e copiar texto (`Ctrl+C`/`y` copiam de novo) |
 | `Ctrl+V` | colar: imagem ou arquivo copiado vira anexo; senão, texto |
 | `Ctrl+Shift+V` | colar só o texto |

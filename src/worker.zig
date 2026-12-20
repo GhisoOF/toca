@@ -21,7 +21,8 @@ pub const Job = struct {
         history: struct { channel: []const u8, before: ?[]const u8 },
         members: struct { server: []const u8, online_only: bool },
         /// `file`: caminho a ler; `data`+`filename`: bytes já em memória (colados/confirmados)
-        send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, data: ?[]const u8 = null, filename: ?[]const u8 = null },
+        /// `uploads`: anexos já lidos (até 5); `file`: caminho a ler aqui
+        send: struct { channel: []const u8, content: []const u8, nonce: []const u8, reply: ?api_mod.Client.Reply, file: ?[]const u8, uploads: []const Upload = &.{} },
         member: struct { server: []const u8, user: []const u8, want_user: bool = false },
         profile: []const u8,
         sync_unreads: void,
@@ -445,20 +446,26 @@ pub const Worker = struct {
             },
             .members => |m| e.kind = .{ .members = .{ .server = try a.dupe(u8, m.server), .data = try api.fetchMembers(a, m.server, m.online_only) } },
             .send => |s| {
-                var attach: [1][]const u8 = undefined;
+                var attach: [max_attachments][]const u8 = undefined;
                 var na: usize = 0;
-                if (s.data) |bytes| {
+                if (s.uploads.len > 0) {
                     if (self.autumn.len == 0) return error.UploadUnavailable;
-                    var prog: UploadProgress = .{ .worker = self, .nonce = s.nonce };
+                    // progresso somado de todos os arquivos
+                    var grand: u64 = 0;
+                    for (s.uploads) |u| grand += u.data.len;
+                    var prog: UploadProgress = .{ .worker = self, .nonce = s.nonce, .grand = grand };
                     api.progress = .{ .ctx = &prog, .f = UploadProgress.cb };
                     defer api.progress = null;
-                    attach[0] = api.upload(a, self.autumn, s.filename orelse "arquivo", bytes) catch |err| {
-                        e.kind = .{ .send_failed = .{ .channel = try a.dupe(u8, s.channel), .nonce = try a.dupe(u8, s.nonce), .reason = try failText(a, err) } };
-                        posted = true;
-                        self.sink.post(e);
-                        return;
-                    };
-                    na = 1;
+                    for (s.uploads[0..@min(s.uploads.len, max_attachments)]) |u| {
+                        attach[na] = api.upload(a, self.autumn, u.name, u.data) catch |err| {
+                            e.kind = .{ .send_failed = .{ .channel = try a.dupe(u8, s.channel), .nonce = try a.dupe(u8, s.nonce), .reason = try failText(a, err) } };
+                            posted = true;
+                            self.sink.post(e);
+                            return;
+                        };
+                        na += 1;
+                        prog.base += u.data.len;
+                    }
                 } else if (s.file) |path| {
                     if (self.autumn.len == 0) return error.UploadUnavailable;
                     const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(20 * 1024 * 1024)) catch |err| {
@@ -777,14 +784,25 @@ pub fn fetchDiscover(self: *Worker, a: std.mem.Allocator, k: discover.Kind) !ev.
 }
 
 /// Progresso do upload → evento (no máximo a cada 5%).
+/// Anexo já lido pelo App (bytes e nome higienizado).
+pub const Upload = struct { name: []const u8, data: []const u8 };
+/// anexos por mensagem (`message_attachments` do backend)
+pub const max_attachments = 5;
+
 const UploadProgress = struct {
     worker: *Worker,
     nonce: []const u8,
     last_pct: u32 = 0,
-    fn cb(ctx: *anyopaque, sent: usize, total: usize) void {
+    /// vários arquivos: bytes dos já enviados e soma de todos (0 = só este)
+    base: u64 = 0,
+    grand: u64 = 0,
+    fn cb(ctx: *anyopaque, sent_one: usize, total_one: usize) void {
         const self: *UploadProgress = @ptrCast(@alignCast(ctx));
-        if (total == 0) return;
-        const pct: u32 = @intCast(sent * 100 / total);
+        if (total_one == 0) return;
+        // o total do multipart é um pouco maior que os bytes do arquivo
+        const sent: u64 = self.base + sent_one;
+        const total: u64 = @max(self.base + total_one, self.grand);
+        const pct: u32 = @intCast(@min(100, sent * 100 / total));
         if (pct < self.last_pct + 5 and sent < total) return;
         self.last_pct = pct;
         const e = ev.Event.create(self.worker.gpa) catch return;

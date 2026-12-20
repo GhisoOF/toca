@@ -40,6 +40,7 @@ const capture = @import("capture/capture.zig");
 const ev = @import("events.zig");
 const Store = @import("store.zig").Store;
 const Worker = @import("worker.zig").Worker;
+const worker_mod = @import("worker.zig");
 const Bonfire = @import("net/bonfire.zig").Bonfire;
 const Sink = @import("net/bonfire.zig").Sink;
 const grid_mod = @import("ui/grid.zig");
@@ -106,8 +107,8 @@ pub const HitAction = union(enum) {
     image: struct { msg: usize, n: u16 },
     /// pasta de servidores (índice em store.sidebar.folders): recolhe/expande
     folder: usize,
-    /// "✕" do anexo pendente acima do campo: tira o anexo
-    unstage: void,
+    /// "✕" de um anexo pendente acima do campo: tira esse anexo
+    unstage: usize,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
@@ -142,6 +143,8 @@ pub const Staged = struct {
 
 /// limite de upload (o Autumn do stoat.chat aceita 20 MB em anexos)
 pub const max_upload = 20 * 1024 * 1024;
+/// anexos por mensagem (`message_attachments` do Revolt.toml do backend)
+pub const max_attachments = worker_mod.max_attachments;
 
 pub const PromptAction = union(enum) {
     attach_file: void,
@@ -325,7 +328,8 @@ pub const App = struct {
     overlay_input: Input,
     overlay_sel: usize = 0,
     confirm: ?ConfirmAction = null,
-    staged: ?Staged = null,
+    /// anexos pendentes acima do campo (todos do mesmo canal)
+    staged: std.ArrayList(Staged) = .empty,
     /// upload em andamento (para o progresso na barra de status)
     upload_nonce: [32]u8 = undefined,
     upload_nonce_len: usize = 0,
@@ -528,6 +532,8 @@ pub const App = struct {
         // para todas as contas (Bonfire, workers) e libera os stores
         accounts.destroyAll(self);
         self.notifier.deinit();
+        self.dropStaged();
+        self.staged.deinit(g);
         self.media.deinit(); // antes do renderer: destrói texturas
         while (self.events.tryPop()) |e| e.destroy(g);
         self.events.deinit();
@@ -1823,7 +1829,7 @@ pub const App = struct {
             const rest = std.mem.trim(u8, text[6..], " ");
             text = std.fmt.allocPrint(tmp.allocator(), "{s}{s}¯\\_(ツ)_/¯", .{ rest, if (rest.len > 0) " " else "" }) catch return;
         }
-        const with_file = self.editing == null and self.stagedHere() != null;
+        const with_file = self.editing == null and self.stagedHere().len > 0;
         if (text.len == 0 and !with_file) return;
         if (self.editing) |id| {
             if (text.len == 0) return;
@@ -2138,7 +2144,12 @@ pub const App = struct {
             self.gpa.free(data);
             return self.setNotice("arquivo vazio ou maior que 20 MB", .{}, true);
         }
-        self.dropStaged();
+        // anexos de outro canal ficam para trás; acima do limite, recusa
+        if (self.staged.items.len > 0 and !std.mem.eql(u8, self.staged.items[0].channel, ch_id)) self.dropStaged();
+        if (self.staged.items.len >= max_attachments) {
+            self.gpa.free(data);
+            return self.setNotice("no máximo {d} anexos por mensagem", .{max_attachments}, true);
+        }
         // nome sem controle/bidi (aparece na tela e no multipart)
         var nb: [64]u8 = undefined;
         var n: usize = 0;
@@ -2162,53 +2173,73 @@ pub const App = struct {
         var r: [6]u8 = undefined;
         self.io.random(&r);
         _ = std.fmt.bufPrint(st.id[0..12], "{x}", .{r}) catch {};
+        self.staged.append(self.gpa, st) catch {
+            self.gpa.free(st.name);
+            self.gpa.free(st.data);
+            self.gpa.free(st.channel);
+            return;
+        };
         if (st.image) self.media.previewLocal(st.idSlice(), data);
-        self.staged = st;
         var sb: [32]u8 = undefined;
         if (self.screen == .main and self.overlay == .none) self.focusInput();
-        self.setNotice("{s} ({s}) anexado — escreva o texto e Enter envia", .{ st.name, sys.fmtSize(&sb, data.len) }, false);
+        self.setNotice("{s} ({s}) anexado ({d}/{d}) — escreva o texto e Enter envia", .{ st.name, sys.fmtSize(&sb, data.len), self.staged.items.len, max_attachments }, false);
     }
 
-    /// Anexo pendente do canal aberto (o anexo é de um canal só).
-    pub fn stagedHere(self: *App) ?*Staged {
-        const st = if (self.staged) |*s| s else return null;
-        const ch = self.sel_channel orelse return null;
-        return if (std.mem.eql(u8, st.channel, ch)) st else null;
+    /// Anexos pendentes do canal aberto (vazio se forem de outro canal).
+    pub fn stagedHere(self: *App) []Staged {
+        const items = self.staged.items;
+        const ch = self.sel_channel orelse return &.{};
+        if (items.len == 0 or !std.mem.eql(u8, items[0].channel, ch)) return &.{};
+        return items;
     }
 
-    /// Tira o anexo pendente (✕, Backspace com o campo vazio, Ctrl+L).
-    pub fn unstage(self: *App) void {
-        const st = self.stagedHere() orelse return;
+    /// Tira um anexo pendente: `idx` (✕) ou o último (Backspace com o campo vazio).
+    pub fn unstage(self: *App, idx: ?usize) void {
+        const here = self.stagedHere();
+        if (here.len == 0) return;
+        const i = @min(idx orelse here.len - 1, here.len - 1);
+        const st = self.staged.orderedRemove(i);
         self.setNotice("anexo {s} removido", .{st.name}, false);
-        self.dropStaged();
+        freeStaged(self.gpa, st);
+    }
+
+    fn freeStaged(gpa: std.mem.Allocator, st: Staged) void {
+        gpa.free(st.name);
+        gpa.free(st.data);
+        gpa.free(st.channel);
     }
 
     fn dropStaged(self: *App) void {
-        const st = self.staged orelse return;
-        self.gpa.free(st.name);
-        self.gpa.free(st.data);
-        self.gpa.free(st.channel);
-        self.staged = null;
+        for (self.staged.items) |st| freeStaged(self.gpa, st);
+        self.staged.clearRetainingCapacity();
     }
 
     /// Enter com anexo pendente: mensagem pendente + upload no worker (com
     /// progresso). `caption` é o texto do campo (pode ser vazio).
     fn sendStaged(self: *App, caption: []const u8) void {
-        const st = self.staged orelse return;
+        const list = self.stagedHere();
+        if (list.len == 0) return;
         defer self.dropStaged();
+        const st = list[0];
         var nb: [32]u8 = undefined;
         const nonce = self.newNonce(&nb);
-        self.store.insertMessage(.{ ._id = nonce, .channel = st.channel, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = &.{.{ ._id = "", .filename = st.name }} }) catch {};
+        var pend: [max_attachments]model.File = undefined;
+        for (list[0..@min(list.len, max_attachments)], 0..) |x, i| pend[i] = .{ ._id = "", .filename = x.name };
+        self.store.insertMessage(.{ ._id = nonce, .channel = st.channel, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = pend[0..@min(list.len, max_attachments)] }) catch {};
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
+        const ups = a.alloc(worker_mod.Upload, @min(list.len, max_attachments)) catch return;
+        for (ups, list[0..ups.len]) |*u, x| u.* = .{
+            .name = a.dupe(u8, x.name) catch return,
+            .data = a.dupe(u8, x.data) catch return,
+        };
         j.kind = .{ .send = .{
             .channel = a.dupe(u8, st.channel) catch return,
             .content = a.dupe(u8, caption) catch return,
             .nonce = a.dupe(u8, nonce) catch return,
             .reply = if (self.reply_to) |r| .{ .id = a.dupe(u8, r) catch return, .mention = self.reply_mention } else null,
             .file = null,
-            .data = a.dupe(u8, st.data) catch return,
-            .filename = a.dupe(u8, st.name) catch return,
+            .uploads = ups,
         } };
         self.worker.submit(j);
         self.wipeInput();
@@ -2218,9 +2249,11 @@ pub const App = struct {
         self.msg_sel = null;
         self.upload_nonce_len = @min(nonce.len, self.upload_nonce.len);
         @memcpy(self.upload_nonce[0..self.upload_nonce_len], nonce[0..self.upload_nonce_len]);
-        self.upload_name_len = @min(st.name.len, self.upload_name.len);
-        @memcpy(self.upload_name[0..self.upload_name_len], st.name[0..self.upload_name_len]);
-        self.setNotice("enviando {s}…", .{st.name}, false);
+        // várias: "foto.png +2" na barra de progresso
+        const label = if (ups.len > 1) std.fmt.allocPrint(self.fa(), "{s} +{d}", .{ st.name, ups.len - 1 }) catch st.name else st.name;
+        self.upload_name_len = @min(label.len, self.upload_name.len);
+        @memcpy(self.upload_name[0..self.upload_name_len], label[0..self.upload_name_len]);
+        self.setNotice("enviando {s}…", .{label}, false);
     }
 
     /// Ctrl+V: a thread de clipboard.zig olha os tipos e devolve imagem,
@@ -3399,7 +3432,7 @@ pub const App = struct {
                 self.acceptCompletion(i, true);
             },
             .voice_toggle => self.toggleVoiceHere(),
-            .unstage => self.unstage(),
+            .unstage => |i| self.unstage(i),
             .member => |uid| {
                 if (right) return callview.open(self, uid, cell.x, cell.y + 1);
                 if (clicks >= 2 and !std.mem.eql(u8, uid, self.store.self_id)) {
@@ -3745,7 +3778,7 @@ pub const App = struct {
                 if (shift) in.insert("\n") else self.sendInput();
             },
             // campo vazio: Backspace tira o anexo pendente
-            c.SDLK_BACKSPACE => if (in.isEmpty() and self.stagedHere() != null) self.unstage() else if (ctrl) in.killWord() else in.backspace(),
+            c.SDLK_BACKSPACE => if (in.isEmpty() and self.stagedHere().len > 0) self.unstage(null) else if (ctrl) in.killWord() else in.backspace(),
             c.SDLK_DELETE => in.delete(),
             c.SDLK_LEFT => if (ctrl) in.wordLeft() else in.left(),
             c.SDLK_RIGHT => if (ctrl) in.wordRight() else in.right(),
@@ -3762,7 +3795,7 @@ pub const App = struct {
                 c.SDLK_l => {
                     self.wipeInput();
                     self.cancelReplyEdit();
-                    self.unstage();
+                    if (self.stagedHere().len > 0) self.dropStaged();
                 },
                 else => {},
             },

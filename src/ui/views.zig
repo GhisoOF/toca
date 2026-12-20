@@ -1435,8 +1435,11 @@ fn drawChat(app: *App, r: Rect) void {
     var extra: i32 = 0;
     if (app.reply_to != null or app.editing != null) extra = 1;
     // anexo pendente: linha (arquivo) ou bloco com a prévia (imagem)
-    const staged = if (app.editing == null) app.stagedHere() else null;
-    const st_rows: i32 = if (staged) |st| (if (st.image and inner.h >= 16) staged_img_rows else 1) else 0;
+    const staged: []const appm.Staged = if (app.editing == null) app.stagedHere() else &.{};
+    const any_img = for (staged) |st| {
+        if (st.image) break true;
+    } else false;
+    const st_rows: i32 = if (staged.len == 0) 0 else if (any_img and inner.h >= 18) staged_img_rows else 2;
     var bottom = inner.takeBottom(in_rows + extra + st_rows + 1);
     const typing_row = bottom.takeTop(1);
     // separador
@@ -1452,7 +1455,7 @@ fn drawChat(app: *App, r: Rect) void {
             _ = g.text(er.x, er.y, std.fmt.allocPrint(a, "{s} respondendo a {s}{s} — Esc cancela", .{ t.glyph(.reply), who, if (app.reply_mention) " (com menção)" else "" }) catch "", .{ .fg = t.get(.accent) });
         }
     }
-    if (staged) |st| drawStaged(app, bottom.takeTop(st_rows), st);
+    if (staged.len > 0) drawStaged(app, bottom.takeTop(st_rows), staged);
     const insert = app.mode == .insert and app.focus == .input;
     const in_bg = t.tuiColor(.input_bg);
     g.fill(bottom, in_bg);
@@ -1474,52 +1477,57 @@ fn drawChat(app: *App, r: Rect) void {
     drawCompletion(app, inner, typing_row.y);
 }
 
-const staged_img_rows: i32 = 6;
+const staged_img_rows: i32 = 7;
 
-/// Anexo pendente acima do campo: prévia (imagem, decodificada no processo
-/// isolado), nome, tamanho e o "✕" que tira o anexo.
-fn drawStaged(app: *App, r: Rect, st: *const appm.Staged) void {
+/// Anexos pendentes acima do campo, lado a lado: prévia (imagem,
+/// decodificada no processo isolado), nome, tamanho e o "✕" de cada um.
+fn drawStaged(app: *App, r: Rect, list: []const appm.Staged) void {
     const g = &app.grid;
     const t = &app.theme;
     const a = app.fa();
-    var x = r.x;
-    if (st.image and r.h > 1) {
-        var kb: [64]u8 = undefined;
-        const k = std.fmt.bufPrint(&kb, "local-{s}", .{st.idSlice()}) catch "";
-        const max_w = @min(24, @divTrunc(r.w, 3));
-        switch (app.media.lookupKey(k)) {
-            .ready => |im| {
-                const cells = media.attachmentCells(im.w, im.h, app.font.cell_w, app.font.cell_h, r.h, max_w);
-                var row: i32 = 0;
-                while (row < cells.rows) : (row += 1) g.image(.{
-                    .key = im.key,
-                    .rect = .{ .x = r.x, .y = r.y + row, .w = cells.cols, .h = 1 },
-                    .band = @intCast(row),
-                    .bands = @intCast(cells.rows),
-                    .total_w = cells.cols,
-                });
-                x += cells.cols + 2;
-            },
-            .loading => {
-                _ = g.text(r.x, r.y, "gerando prévia…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
-                x += 17;
-            },
-            .failed => |why| {
-                _ = g.text(r.x, r.y, std.fmt.allocPrint(a, "sem prévia: {s}", .{why}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = max_w });
-                x += max_w + 2;
-            },
-            else => {},
+    const n: i32 = @intCast(list.len);
+    const tw = std.math.clamp(@divTrunc(r.w, @max(n, 1)) - 1, 14, 28);
+    // com prévia: miniatura em cima, nome embaixo; sem: só a linha dos nomes
+    const thumb_h = r.h - 2;
+    const name_y = r.y + @max(0, thumb_h);
+    for (list, 0..) |st, i| {
+        const x = r.x + @as(i32, @intCast(i)) * (tw + 1);
+        if (x + 6 > r.x + r.w) break;
+        const w = @min(tw, r.x + r.w - x);
+        if (thumb_h > 0) {
+            var kb: [64]u8 = undefined;
+            const k = std.fmt.bufPrint(&kb, "local-{s}", .{st.idSlice()}) catch "";
+            const muted: grid_mod.Grid.TextOpts = .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = w };
+            if (!st.image) {
+                _ = g.text(x, r.y, "(arquivo)", muted);
+            } else switch (app.media.lookupKey(k)) {
+                .ready => |im| {
+                    const cells = media.attachmentCells(im.w, im.h, app.font.cell_w, app.font.cell_h, thumb_h, w);
+                    var row: i32 = 0;
+                    while (row < cells.rows) : (row += 1) g.image(.{
+                        .key = im.key,
+                        .rect = .{ .x = x, .y = r.y + row, .w = cells.cols, .h = 1 },
+                        .band = @intCast(row),
+                        .bands = @intCast(cells.rows),
+                        .total_w = cells.cols,
+                    });
+                },
+                .loading => _ = g.text(x, r.y, "gerando prévia…", muted),
+                .failed => |why| _ = g.text(x, r.y, std.fmt.allocPrint(a, "sem prévia: {s}", .{why}) catch "", muted),
+                else => {},
+            }
         }
+        var sb: [32]u8 = undefined;
+        // tile estreito: só o nome (o tamanho cortaria o nome no meio)
+        const label = if (w < 24) st.name else std.fmt.allocPrint(a, "{s} · {s}", .{ st.name, sys.fmtSize(&sb, st.data.len) }) catch "";
+        const used = g.text(x, name_y, label, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = @max(0, w - 4) });
+        const bx = x + used + 1;
+        _ = g.text(bx, name_y, "✕", .{ .fg = t.get(.@"error"), .bg = t.get(.secondary_background), .style = .{ .bold = true } });
+        app.addHit(.{ .x = bx - 1, .y = name_y, .w = 3, .h = 1 }, .{ .unstage = i });
     }
-    var sb: [32]u8 = undefined;
-    const label = std.fmt.allocPrint(a, "📎 {s} · {s}", .{ st.name, sys.fmtSize(&sb, st.data.len) }) catch "";
-    const right = r.x + r.w;
-    const btn = " ✕ ";
-    const used = g.text(x, r.y, label, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = @max(0, right - x - 5) });
-    const bx = x + used + 1;
-    _ = g.text(bx, r.y, btn, .{ .fg = t.get(.@"error"), .bg = t.get(.secondary_background), .style = .{ .bold = true } });
-    app.addHit(.{ .x = bx, .y = r.y, .w = 3, .h = 1 }, .{ .unstage = {} });
-    if (r.h > 1) _ = g.text(x, r.y + 1, "Enter envia com o texto · Backspace no campo vazio tira", .{ .fg = t.get(.tertiary_foreground), .max = @max(0, right - x) });
+    var hb: [128]u8 = undefined;
+    const hint = std.fmt.bufPrint(&hb, "{d}/{d} anexos · Enter envia com o texto · Backspace no campo vazio tira o último", .{ list.len, appm.max_attachments }) catch "";
+    _ = g.text(r.x, r.y + r.h - 1, hint, .{ .fg = t.get(.tertiary_foreground), .max = r.w });
 }
 
 /// Digitando o argumento de um /comando: uma linha com o que ele espera.
@@ -2708,7 +2716,7 @@ fn drawHelp(app: *App) void {
         .{ "m / botão direito", "menu da mensagem (mostra a tecla de cada ação)" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
         .{ "arrastar o mouse", "selecionar texto e copiar (Ctrl+C copia de novo)" },
-        .{ "Ctrl+O  /anexar", "anexar arquivo; Enter envia com o texto (Backspace tira)" },
+        .{ "Ctrl+O  /anexar", "anexar (até 5); Enter envia com o texto (Backspace tira)" },
         .{ "Ctrl+V / Ctrl+Shift+V", "colar imagem/arquivo (ou texto) / só texto" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
