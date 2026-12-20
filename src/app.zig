@@ -25,6 +25,7 @@ const msgmenu = @import("ui/msgmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
 const imageview = @import("ui/imageview.zig");
+const textsel = @import("ui/textsel.zig");
 const foldermenu = @import("ui/foldermenu.zig");
 const server_search = @import("ui/server_search.zig");
 const perms = @import("perms.zig");
@@ -105,6 +106,8 @@ pub const HitAction = union(enum) {
     image: struct { msg: usize, n: u16 },
     /// pasta de servidores (índice em store.sidebar.folders): recolhe/expande
     folder: usize,
+    /// "✕" do anexo pendente acima do campo: tira o anexo
+    unstage: void,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
@@ -115,8 +118,6 @@ pub const ConfirmAction = union(enum) {
     delete_message: struct { channel: []u8, id: []u8 },
     logout: void,
     delete_preset: usize,
-    /// enviar o arquivo em `App.staged` (prévia mostrada na confirmação)
-    send_staged: void,
     join_invite: []u8,
     add_bot: struct { bot: []u8, server: []u8 },
     /// tema do Discover (índice na lista da aba Temas)
@@ -188,6 +189,15 @@ pub const App = struct {
     grid: grid_mod.Grid,
     frame: std.heap.ArenaAllocator,
     hits: std.ArrayList(Hit) = .empty,
+    /// seleção de texto com o mouse nas mensagens (ui/textsel.zig)
+    tsel: textsel.State = .{},
+    /// linhas de mensagem visíveis no último frame e a área do texto
+    msg_rows: std.ArrayList(textsel.MsgRow) = .empty,
+    msg_area: Rect = .{},
+    /// cursor do mouse em "I" sobre o texto das mensagens
+    cursor_ibeam: ?*c.SDL_Cursor = null,
+    cursor_arrow: ?*c.SDL_Cursor = null,
+    ibeam_on: bool = false,
     user_event: u32,
 
     theme: Theme,
@@ -527,6 +537,9 @@ pub const App = struct {
         self.grid.deinit();
         self.frame.deinit();
         self.hits.deinit(g);
+        self.msg_rows.deinit(g);
+        if (self.cursor_ibeam) |cu| c.SDL_FreeCursor(cu);
+        if (self.cursor_arrow) |cu| c.SDL_FreeCursor(cu);
         self.overlay_input.deinit();
         self.comp_arena.deinit();
         search_view.free(self);
@@ -649,6 +662,7 @@ pub const App = struct {
     fn render(self: *App) void {
         _ = self.frame.reset(.retain_capacity);
         self.hits.clearRetainingCapacity();
+        self.msg_rows.clearRetainingCapacity();
         var ow: c_int = 0;
         var oh: c_int = 0;
         _ = c.SDL_GetRendererOutputSize(self.ren, &ow, &oh);
@@ -1809,8 +1823,10 @@ pub const App = struct {
             const rest = std.mem.trim(u8, text[6..], " ");
             text = std.fmt.allocPrint(tmp.allocator(), "{s}{s}¯\\_(ツ)_/¯", .{ rest, if (rest.len > 0) " " else "" }) catch return;
         }
-        if (text.len == 0) return;
+        const with_file = self.editing == null and self.stagedHere() != null;
+        if (text.len == 0 and !with_file) return;
         if (self.editing) |id| {
+            if (text.len == 0) return;
             const j = self.worker.newJob() catch return;
             const a = j.alloc();
             j.kind = .{ .edit = .{ .channel = a.dupe(u8, ch) catch return, .id = a.dupe(u8, id) catch return, .content = a.dupe(u8, text) catch return } };
@@ -1826,6 +1842,7 @@ pub const App = struct {
                 return;
             }
         }
+        if (with_file) return self.sendStaged(text);
         var nb: [32]u8 = undefined;
         const nonce = self.newNonce(&nb);
         // mostra na hora como pendente
@@ -2109,8 +2126,9 @@ pub const App = struct {
         self.setNotice("caminho inválido ({d} bytes): \"{s}\"", .{ raw.len, shown }, true);
     }
 
-    /// Guarda os bytes (fica dono de `data`), pede a prévia se for imagem e
-    /// abre a confirmação com nome e tamanho.
+    /// Guarda os bytes (fica dono de `data`) e pede a prévia se for imagem.
+    /// O anexo fica pendente acima do campo (como no for-web): dá para
+    /// escrever o texto da mensagem e o Enter envia os dois juntos.
     pub fn stageBytes(self: *App, name: []const u8, data: []u8) void {
         const ch_id = self.sel_channel orelse {
             self.gpa.free(data);
@@ -2147,8 +2165,22 @@ pub const App = struct {
         if (st.image) self.media.previewLocal(st.idSlice(), data);
         self.staged = st;
         var sb: [32]u8 = undefined;
-        const ch_name = if (self.store.channels.get(ch_id)) |cc| self.store.channelName(cc) else "?";
-        self.openConfirm(.{ .send_staged = {} }, "Enviar {s} ({s}) para {s}?", .{ st.name, sys.fmtSize(&sb, data.len), ch_name });
+        if (self.screen == .main and self.overlay == .none) self.focusInput();
+        self.setNotice("{s} ({s}) anexado — escreva o texto e Enter envia", .{ st.name, sys.fmtSize(&sb, data.len) }, false);
+    }
+
+    /// Anexo pendente do canal aberto (o anexo é de um canal só).
+    pub fn stagedHere(self: *App) ?*Staged {
+        const st = if (self.staged) |*s| s else return null;
+        const ch = self.sel_channel orelse return null;
+        return if (std.mem.eql(u8, st.channel, ch)) st else null;
+    }
+
+    /// Tira o anexo pendente (✕, Backspace com o campo vazio, Ctrl+L).
+    pub fn unstage(self: *App) void {
+        const st = self.stagedHere() orelse return;
+        self.setNotice("anexo {s} removido", .{st.name}, false);
+        self.dropStaged();
     }
 
     fn dropStaged(self: *App) void {
@@ -2159,15 +2191,13 @@ pub const App = struct {
         self.staged = null;
     }
 
-    /// Confirmado: mensagem pendente + upload no worker (com progresso).
-    fn sendStaged(self: *App) void {
+    /// Enter com anexo pendente: mensagem pendente + upload no worker (com
+    /// progresso). `caption` é o texto do campo (pode ser vazio).
+    fn sendStaged(self: *App, caption: []const u8) void {
         const st = self.staged orelse return;
         defer self.dropStaged();
         var nb: [32]u8 = undefined;
         const nonce = self.newNonce(&nb);
-        var tmp = std.heap.ArenaAllocator.init(self.gpa);
-        defer tmp.deinit();
-        const caption = std.mem.trim(u8, self.expandedInput(tmp.allocator()), " \n");
         self.store.insertMessage(.{ ._id = nonce, .channel = st.channel, .author = self.store.self_id, .content = if (caption.len > 0) caption else null, .pending = true, .attachments = &.{.{ ._id = "", .filename = st.name }} }) catch {};
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
@@ -2175,13 +2205,17 @@ pub const App = struct {
             .channel = a.dupe(u8, st.channel) catch return,
             .content = a.dupe(u8, caption) catch return,
             .nonce = a.dupe(u8, nonce) catch return,
-            .reply = null,
+            .reply = if (self.reply_to) |r| .{ .id = a.dupe(u8, r) catch return, .mention = self.reply_mention } else null,
             .file = null,
             .data = a.dupe(u8, st.data) catch return,
             .filename = a.dupe(u8, st.name) catch return,
         } };
         self.worker.submit(j);
         self.wipeInput();
+        self.cancelReplyEdit();
+        self.stopTyping();
+        self.scroll = 0;
+        self.msg_sel = null;
         self.upload_nonce_len = @min(nonce.len, self.upload_nonce.len);
         @memcpy(self.upload_nonce[0..self.upload_nonce_len], nonce[0..self.upload_nonce_len]);
         self.upload_name_len = @min(st.name.len, self.upload_name.len);
@@ -2979,7 +3013,6 @@ pub const App = struct {
                 self.gpa.free(d.channel);
                 self.gpa.free(d.id);
             },
-            .send_staged => self.dropStaged(),
             .join_invite => |c2| self.gpa.free(c2),
             .add_bot => |x| {
                 self.gpa.free(x.bot);
@@ -3087,7 +3120,6 @@ pub const App = struct {
                 self.overlay = .editor;
                 return;
             },
-            .send_staged => self.sendStaged(),
             .join_invite => |code| {
                 const j = self.worker.newJob() catch return;
                 j.kind = .{ .invite_join = j.alloc().dupe(u8, code) catch return };
@@ -3167,6 +3199,13 @@ pub const App = struct {
                 self.onClick(e.button.x, e.button.y, e.button.button, e.button.clicks);
                 self.dirty = true;
             },
+            c.SDL_MOUSEMOTION => self.onMotion(e.motion.x, e.motion.y, e.motion.state),
+            c.SDL_MOUSEBUTTONUP => if (e.button.button == c.SDL_BUTTON_LEFT and self.tsel.dragging) {
+                // soltou: com trecho selecionado, o próximo frame copia
+                self.tsel.dragging = false;
+                if (self.tsel.active) self.tsel.copy_pending = true;
+                self.dirty = true;
+            },
             c.SDL_MOUSEWHEEL => {
                 var mx: c_int = 0;
                 var my: c_int = 0;
@@ -3205,9 +3244,77 @@ pub const App = struct {
         return null;
     }
 
+    /// Ponto de texto sob a célula (x, y), pelas linhas do último frame.
+    /// Acima/abaixo das mensagens prende na primeira/última linha visível
+    /// (arrastar para fora do chat seleciona até a borda).
+    fn textPointAt(self: *App, x: i32, y: i32) ?textsel.Point {
+        const rows = self.msg_rows.items;
+        if (rows.len == 0) return null;
+        var col = x - self.msg_area.x;
+        var hit: ?textsel.MsgRow = null;
+        for (rows) |mr| if (mr.y == y) {
+            hit = mr;
+            break;
+        };
+        if (hit == null) {
+            var top = rows[0];
+            var bot = rows[0];
+            for (rows) |mr| {
+                if (mr.y < top.y) top = mr;
+                if (mr.y > bot.y) bot = mr;
+            }
+            if (y < top.y) {
+                hit = top;
+                col = 0;
+            } else if (y > bot.y) {
+                hit = bot;
+                col = self.msg_area.w;
+            } else return null; // linha sem texto (não deve acontecer)
+        }
+        const msgs = self.currentMessages();
+        const mr = hit.?;
+        if (mr.msg >= msgs.len) return null;
+        return textsel.Point.init(msgs[mr.msg]._id, mr.row, std.math.clamp(col, 0, self.msg_area.w));
+    }
+
+    /// Movimento do mouse: arrasta a seleção (rolando na borda) e troca o
+    /// cursor para "I" em cima do texto das mensagens.
+    fn onMotion(self: *App, wx: c_int, wy: c_int, state: u32) void {
+        const cell = self.cellAt(wx, wy);
+        if (self.tsel.dragging) {
+            // o botão foi solto fora da janela e o BUTTONUP não chegou
+            if ((state & 1) == 0) { // SDL_BUTTON_LMASK
+                self.tsel.dragging = false;
+                if (self.tsel.active) self.tsel.copy_pending = true;
+                self.dirty = true;
+                return;
+            }
+            const area = self.msg_area;
+            if (cell.y < area.y and self.scroll < self.max_scroll) self.scroll += 1;
+            if (cell.y >= area.y + area.h and self.scroll > 0) self.scroll -= 1;
+            if (self.textPointAt(cell.x, cell.y)) |p| {
+                self.tsel.head = p;
+                self.tsel.active = !p.eql(self.tsel.anchor);
+            }
+            self.dirty = true;
+        }
+        const over_text = self.tsel.dragging or (self.overlay == .none and blk: {
+            const h = self.hitAt(cell.x, cell.y) orelse break :blk false;
+            break :blk h == .message;
+        });
+        if (over_text != self.ibeam_on) {
+            self.ibeam_on = over_text;
+            if (self.cursor_ibeam == null) self.cursor_ibeam = c.SDL_CreateSystemCursor(c.SDL_SYSTEM_CURSOR_IBEAM);
+            if (self.cursor_arrow == null) self.cursor_arrow = c.SDL_CreateSystemCursor(c.SDL_SYSTEM_CURSOR_ARROW);
+            if (if (over_text) self.cursor_ibeam else self.cursor_arrow) |cu| c.SDL_SetCursor(cu);
+        }
+    }
+
     fn onClick(self: *App, wx: c_int, wy: c_int, button: u8, clicks: u8) void {
         const cell = self.cellAt(wx, wy);
         const right = button == c.SDL_BUTTON_RIGHT;
+        // clique esquerdo desfaz a seleção de texto anterior
+        if (button == c.SDL_BUTTON_LEFT) self.tsel.clear();
         // clique fora do menu do participante só fecha o menu
         if (self.overlay == .user_menu) {
             const h = self.hitAt(cell.x, cell.y);
@@ -3268,6 +3375,8 @@ pub const App = struct {
                 self.focus = .messages;
                 self.mode = .normal;
                 self.msg_sel = idx;
+                // botão esquerdo: pode virar seleção de texto se arrastar
+                if (button == c.SDL_BUTTON_LEFT and clicks == 1) if (self.sel_channel) |ch| if (self.textPointAt(cell.x, cell.y)) |p| self.tsel.begin(ch, p);
                 // botão direito: menu da mensagem (com os atalhos); duplo clique responde
                 if (button == c.SDL_BUTTON_RIGHT) return msgmenu.open(self, idx, cell.x + 1, cell.y);
                 if (clicks >= 2) self.startReply();
@@ -3290,6 +3399,7 @@ pub const App = struct {
                 self.acceptCompletion(i, true);
             },
             .voice_toggle => self.toggleVoiceHere(),
+            .unstage => self.unstage(),
             .member => |uid| {
                 if (right) return callview.open(self, uid, cell.x, cell.y + 1);
                 if (clicks >= 2 and !std.mem.eql(u8, uid, self.store.self_id)) {
@@ -3468,10 +3578,16 @@ pub const App = struct {
             else => {},
         }
 
+        // Ctrl+C com texto selecionado: copia de novo (também no modo de inserção)
+        if (ctrl and !alt and key == c.SDLK_c and self.tsel.active) {
+            self.tsel.copy_pending = true;
+            return;
+        }
         if (self.mode == .insert) return self.insertKey(key, ctrl, alt, shift);
         // modo normal
         switch (key) {
             c.SDLK_ESCAPE => {
+                if (self.tsel.active) return self.tsel.clear();
                 if (self.focus == .voice_panel and self.video_full) {
                     self.video_full = false;
                     return;
@@ -3585,7 +3701,9 @@ pub const App = struct {
                 }
             },
             '+' => if (self.selectedMessage() != null) self.openPrompt(.react, "Reagir com (emoji ou :nome:)", ""),
-            'y' => self.copySelected(),
+            'y' => if (self.tsel.active) {
+                self.tsel.copy_pending = true;
+            } else self.copySelected(),
             'o' => self.openLinks(),
             // abre a imagem grande (no modo "click" também libera as do chat)
             'v' => if (self.selectedMessage()) |m| {
@@ -3626,7 +3744,8 @@ pub const App = struct {
             c.SDLK_RETURN, c.SDLK_KP_ENTER => {
                 if (shift) in.insert("\n") else self.sendInput();
             },
-            c.SDLK_BACKSPACE => if (ctrl) in.killWord() else in.backspace(),
+            // campo vazio: Backspace tira o anexo pendente
+            c.SDLK_BACKSPACE => if (in.isEmpty() and self.stagedHere() != null) self.unstage() else if (ctrl) in.killWord() else in.backspace(),
             c.SDLK_DELETE => in.delete(),
             c.SDLK_LEFT => if (ctrl) in.wordLeft() else in.left(),
             c.SDLK_RIGHT => if (ctrl) in.wordRight() else in.right(),
@@ -3643,6 +3762,7 @@ pub const App = struct {
                 c.SDLK_l => {
                     self.wipeInput();
                     self.cancelReplyEdit();
+                    self.unstage();
                 },
                 else => {},
             },

@@ -20,6 +20,7 @@ const voice = @import("../voice/session.zig");
 const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
 const model = @import("../net/model.zig");
+const textsel = @import("textsel.zig");
 const sys = @import("../util/sys.zig");
 const commands = @import("../commands.zig");
 const Rect = grid_mod.Rect;
@@ -686,10 +687,14 @@ fn upperAscii(buf: []u8, s: []const u8) []const u8 {
 // ---------------------------------------------------------------- chat
 
 /// `img`: chave de uma imagem pronta que ocupa as colunas do texto (só espaços).
-const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{}, img: ?[]const u8 = null };
+/// `deco`: enfeite visual (barra de citação) que não entra no texto copiado.
+const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{}, img: ?[]const u8 = null, deco: bool = false };
 /// Faixa de um anexo de imagem: esta linha mostra a faixa `band` de `bands`.
 const ImgRow = struct { key: ?[]const u8, cols: i32, band: u16, bands: u16, n: u16 = 0 };
-const VRow = struct { segs: []const Seg, indent: i32 = 0, bg: ?Color = null, gap: bool = false, img: ?ImgRow = null };
+/// `wrap`: a linha continua na próxima por quebra automática (copiar junta
+/// de volta: `.space` comeu um espaço na quebra, `.glue` cortou uma palavra).
+const VRow = struct { segs: []const Seg, indent: i32 = 0, bg: ?Color = null, gap: bool = false, img: ?ImgRow = null, wrap: Wrap = .none };
+const Wrap = enum { none, space, glue };
 
 /// Monta linhas visuais (com quebra de palavra) a partir de segmentos.
 const RowBuilder = struct {
@@ -705,6 +710,12 @@ const RowBuilder = struct {
         self.rows.append(self.a, .{ .segs = self.cur.items, .indent = self.indent, .bg = self.row_bg }) catch {};
         self.cur = .empty;
         self.col = 0;
+    }
+
+    /// Quebra automática (a linha não acabou de verdade).
+    fn wrapLine(self: *RowBuilder, kind: Wrap) void {
+        self.newline();
+        if (self.rows.items.len > 0) self.rows.items[self.rows.items.len - 1].wrap = kind;
     }
 
     fn avail(self: *const RowBuilder) i32 {
@@ -728,12 +739,13 @@ const RowBuilder = struct {
             const ww: i32 = @intCast(width.strWidth(word));
             const full = self.w - self.indent;
             if (ww <= self.avail()) {
-                self.cur.append(self.a, .{ .text = word, .fg = s.fg, .bg = s.bg, .style = s.style }) catch {};
+                self.cur.append(self.a, .{ .text = word, .fg = s.fg, .bg = s.bg, .style = s.style, .deco = s.deco }) catch {};
                 self.col += ww;
                 rest = rest[end..];
             } else if (ww <= full and self.col > 0) {
-                self.newline();
-                rest = std.mem.trimStart(u8, rest, " ");
+                const trimmed = std.mem.trimStart(u8, rest, " ");
+                self.wrapLine(if (trimmed.len != rest.len) .space else .glue);
+                rest = trimmed;
             } else {
                 // palavra maior que a linha: quebra por caractere
                 var it: width.Iter = .{ .s = word };
@@ -752,14 +764,14 @@ const RowBuilder = struct {
                 }
                 if (cut == 0) {
                     if (self.col == 0) cut = std.unicode.utf8ByteSequenceLength(word[0]) catch 1 else {
-                        self.newline();
+                        self.wrapLine(.glue);
                         continue;
                     }
                 }
-                self.cur.append(self.a, .{ .text = word[0..cut], .fg = s.fg, .bg = s.bg, .style = s.style }) catch {};
+                self.cur.append(self.a, .{ .text = word[0..cut], .fg = s.fg, .bg = s.bg, .style = s.style, .deco = s.deco }) catch {};
                 self.col += acc;
                 rest = rest[cut..];
-                self.newline();
+                if (rest.len > 0 and rest[0] == '\n') self.newline() else self.wrapLine(.glue);
             }
         }
     }
@@ -1201,7 +1213,7 @@ fn pushMarkdown(app: *App, rb: *RowBuilder, lines: []const markdown.Line, body_f
             continue;
         }
         var q: u8 = 0;
-        while (q < ln.quote_depth) : (q += 1) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote) });
+        while (q < ln.quote_depth) : (q += 1) rb.push(.{ .text = "▎ ", .fg = t.tuiColor(.quote), .deco = true });
         if (ln.rule) {
             const n: usize = @intCast(@max(1, @min(rb.avail(), 80)));
             rb.push(.{ .text = repeatStr(rb.a, "─", n), .fg = t.tuiColor(.border) });
@@ -1422,7 +1434,10 @@ fn drawChat(app: *App, r: Rect) void {
     const in_rows: i32 = @intCast(std.math.clamp(app.input.rows(in_w), 1, 8));
     var extra: i32 = 0;
     if (app.reply_to != null or app.editing != null) extra = 1;
-    var bottom = inner.takeBottom(in_rows + extra + 1);
+    // anexo pendente: linha (arquivo) ou bloco com a prévia (imagem)
+    const staged = if (app.editing == null) app.stagedHere() else null;
+    const st_rows: i32 = if (staged) |st| (if (st.image and inner.h >= 16) staged_img_rows else 1) else 0;
+    var bottom = inner.takeBottom(in_rows + extra + st_rows + 1);
     const typing_row = bottom.takeTop(1);
     // separador
     if (t.border != .none) g.separator(r, typing_row.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
@@ -1437,6 +1452,7 @@ fn drawChat(app: *App, r: Rect) void {
             _ = g.text(er.x, er.y, std.fmt.allocPrint(a, "{s} respondendo a {s}{s} — Esc cancela", .{ t.glyph(.reply), who, if (app.reply_mention) " (com menção)" else "" }) catch "", .{ .fg = t.get(.accent) });
         }
     }
+    if (staged) |st| drawStaged(app, bottom.takeTop(st_rows), st);
     const insert = app.mode == .insert and app.focus == .input;
     const in_bg = t.tuiColor(.input_bg);
     g.fill(bottom, in_bg);
@@ -1456,6 +1472,54 @@ fn drawChat(app: *App, r: Rect) void {
     drawMessages(app, inner);
     // ---- autocompletar: por cima das mensagens, colado no separador
     drawCompletion(app, inner, typing_row.y);
+}
+
+const staged_img_rows: i32 = 6;
+
+/// Anexo pendente acima do campo: prévia (imagem, decodificada no processo
+/// isolado), nome, tamanho e o "✕" que tira o anexo.
+fn drawStaged(app: *App, r: Rect, st: *const appm.Staged) void {
+    const g = &app.grid;
+    const t = &app.theme;
+    const a = app.fa();
+    var x = r.x;
+    if (st.image and r.h > 1) {
+        var kb: [64]u8 = undefined;
+        const k = std.fmt.bufPrint(&kb, "local-{s}", .{st.idSlice()}) catch "";
+        const max_w = @min(24, @divTrunc(r.w, 3));
+        switch (app.media.lookupKey(k)) {
+            .ready => |im| {
+                const cells = media.attachmentCells(im.w, im.h, app.font.cell_w, app.font.cell_h, r.h, max_w);
+                var row: i32 = 0;
+                while (row < cells.rows) : (row += 1) g.image(.{
+                    .key = im.key,
+                    .rect = .{ .x = r.x, .y = r.y + row, .w = cells.cols, .h = 1 },
+                    .band = @intCast(row),
+                    .bands = @intCast(cells.rows),
+                    .total_w = cells.cols,
+                });
+                x += cells.cols + 2;
+            },
+            .loading => {
+                _ = g.text(r.x, r.y, "gerando prévia…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+                x += 17;
+            },
+            .failed => |why| {
+                _ = g.text(r.x, r.y, std.fmt.allocPrint(a, "sem prévia: {s}", .{why}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = max_w });
+                x += max_w + 2;
+            },
+            else => {},
+        }
+    }
+    var sb: [32]u8 = undefined;
+    const label = std.fmt.allocPrint(a, "📎 {s} · {s}", .{ st.name, sys.fmtSize(&sb, st.data.len) }) catch "";
+    const right = r.x + r.w;
+    const btn = " ✕ ";
+    const used = g.text(x, r.y, label, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = @max(0, right - x - 5) });
+    const bx = x + used + 1;
+    _ = g.text(bx, r.y, btn, .{ .fg = t.get(.@"error"), .bg = t.get(.secondary_background), .style = .{ .bold = true } });
+    app.addHit(.{ .x = bx, .y = r.y, .w = 3, .h = 1 }, .{ .unstage = {} });
+    if (r.h > 1) _ = g.text(x, r.y + 1, "Enter envia com o texto · Backspace no campo vazio tira", .{ .fg = t.get(.tertiary_foreground), .max = @max(0, right - x) });
 }
 
 /// Digitando o argumento de um /comando: uma linha com o que ele espera.
@@ -1700,6 +1764,87 @@ fn drawTyping(app: *App, r: Rect) void {
     _ = g.text(r.x + 1, r.y, s, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
 }
 
+/// Coluna onde acaba o texto da linha (o recuo conta).
+fn rowEndCol(row: VRow) i32 {
+    if (row.gap or row.img != null) return 0;
+    var n: i32 = row.indent;
+    for (row.segs) |sg| n += @intCast(@min(width.strWidth(sg.text), 4096));
+    return n;
+}
+
+/// Coluna onde o texto copiável começa: depois do recuo, do avatar/barra de
+/// citação e do espaço que vem logo após eles (não pinta o enfeite).
+fn rowTextCol(row: VRow) i32 {
+    var n: i32 = row.indent;
+    var after_skip = false;
+    for (row.segs) |sg| {
+        const w: i32 = @intCast(@min(width.strWidth(sg.text), 4096));
+        if (sg.img != null or sg.deco) {
+            n += w;
+            after_skip = true;
+            continue;
+        }
+        if (!after_skip) return n;
+        const lead: i32 = @intCast(sg.text.len - std.mem.trimStart(u8, sg.text, " ").len);
+        n += lead;
+        if (lead < sg.text.len) return n;
+    }
+    return n;
+}
+
+/// Ponto da seleção (id da mensagem) → posição nas mensagens montadas.
+fn resolveTextPoint(msgs: []const model.Message, blocks: anytype, p: textsel.Point) ?textsel.Pos {
+    for (blocks) |b| if (std.mem.eql(u8, msgs[b.idx]._id, p.id())) {
+        if (b.rows.len == 0) return null;
+        return .{ .msg = b.idx, .row = @intCast(@min(p.row, b.rows.len - 1)), .col = p.col };
+    };
+    return null;
+}
+
+/// Monta o texto do trecho selecionado (da mais antiga para a mais nova) e
+/// põe na área de transferência e na seleção primária (botão do meio).
+/// Linhas quebradas automaticamente voltam a ser uma linha só.
+fn copyTextSelection(app: *App, blocks: anytype, sr: [2]textsel.Pos) void {
+    const a = app.fa();
+    var out: std.ArrayList(u8) = .empty;
+    var pieces: std.ArrayList(textsel.Piece) = .empty;
+    var bi = blocks.len;
+    while (bi > 0) {
+        bi -= 1;
+        const b = blocks[bi];
+        if (b.idx < sr[0].msg or b.idx > sr[1].msg) continue;
+        for (b.rows, 0..) |row, k| {
+            const cr = textsel.rowRange(sr[0], sr[1], b.idx, @intCast(k)) orelse continue;
+            if (row.img != null) continue;
+            pieces.clearRetainingCapacity();
+            for (row.segs) |sg| pieces.append(a, .{ .text = sg.text, .skip = sg.img != null or sg.deco }) catch return;
+            textsel.appendRange(a, &out, row.indent, pieces.items, cr.c0, cr.c1) catch return;
+            const last = b.idx == sr[1].msg and k == sr[1].row;
+            if (last) break;
+            switch (row.wrap) {
+                .space => {
+                    textsel.trimLineEnd(&out);
+                    out.append(a, ' ') catch return;
+                },
+                .glue => {},
+                .none => {
+                    textsel.trimLineEnd(&out);
+                    out.append(a, '\n') catch return;
+                },
+            }
+        }
+    }
+    textsel.trimLineEnd(&out);
+    while (out.items.len > 0 and out.items[out.items.len - 1] == '\n') out.items.len -= 1;
+    if (out.items.len == 0) return;
+    const n = std.unicode.utf8CountCodepoints(out.items) catch out.items.len;
+    out.append(a, 0) catch return;
+    const z: [*:0]const u8 = @ptrCast(out.items.ptr);
+    _ = c.SDL_SetClipboardText(z);
+    _ = c.SDL_SetPrimarySelectionText(z);
+    app.setNotice("copiado: {d} caractere{s}", .{ n, if (n == 1) "" else "s" }, false);
+}
+
 fn dashes(a: std.mem.Allocator, n: i32) []const u8 {
     if (n <= 0) return "";
     var out: std.ArrayList(u8) = .empty;
@@ -1800,6 +1945,20 @@ fn drawMessages(app: *App, r: Rect) void {
     };
     app.reveal_sel = false;
 
+    // seleção de texto do mouse: pontos resolvidos nas mensagens montadas
+    app.msg_area = .{ .x = r.x + 1, .y = r.y, .w = text_w, .h = r.h };
+    const ts = &app.tsel;
+    if (!std.mem.eql(u8, ts.channel(), app.sel_channel orelse "")) ts.clear();
+    const sel_range: ?[2]textsel.Pos = if (ts.active) blk: {
+        const pa = resolveTextPoint(msgs, blocks.items, ts.anchor) orelse break :blk null;
+        const pb = resolveTextPoint(msgs, blocks.items, ts.head) orelse break :blk null;
+        break :blk if (pb.lessThan(pa)) .{ pb, pa } else .{ pa, pb };
+    } else null;
+    if (ts.copy_pending) {
+        ts.copy_pending = false;
+        if (sel_range) |sr| copyTextSelection(app, blocks.items, sr);
+    }
+
     var y = r.y + r.h - 1 + app.scroll;
     const selbg = t.tuiColor(.selection_bg);
     for (blocks.items) |b| {
@@ -1836,6 +1995,15 @@ fn drawMessages(app: *App, r: Rect) void {
                     }
                     x += g.text(x, y, sg.text, .{ .fg = sg.fg, .bg = sg.bg, .style = sg.style, .max = r.x + 1 + text_w - x, .ellipsis = false });
                 }
+                app.msg_rows.append(app.gpa, .{ .y = y, .msg = b.idx, .row = @intCast(k) }) catch {};
+                // trecho selecionado com o mouse: cores invertidas, só até o fim do texto
+                if (sel_range) |sr| if (textsel.rowRange(sr[0], sr[1], b.idx, @intCast(k))) |cr| {
+                    var cx = @max(cr.c0, rowTextCol(row));
+                    const stop = @min(cr.c1, @min(rowEndCol(row), text_w));
+                    while (cx < stop) : (cx += 1) if (g.at(r.x + 1 + cx, y)) |cell| {
+                        cell.style.reverse = !cell.style.reverse;
+                    };
+                };
             }
             y -= 1;
         }
@@ -2128,32 +2296,8 @@ fn drawConfirm(app: *App) void {
     g.cursor = null;
     const txt = app.confirm_text[0..app.confirm_len];
     const lines = grid_mod.wrap(app.fa(), txt, 60) catch &.{};
-    // envio de arquivo: prévia (decodificada no processo isolado) abaixo do texto
-    const st: ?*const appm.Staged = if (app.confirm != null and app.confirm.? == .send_staged) (if (app.staged) |*s| s else null) else null;
-    const preview_rows: i32 = if (st != null and st.?.image) 10 else 0;
-    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5 + preview_rows, if (st != null) "enviar arquivo" else "confirmar");
+    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5, "confirmar");
     for (lines, 0..) |ln, i| _ = g.text(inner.x + 1, inner.y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.foreground), .max = inner.w - 2 });
-    if (st) |s| if (s.image) {
-        const py = inner.y + @as(i32, @intCast(lines.len)) + 1;
-        var kb: [64]u8 = undefined;
-        const k = std.fmt.bufPrint(&kb, "local-{s}", .{s.idSlice()}) catch "";
-        switch (app.media.lookupKey(k)) {
-            .ready => |r| {
-                const cells = media.attachmentCells(r.w, r.h, app.font.cell_w, app.font.cell_h, preview_rows - 1, inner.w - 2);
-                var row: i32 = 0;
-                while (row < cells.rows) : (row += 1) g.image(.{
-                    .key = r.key,
-                    .rect = .{ .x = inner.x + 1, .y = py + row, .w = cells.cols, .h = 1 },
-                    .band = @intCast(row),
-                    .bands = @intCast(cells.rows),
-                    .total_w = cells.cols,
-                });
-            },
-            .loading => _ = g.text(inner.x + 1, py, "gerando prévia…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }),
-            .failed => |why| _ = g.text(inner.x + 1, py, std.fmt.allocPrint(app.fa(), "sem prévia: {s}", .{why}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }),
-            else => _ = g.text(inner.x + 1, py, "(prévia desligada: media \"off\")", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }),
-        }
-    };
     _ = g.text(inner.x + 1, inner.y + inner.h - 1, "[Enter/s] sim    [Esc/n] não", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
 }
 
@@ -2563,7 +2707,8 @@ fn drawHelp(app: *App) void {
         .{ "/ (no campo)", "lista de comandos com atalhos (Enter executa)" },
         .{ "m / botão direito", "menu da mensagem (mostra a tecla de cada ação)" },
         .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
-        .{ "Ctrl+O  /anexar", "enviar arquivo (Tab completa o caminho)" },
+        .{ "arrastar o mouse", "selecionar texto e copiar (Ctrl+C copia de novo)" },
+        .{ "Ctrl+O  /anexar", "anexar arquivo; Enter envia com o texto (Backspace tira)" },
         .{ "Ctrl+V / Ctrl+Shift+V", "colar imagem/arquivo (ou texto) / só texto" },
         .{ "Ctrl+M / Alt+M", "mutar microfone" },
         .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },

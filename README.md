@@ -66,8 +66,13 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - **enviar arquivos**: `Ctrl+O` (com `Tab` completando o caminho; aceita caminho absoluto,
   `file://` e aspas colados depois do `~/`), arrastar para a janela ou `Ctrl+V` com uma
   imagem (PNG, JPEG, WebP, GIF) ou um arquivo copiado no gerenciador de arquivos
-  (`wl-paste` no Wayland, `xclip` no X11); antes de enviar aparece
-  uma confirmação com nome, tamanho e prévia, e a barra de status mostra o progresso
+  (`wl-paste` no Wayland, `xclip` no X11); o arquivo fica **anexado acima do campo**
+  (prévia, nome, tamanho e ✕), você escreve o texto e o `Enter` envia os dois juntos;
+  `Backspace` com o campo vazio (ou o ✕) tira o anexo; a barra de status mostra o progresso
+- **selecionar texto**: arraste com o mouse sobre as mensagens (pode passar de uma
+  mensagem para outra; na borda do chat ele rola). Ao soltar, o trecho vai para a área de
+  transferência e para a seleção do botão do meio; linhas quebradas pela largura da janela
+  voltam a ser uma só. `Ctrl+C`/`y` copiam de novo, `Esc` ou um clique desfaz
 
 **Voz** (LiveKit, o mesmo backend do Stoat)
 - entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
@@ -263,8 +268,10 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |
 | clique na imagem / NORMAL: `v` | ver a imagem grande: `←`/`→` (ou roda do mouse, clique nas metades) passam pelas imagens do canal, `o`/`Enter` abre o original no navegador, `Esc` fecha |
 | NORMAL: `s`, `u` | revelar/esconder spoiler, ir até a mensagem respondida (busca no histórico) |
-| `Ctrl+O` ou `/anexar caminho` | enviar arquivo (`Tab` completa o caminho) |
-| arrastar um arquivo para a janela | enviar arquivo |
+| `Ctrl+O` ou `/anexar caminho` | anexar arquivo (`Tab` completa o caminho); `Enter` envia com o texto do campo |
+| arrastar um arquivo para a janela | anexar arquivo |
+| `Backspace` com o campo vazio | tirar o anexo |
+| arrastar o mouse sobre as mensagens | selecionar e copiar texto (`Ctrl+C`/`y` copiam de novo) |
 | `Ctrl+V` | colar: imagem ou arquivo copiado vira anexo; senão, texto |
 | `Ctrl+Shift+V` | colar só o texto |
 | `Alt+J`, `Alt+L` | entrar na chamada do canal de voz aberto, sair da voz |
