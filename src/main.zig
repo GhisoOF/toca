@@ -28,6 +28,8 @@ const usage =
     \\  --video-check            decodifica vídeo VP8 de teste no processo isolado
     \\  --screen-check           captura a tela (portal/X11) e codifica 720p30 por 5 s
     \\  --camera-check           captura a webcam (V4L2) e codifica 720p30 por 5 s
+    \\  --foreground, -f         fica preso ao terminal, com o log no stderr (o padrão
+    \\                           é soltar o terminal; log em ~/.local/share/toca/toca.log)
     \\  --conta N                abre a janela já na conta N (0 = principal; Alt+A lista)
     \\  --voice-check [CANAL] [--mic] [--watch]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
@@ -49,7 +51,14 @@ pub fn main(init: std.process.Init) !void {
     // (menos RAM, menos verificação).
     const gpa = if (build_options.lean_alloc) std.heap.c_allocator else init.gpa;
     const io = init.io;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const all_args = try init.minimal.args.toSlice(init.arena.allocator());
+    // `--foreground`/`-f` pode vir em qualquer posição: sai da lista aqui
+    var foreground = init.environ_map.get("TOCA_FOREGROUND") != null;
+    var kept: std.ArrayList([:0]const u8) = .empty;
+    for (all_args) |a| {
+        if (std.mem.eql(u8, a, "--foreground") or std.mem.eql(u8, a, "-f")) foreground = true else try kept.append(init.arena.allocator(), a);
+    }
+    const args = kept.items;
     // processo isolado de decodificação: antes de qualquer outra coisa
     // (sem config, sem rede, sem SDL) — ver media/helper.zig
     if (args.len == 2 and std.mem.eql(u8, args[1], "--decode-helper")) @import("media/helper.zig").main();
@@ -92,6 +101,12 @@ pub fn main(init: std.process.Init) !void {
         // opção desconhecida: erro, nunca abrir a janela (uma opção nova
         // num binário antigo abriria o app com a conta real sem querer)
         die("opção desconhecida: {s} (veja toca --help)", .{args[1]});
+    }
+    // aberto de um terminal: solta o terminal (ele não fica preso nem derruba
+    // o toca ao fechar); o log vai para ~/.local/share/toca/toca.log
+    if (!foreground) {
+        const log = try std.fs.path.joinZ(init.arena.allocator(), &.{ p.data, "toca.log" });
+        @import("util/sys.zig").detachFromTerminal(log);
     }
     @import("util/crash.zig").install();
     const app = try App.create(gpa, io, init.environ_map, p);

@@ -39,6 +39,10 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{ .name = "toca", .root_module = exe_mod });
     b.installArtifact(exe);
+    // entrada no menu de aplicativos + ícone (com --prefix ~/.local caem em
+    // ~/.local/share/applications e ~/.local/share/icons, que o menu já lê)
+    b.installFile("packaging/toca.desktop", "share/applications/toca.desktop");
+    b.installFile("packaging/toca.svg", "share/icons/hicolor/scalable/apps/toca.svg");
 
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());

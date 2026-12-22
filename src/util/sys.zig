@@ -47,6 +47,33 @@ pub fn spawnSelf(args: []const []const u8) !void {
     _ = std.Thread.spawn(.{}, reap, .{pid}) catch {};
 }
 
+/// Solta o toca do terminal que o abriu: o pai sai na hora (o shell volta
+/// ao prompt) e o filho segue em sessão própria, sem terminal de controle —
+/// fechar o terminal não derruba a janela. stdout/stderr vão para `log_path`
+/// (0600, recomeçado a cada abertura). Só faz algo se houver um terminal;
+/// aberto pelo menu de aplicativos não há o que soltar.
+/// Tem que rodar antes de criar qualquer thread (fork só leva a atual).
+pub fn detachFromTerminal(log_path: [*:0]const u8) void {
+    if (std.c.isatty(0) == 0 and std.c.isatty(2) == 0) return;
+    const pid = std.c.fork();
+    if (pid < 0) return; // sem fork: segue preso ao terminal, como antes
+    if (pid > 0) std.c._exit(0);
+    _ = std.c.setsid();
+    const nul = std.c.open("/dev/null", .{ .ACCMODE = .RDWR });
+    if (nul >= 0) {
+        _ = std.c.dup2(nul, 0);
+        _ = std.c.dup2(nul, 1);
+        _ = std.c.dup2(nul, 2);
+    }
+    const log = std.c.open(log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .NOFOLLOW = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+    if (log >= 0) {
+        _ = std.c.dup2(log, 1);
+        _ = std.c.dup2(log, 2);
+        _ = std.c.close(log);
+    }
+    if (nul > 2) _ = std.c.close(nul);
+}
+
 fn reap(pid: c.pid_t) void {
     var status: c_int = 0;
     _ = c.waitpid(pid, &status, 0);

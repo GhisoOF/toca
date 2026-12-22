@@ -456,6 +456,7 @@ pub const App = struct {
         };
         errdefer c.SDL_DestroyWindow(window);
         c.SDL_SetWindowMinimumSize(window, 480, 320);
+        setWindowIcon(window);
         // Renderização por software é o padrão: para uma grade de texto é rápida
         // o bastante e evita carregar a pilha OpenGL inteira (~100 MB de RAM).
         const ren = (if (use_gpu) c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_ACCELERATED | c.SDL_RENDERER_PRESENTVSYNC) else null) orelse

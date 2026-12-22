@@ -3,6 +3,8 @@
 
 EAPI=8
 
+inherit desktop
+
 DESCRIPTION="Cliente nativo do Stoat (ex-Revolt) com visual de TUI, em Zig"
 HOMEPAGE="https://github.com/ghisoof/toca"
 
@@ -49,6 +51,7 @@ src_test() {
 src_install() {
 	dobin out/bin/toca
 	domenu packaging/toca.desktop
+	doicon -s scalable packaging/toca.svg
 	dodoc README.md docs/temas.md
 	docinto themes
 	dodoc themes/*.json
