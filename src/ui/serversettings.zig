@@ -1,29 +1,39 @@
-//! Configurações do servidor (ServerSettings do for-web): Visão geral
-//! (editável com ManageServer), Canais (ManageChannel), Cargos (ManageRole,
-//! com permissões e atribuição a um membro), Emojis (ManageCustomisation),
-//! Convites (ManageServer) e Banimentos (BanMembers). Ações destrutivas
-//! (revogar, desbanir, apagar) pedem a tecla duas vezes. O estado novo chega
-//! pelo Bonfire (ServerUpdate, ChannelCreate, ServerRoleUpdate…).
+//! Configurações do servidor: Visão geral (ManageServer), Canais com
+//! categorias, ordem e permissões por canal (ManageChannel / ManagePermissions),
+//! Cargos com ordem e permissões (ManageRole), Membros (busca, filtro por
+//! cargo, moderação), Emojis, Convites e Banimentos. O estado novo chega pelo
+//! Bonfire (ServerUpdate, ChannelCreate, ServerRoleUpdate…).
+//!
+//! De onde veio cada ideia: permissões em rascunho com um só salvar e aviso
+//! ao sair sem salvar (Revite, for-android); permissão que eu não tenho e
+//! cargo igual/acima do meu ficam à vista, mas travados (for-web,
+//! for-android); mover cargo/canal/categoria pelo teclado, gravando na hora
+//! (for-android, mustela); cargos do canal com "tem regra / sem regra"
+//! (for-web, mustela); membros com busca, filtro por cargo e contador
+//! (Revite); apagar o servidor digitando o nome e depois a senha (mustela).
+//! Ações destrutivas pedem a tecla duas vezes.
 const std = @import("std");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const views = @import("views.zig");
-const width = @import("width.zig");
 const model = @import("../net/model.zig");
 const perms = @import("../perms.zig");
 const sys = @import("../util/sys.zig");
+const moderation = @import("moderation.zig");
 const Rect = @import("grid.zig").Rect;
 const Style = @import("grid.zig").Style;
 const Color = @import("../theme/color.zig").Color;
+const ManageOp = @import("../worker.zig").ManageOp;
 
-pub const Tab = enum(u8) { overview, channels, roles, emojis, invites, bans };
-const tab_count = 6;
+pub const Tab = enum(u8) { overview, channels, roles, members, emojis, invites, bans };
+const tab_count = 7;
 
 /// Campos editados por prompt (o alvo é o item escolhido na aba).
-pub const Field = enum { server_name, server_desc, server_icon, channel_new_text, channel_new_voice, channel_name, channel_desc, role_new, role_name, role_colour, emoji_path, emoji_name };
+pub const Field = enum { server_name, server_desc, server_icon, server_banner, server_delete, channel_new_text, channel_new_voice, channel_name, channel_desc, channel_slow, category_new, category_name, role_new, role_name, role_colour, emoji_path, emoji_name, filter, member_nick, invite_new };
 
-/// Permissões de servidor/cargo (bits de crates/core/permissions, channel.rs).
-pub const perm_list = [_]struct { bit: u6, name: []const u8 }{
+/// Permissões (bits de crates/core/permissions, channel.rs). `chan`: também
+/// vale como regra de um canal.
+pub const perm_list = [_]struct { bit: u6, name: []const u8, chan: bool = true }{
     .{ .bit = 20, .name = "Ver canais" },
     .{ .bit = 21, .name = "Ler histórico" },
     .{ .bit = 22, .name = "Enviar mensagens" },
@@ -43,28 +53,29 @@ pub const perm_list = [_]struct { bit: u6, name: []const u8 }{
     .{ .bit = 33, .name = "Voz: silenciar membros" },
     .{ .bit = 34, .name = "Voz: ensurdecer membros" },
     .{ .bit = 35, .name = "Voz: mover membros" },
-    .{ .bit = 10, .name = "Mudar o próprio apelido" },
-    .{ .bit = 12, .name = "Mudar o próprio avatar" },
+    .{ .bit = 10, .name = "Mudar o próprio apelido", .chan = false },
+    .{ .bit = 12, .name = "Mudar o próprio avatar", .chan = false },
     .{ .bit = 23, .name = "Gerenciar mensagens" },
-    .{ .bit = 11, .name = "Gerenciar apelidos" },
-    .{ .bit = 13, .name = "Remover avatares" },
-    .{ .bit = 8, .name = "Castigar membros" },
-    .{ .bit = 6, .name = "Expulsar membros" },
-    .{ .bit = 7, .name = "Banir membros" },
-    .{ .bit = 9, .name = "Atribuir cargos" },
+    .{ .bit = 11, .name = "Gerenciar apelidos", .chan = false },
+    .{ .bit = 13, .name = "Remover avatares", .chan = false },
+    .{ .bit = 8, .name = "Castigar membros", .chan = false },
+    .{ .bit = 6, .name = "Expulsar membros", .chan = false },
+    .{ .bit = 7, .name = "Banir membros", .chan = false },
+    .{ .bit = 9, .name = "Atribuir cargos", .chan = false },
     .{ .bit = 0, .name = "Gerenciar canais" },
-    .{ .bit = 3, .name = "Gerenciar cargos" },
+    .{ .bit = 3, .name = "Gerenciar cargos", .chan = false },
     .{ .bit = 2, .name = "Gerenciar permissões" },
-    .{ .bit = 4, .name = "Gerenciar emojis" },
+    .{ .bit = 4, .name = "Gerenciar emojis", .chan = false },
     .{ .bit = 24, .name = "Gerenciar webhooks" },
-    .{ .bit = 40, .name = "Ver registro de auditoria" },
-    .{ .bit = 1, .name = "Gerenciar servidor" },
+    .{ .bit = 40, .name = "Ver registro de auditoria", .chan = false },
+    .{ .bit = 1, .name = "Gerenciar servidor", .chan = false },
 };
 
 pub const EmojiItem = struct { id: []const u8, name: []const u8 };
-
 pub const Ban = struct { user: []const u8, name: []const u8, reason: []const u8 };
-pub const Invite = struct { code: []const u8, creator: []const u8, channel: []const u8, uses: u64 };
+pub const Invite = struct { code: []const u8, creator: []const u8, channel: []const u8, uses: u64, max_uses: u64, expires: []const u8 };
+
+const SecretOp = @import("../worker.zig").SecretOp;
 
 pub const State = struct {
     arena: ?std.heap.ArenaAllocator = null,
@@ -72,45 +83,104 @@ pub const State = struct {
     server_len: u8 = 0,
     tab: Tab = .overview,
     sel: usize = 0,
-    /// 1º Enter num item: arma a ação; o 2º executa
+    /// 1ª tecla numa ação destrutiva arma; a 2ª executa
     armed: bool = false,
     loading: bool = false,
     bans: []Ban = &.{},
     invites: []Invite = &.{},
     emojis: []EmojiItem = &.{},
-    /// aba Cargos: editando as permissões do cargo escolhido
+    /// editando permissões (de um cargo, ou de um cargo num canal): rascunho
     perms_mode: bool = false,
     perm_sel: usize = 0,
+    draft_a: u64 = 0,
+    draft_d: u64 = 0,
+    dirty: bool = false,
+    /// aba Canais → permissões do canal `chan`: lista de cargos com regra
+    chan_mode: bool = false,
+    chan_buf: [32]u8 = undefined,
+    chan_len: u8 = 0,
+    chan_sel: usize = 0,
+    chan_loading: bool = false,
+    chan_arena: ?std.heap.ArenaAllocator = null,
+    chan_default: model.Override = .{},
+    chan_roles: []const model.RolePerm = &.{},
     /// aba Cargos aberta para um membro: Espaço dá/tira o cargo
     member_buf: [32]u8 = undefined,
     member_len: u8 = 0,
-    /// alvo do prompt aberto (canal/cargo/emoji)
+    /// alvo do prompt aberto (canal/cargo/emoji/membro/categoria)
     target_buf: [32]u8 = undefined,
     target_len: u8 = 0,
+    /// depois de mover: a seleção acompanha este id quando a lista nova chega
+    follow_buf: [32]u8 = undefined,
+    follow_len: u8 = 0,
+    /// busca (Membros, Banimentos) e filtro por cargo (Membros)
+    filter_buf: [48]u8 = undefined,
+    filter_len: u8 = 0,
+    role_filter_buf: [32]u8 = undefined,
+    role_filter_len: u8 = 0,
+    /// o que a senha pedida vai confirmar
+    secret_op: SecretOp = .delete_server,
 
     pub fn server(s: *const State) []const u8 {
         return s.server_buf[0..s.server_len];
     }
-
     pub fn member(s: *const State) ?[]const u8 {
         return if (s.member_len == 0) null else s.member_buf[0..s.member_len];
     }
-
     pub fn target(s: *const State) []const u8 {
         return s.target_buf[0..s.target_len];
+    }
+    pub fn chan(s: *const State) []const u8 {
+        return s.chan_buf[0..s.chan_len];
+    }
+    pub fn filter(s: *const State) []const u8 {
+        return s.filter_buf[0..s.filter_len];
+    }
+    pub fn roleFilter(s: *const State) []const u8 {
+        return s.role_filter_buf[0..s.role_filter_len];
     }
 
     pub fn deinit(s: *State) void {
         if (s.arena) |*a| a.deinit();
+        if (s.chan_arena) |*a| a.deinit();
         s.arena = null;
+        s.chan_arena = null;
         s.bans = &.{};
         s.invites = &.{};
         s.emojis = &.{};
+        s.chan_roles = &.{};
     }
 };
 
+fn put(buf: []u8, len: *u8, v: []const u8) void {
+    const n = @min(v.len, buf.len);
+    @memcpy(buf[0..n], v[0..n]);
+    len.* = @intCast(n);
+}
+
 fn myPerms(app: *App) u64 {
     return perms.server(&app.store, app.sset.server(), app.store.self_id, sys.nowMs());
+}
+
+fn isOwner(app: *App) bool {
+    const sv = app.store.server(app.sset.server()) orelse return false;
+    return std.mem.eql(u8, sv.owner, app.store.self_id);
+}
+
+fn myRank(app: *App) i64 {
+    return perms.rank(&app.store, app.sset.server(), app.store.self_id);
+}
+
+/// Regra do backend: só mexo em cargo abaixo do meu (o dono mexe em todos).
+fn canEditRole(app: *App, r: model.RoleEntry) bool {
+    return isOwner(app) or r.rank > myRank(app);
+}
+
+/// Posso agir sobre este membro? (nunca em mim nem no dono; rank estrito)
+fn canActOn(app: *App, uid: []const u8) bool {
+    const sv = app.store.server(app.sset.server()) orelse return false;
+    if (std.mem.eql(u8, uid, app.store.self_id) or std.mem.eql(u8, uid, sv.owner)) return false;
+    return isOwner(app) or myRank(app) < perms.rank(&app.store, sv._id, uid);
 }
 
 fn allowed(app: *App, tab: Tab) bool {
@@ -119,8 +189,9 @@ fn allowed(app: *App, tab: Tab) bool {
     if (app.sset.member() != null) return tab == .roles;
     return switch (tab) {
         .overview => true,
-        .channels => perms.has(p, .manage_channel),
-        .roles => perms.has(p, .manage_role),
+        .channels => perms.has(p, .manage_channel) or perms.has(p, .manage_permissions),
+        .roles => perms.has(p, .manage_role) or perms.has(p, .manage_permissions),
+        .members => perms.has(p, .kick_members) or perms.has(p, .ban_members) or perms.has(p, .timeout_members) or perms.has(p, .assign_roles) or perms.has(p, .manage_nicknames),
         .emojis => perms.has(p, .manage_customisation),
         .invites => perms.has(p, .manage_server),
         .bans => perms.has(p, .ban_members),
@@ -132,8 +203,7 @@ pub fn openMemberRoles(app: *App, server_id: []const u8, uid: []const u8) void {
     if (uid.len == 0 or uid.len > 32) return;
     open(app, server_id);
     const s = &app.sset;
-    @memcpy(s.member_buf[0..uid.len], uid);
-    s.member_len = @intCast(uid.len);
+    put(&s.member_buf, &s.member_len, uid);
     s.tab = .roles;
 }
 
@@ -143,8 +213,7 @@ pub fn open(app: *App, server_id: []const u8) void {
     const s = &app.sset;
     s.deinit();
     s.* = .{};
-    @memcpy(s.server_buf[0..server_id.len], server_id);
-    s.server_len = @intCast(server_id.len);
+    put(&s.server_buf, &s.server_len, server_id);
     app.openOverlay(.server_settings);
 }
 
@@ -154,15 +223,21 @@ fn setTab(app: *App, tab: Tab) void {
     s.sel = 0;
     s.armed = false;
     s.perms_mode = false;
+    s.chan_mode = false;
+    s.dirty = false;
+    s.follow_len = 0;
+    s.filter_len = 0;
+    s.role_filter_len = 0;
     switch (tab) {
         .overview, .channels, .roles => {},
+        .members => app.requestMembers(s.server()),
         .emojis => manage(app, .fetch_emojis, "", "", ""),
         .invites => request(app, .fetch_invites, ""),
         .bans => request(app, .fetch_bans, ""),
     }
 }
 
-fn manage(app: *App, op: @import("../worker.zig").ManageOp, target: []const u8, body: []const u8, path: []const u8) void {
+fn manage(app: *App, op: ManageOp, target: []const u8, body: []const u8, path: []const u8) void {
     const j = app.worker.newJob() catch return;
     const a = j.alloc();
     j.kind = .{ .manage = .{
@@ -187,13 +262,140 @@ pub fn onEmojis(app: *App, server_id: []const u8, list: []const model.Emoji) voi
     if (s.sel >= s.emojis.len) s.sel = s.emojis.len -| 1;
 }
 
-/// Canais do servidor na ordem da lista.
-fn channelIds(app: *App, a: std.mem.Allocator) []const []const u8 {
+/// Sobreposições do canal chegaram (thread principal): cópia no arena próprio.
+pub fn onChannelPerms(app: *App, channel: []const u8, default: model.Override, roles: []const model.RolePerm) void {
+    const s = &app.sset;
+    if (!std.mem.eql(u8, channel, s.chan())) return;
+    if (s.chan_arena) |*ar| ar.deinit();
+    s.chan_arena = std.heap.ArenaAllocator.init(app.gpa);
+    const a = s.chan_arena.?.allocator();
+    s.chan_roles = &.{};
+    s.chan_default = default;
+    const out = a.alloc(model.RolePerm, roles.len) catch return;
+    for (roles, 0..) |r, i| out[i] = .{ .id = a.dupe(u8, r.id) catch "", .a = r.a, .d = r.d };
+    s.chan_roles = out;
+    s.chan_loading = false;
+}
+
+// ------------------------------------------------------------ canais e categorias
+
+/// Linha da aba Canais: cabeçalho de categoria ou canal.
+const CRow = union(enum) { cat: usize, chan: []const u8 };
+
+/// Sem categoria primeiro (ordem do servidor), depois cada categoria.
+fn chanRows(app: *App, a: std.mem.Allocator) []const CRow {
     const sv = app.store.server(app.sset.server()) orelse return &.{};
-    var out: std.ArrayList([]const u8) = .empty;
-    for (sv.channels) |cid| if (app.store.channels.get(cid) != null) out.append(a, cid) catch break;
+    var out: std.ArrayList(CRow) = .empty;
+    for (sv.channels) |cid| {
+        if (app.store.channels.get(cid) == null) continue;
+        const in_cat = blk: {
+            for (sv.categories) |cat| for (cat.channels) |x| if (std.mem.eql(u8, x, cid)) break :blk true;
+            break :blk false;
+        };
+        if (!in_cat) out.append(a, .{ .chan = cid }) catch break;
+    }
+    for (sv.categories, 0..) |cat, ci| {
+        out.append(a, .{ .cat = ci }) catch break;
+        for (cat.channels) |cid| if (app.store.channels.get(cid) != null) out.append(a, .{ .chan = cid }) catch break;
+    }
     return out.items;
 }
+
+fn chanAt(app: *App, i: usize) ?[]const u8 {
+    const rs = chanRows(app, app.fa());
+    if (i >= rs.len) return null;
+    return switch (rs[i]) {
+        .chan => |id| id,
+        .cat => null,
+    };
+}
+
+fn catAt(app: *App, i: usize) ?usize {
+    const rs = chanRows(app, app.fa());
+    if (i >= rs.len) return null;
+    return switch (rs[i]) {
+        .cat => |ci| ci,
+        .chan => null,
+    };
+}
+
+/// Categorias editáveis (a lista inteira é regravada a cada mudança).
+pub const CatL = struct { id: []const u8, title: []const u8, channels: std.ArrayList([]const u8) = .empty };
+
+fn catsDraft(app: *App, a: std.mem.Allocator) []CatL {
+    const sv = app.store.server(app.sset.server()) orelse return &.{};
+    const out = a.alloc(CatL, sv.categories.len) catch return &.{};
+    for (sv.categories, 0..) |cat, i| {
+        out[i] = .{ .id = cat.id, .title = cat.title };
+        out[i].channels.appendSlice(a, cat.channels) catch {};
+    }
+    return out;
+}
+
+/// Sobe/desce um canal: dentro da categoria; na borda, passa para a vizinha.
+/// Do topo da primeira categoria para cima, fica sem categoria; um canal sem
+/// categoria desce para o topo da primeira. false = não há para onde ir.
+pub fn moveChannel(a: std.mem.Allocator, cats: []CatL, cid: []const u8, down: bool) !bool {
+    for (cats, 0..) |*cat, ci| {
+        const k = for (cat.channels.items, 0..) |x, i| {
+            if (std.mem.eql(u8, x, cid)) break i;
+        } else continue;
+        const items = cat.channels.items;
+        if (!down) {
+            if (k > 0) {
+                std.mem.swap([]const u8, &items[k], &items[k - 1]);
+            } else {
+                _ = cat.channels.orderedRemove(k);
+                if (ci > 0) try cats[ci - 1].channels.append(a, cid);
+            }
+            return true;
+        }
+        if (k + 1 < items.len) {
+            std.mem.swap([]const u8, &items[k], &items[k + 1]);
+            return true;
+        }
+        if (ci + 1 >= cats.len) return false;
+        _ = cat.channels.orderedRemove(k);
+        try cats[ci + 1].channels.insert(a, 0, cid);
+        return true;
+    }
+    if (!down or cats.len == 0) return false;
+    try cats[0].channels.insert(a, 0, cid);
+    return true;
+}
+
+fn saveCats(app: *App, cats: []const CatL) void {
+    const a = app.fa();
+    const Out = struct { id: []const u8, title: []const u8, channels: []const []const u8 };
+    const out = a.alloc(Out, cats.len) catch return;
+    for (cats, 0..) |cat, i| out[i] = .{ .id = cat.id, .title = cat.title, .channels = cat.channels.items };
+    const body = if (out.len == 0) "{\"remove\":[\"Categories\"]}" else std.json.Stringify.valueAlloc(a, .{ .categories = out }, .{}) catch return;
+    manage(app, .edit_server, "", body, "");
+}
+
+fn follow(s: *State, id: []const u8) void {
+    put(&s.follow_buf, &s.follow_len, id);
+}
+
+/// J/K na aba Canais: move o canal ou a categoria da linha.
+fn moveRow(app: *App, down: bool) void {
+    const s = &app.sset;
+    if (!perms.has(myPerms(app), .manage_channel)) return app.setNotice("precisa de \"Gerenciar canais\" para mudar a ordem", .{}, true);
+    const a = app.fa();
+    const cats = catsDraft(app, a);
+    if (chanAt(app, s.sel)) |cid| {
+        if (!(moveChannel(a, cats, cid, down) catch return)) return;
+        follow(s, cid);
+    } else if (catAt(app, s.sel)) |ci| {
+        const other = if (down) ci + 1 else if (ci > 0) ci - 1 else return;
+        if (other >= cats.len) return;
+        std.mem.swap(CatL, &cats[ci], &cats[other]);
+        follow(s, cats[other].id);
+    } else return;
+    saveCats(app, cats);
+}
+
+// ------------------------------------------------------------ cargos
 
 /// Cargos do mais alto para o mais baixo; o 1º item da aba é o padrão (@everyone).
 fn roleList(app: *App, a: std.mem.Allocator) []const model.RoleEntry {
@@ -205,6 +407,175 @@ fn roleList(app: *App, a: std.mem.Allocator) []const model.RoleEntry {
         }
     }.lt);
     return out;
+}
+
+/// Cargo da linha `i` (null = o padrão @everyone).
+fn roleAt(app: *App, i: usize) ?model.RoleEntry {
+    const l = roleList(app, app.fa());
+    const off: usize = if (app.sset.member() == null) 1 else 0;
+    if (i < off) return null;
+    if (i - off >= l.len) return null;
+    return l[i - off];
+}
+
+/// J/K na aba Cargos: troca o cargo com o vizinho e grava a ordem inteira.
+fn moveRole(app: *App, down: bool) void {
+    const s = &app.sset;
+    const a = app.fa();
+    const l = roleList(app, a);
+    if (s.sel == 0 or s.sel - 1 >= l.len) return;
+    const i = s.sel - 1;
+    const j = if (down) i + 1 else if (i > 0) i - 1 else return;
+    if (j >= l.len) return;
+    if (!perms.has(myPerms(app), .manage_role)) return app.setNotice("precisa de \"Gerenciar cargos\" para mudar a ordem", .{}, true);
+    if (!canEditRole(app, l[i]) or !canEditRole(app, l[j])) return app.setNotice("só dá para mover cargos abaixo do seu", .{}, true);
+    const ids = a.alloc([]const u8, l.len) catch return;
+    for (l, 0..) |r, k| ids[k] = r.id;
+    std.mem.swap([]const u8, &ids[i], &ids[j]);
+    follow(s, l[i].id);
+    manage(app, .role_ranks, "", std.json.Stringify.valueAlloc(a, .{ .ranks = ids }, .{}) catch return, "");
+}
+
+// ------------------------------------------------------------ permissões (rascunho)
+
+/// O que está sendo editado no modo de permissões.
+const Ctx = struct { name: []const u8, a: u64, d: u64, tri: bool, editable: bool, role_id: []const u8 };
+
+fn chanOverride(app: *App, role_id: []const u8) model.Override {
+    for (app.sset.chan_roles) |r| if (std.mem.eql(u8, r.id, role_id)) return .{ .a = r.a, .d = r.d };
+    return .{};
+}
+
+fn permCtx(app: *App) Ctx {
+    const s = &app.sset;
+    const sv = app.store.server(s.server());
+    if (s.chan_mode) {
+        if (s.chan_sel == 0) return .{ .name = "@everyone", .a = s.chan_default.a, .d = s.chan_default.d, .tri = true, .editable = true, .role_id = "default" };
+        const l = roleList(app, app.fa());
+        if (s.chan_sel - 1 >= l.len) return .{ .name = "?", .a = 0, .d = 0, .tri = true, .editable = false, .role_id = "" };
+        const r = l[s.chan_sel - 1];
+        const o = chanOverride(app, r.id);
+        return .{ .name = r.name, .a = o.a, .d = o.d, .tri = true, .editable = canEditRole(app, r), .role_id = r.id };
+    }
+    if (roleAt(app, s.sel)) |r| return .{ .name = r.name, .a = r.permissions.a, .d = r.permissions.d, .tri = true, .editable = canEditRole(app, r), .role_id = r.id };
+    return .{ .name = "padrão (@everyone)", .a = if (sv) |x| x.default_permissions else 0, .d = 0, .tri = false, .editable = true, .role_id = "default" };
+}
+
+/// Índices de perm_list mostrados (no canal, só as que valem para canal).
+fn permRows(app: *App) []const usize {
+    var out: std.ArrayList(usize) = .empty;
+    for (perm_list, 0..) |pm, i| if (!app.sset.chan_mode or pm.chan) out.append(app.fa(), i) catch break;
+    return out.items;
+}
+
+fn enterPerms(app: *App) void {
+    const s = &app.sset;
+    if (!perms.has(myPerms(app), .manage_permissions)) return app.setNotice("precisa de \"Gerenciar permissões\"", .{}, true);
+    const cx = permCtx(app);
+    s.draft_a = cx.a;
+    s.draft_d = cx.d;
+    s.dirty = false;
+    s.armed = false;
+    s.perm_sel = 0;
+    s.perms_mode = true;
+}
+
+/// Espaço: herda → permite → nega (ou liga/desliga no padrão). `-`: nega direto.
+fn changePerm(app: *App, deny: bool) void {
+    const s = &app.sset;
+    const rows_ = permRows(app);
+    if (s.perm_sel >= rows_.len) return;
+    const cx = permCtx(app);
+    if (!cx.editable) return app.setNotice("cargo igual ou acima do seu: só leitura", .{}, true);
+    const m: u64 = @as(u64, 1) << perm_list[rows_[s.perm_sel]].bit;
+    // regra do backend: não dá para conceder o que eu não tenho
+    if (!isOwner(app) and myPerms(app) & m == 0) return app.setNotice("você não tem essa permissão, então não pode mudá-la", .{}, true);
+    s.armed = false;
+    if (!cx.tri) {
+        s.draft_a ^= m;
+    } else if (deny) {
+        s.draft_d ^= m;
+        s.draft_a &= ~m;
+    } else if (s.draft_a & m != 0) {
+        s.draft_a &= ~m;
+        s.draft_d |= m;
+    } else if (s.draft_d & m != 0) {
+        s.draft_d &= ~m;
+    } else s.draft_a |= m;
+    s.dirty = s.draft_a != cx.a or s.draft_d != cx.d;
+}
+
+fn savePerms(app: *App) void {
+    const s = &app.sset;
+    if (!s.dirty) return;
+    const cx = permCtx(app);
+    const a = app.fa();
+    const J = std.json.Stringify;
+    const body = if (cx.tri)
+        J.valueAlloc(a, .{ .permissions = .{ .allow = s.draft_a, .deny = s.draft_d } }, .{}) catch return
+    else
+        J.valueAlloc(a, .{ .permissions = s.draft_a }, .{}) catch return;
+    if (s.chan_mode) manage(app, .channel_perms_set, s.chan(), body, cx.role_id) else manage(app, .role_perms, cx.role_id, body, "");
+    s.dirty = false;
+    s.armed = false;
+    s.perms_mode = false;
+}
+
+// ------------------------------------------------------------ membros
+
+const MRow = struct { id: []const u8, name: []const u8 };
+const MList = struct { rows: []const MRow, total: usize };
+
+pub fn containsFold(hay: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (needle.len > hay.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i..][0..needle.len], needle)) return true;
+    }
+    return false;
+}
+
+/// Membros carregados do servidor, por nome, com a busca e o filtro de cargo.
+fn memberList(app: *App, a: std.mem.Allocator) MList {
+    const s = &app.sset;
+    const sid = s.server();
+    var out: std.ArrayList(MRow) = .empty;
+    var total: usize = 0;
+    var it = app.store.members.map.iterator();
+    while (it.next()) |kv| {
+        const key = kv.key_ptr.*;
+        if (key.len <= sid.len or !std.mem.startsWith(u8, key, sid) or key[sid.len] != 0) continue;
+        total += 1;
+        const uid = key[sid.len + 1 ..];
+        const m = kv.value_ptr;
+        if (s.role_filter_len > 0) {
+            const has = for (m.roles orelse &.{}) |r| {
+                if (std.mem.eql(u8, r, s.roleFilter())) break true;
+            } else false;
+            if (!has) continue;
+        }
+        const name = app.store.displayName(uid, sid);
+        if (s.filter_len > 0) {
+            const uname = if (app.store.users.get(uid)) |u| u.username else "";
+            if (!containsFold(name, s.filter()) and !containsFold(uname, s.filter())) continue;
+        }
+        out.append(a, .{ .id = uid, .name = name }) catch break;
+    }
+    std.mem.sort(MRow, out.items, {}, struct {
+        fn lt(_: void, x: MRow, y: MRow) bool {
+            return std.ascii.lessThanIgnoreCase(x.name, y.name);
+        }
+    }.lt);
+    return .{ .rows = out.items, .total = total };
+}
+
+/// Banimentos que passam pela busca (nome ou motivo): índices em `bans`.
+fn banRows(app: *App, a: std.mem.Allocator) []const usize {
+    const s = &app.sset;
+    var out: std.ArrayList(usize) = .empty;
+    for (s.bans, 0..) |b, i| if (containsFold(b.name, s.filter()) or containsFold(b.reason, s.filter())) out.append(a, i) catch break;
+    return out.items;
 }
 
 fn request(app: *App, op: @import("../worker.zig").AdminOp, arg: []const u8) void {
@@ -243,6 +614,8 @@ pub fn onInvites(app: *App, server_id: []const u8, list: []const model.ServerInv
         .creator = a.dupe(u8, iv.creator) catch "",
         .channel = a.dupe(u8, iv.channel) catch "",
         .uses = iv.uses orelse 0,
+        .max_uses = iv.max_uses orelse 0,
+        .expires = a.dupe(u8, iv.expires orelse "") catch "",
     }) catch {};
     s.invites = out.items;
     s.loading = false;
@@ -259,35 +632,83 @@ fn freshArenaImpl(s: *State, app: *App) ?std.mem.Allocator {
 }
 
 fn rows(app: *App) usize {
-    if (app.sset.perms_mode) return perm_list.len;
-    return switch (app.sset.tab) {
+    const s = &app.sset;
+    if (s.perms_mode) return permRows(app).len;
+    if (s.chan_mode) return roleList(app, app.fa()).len + 1;
+    return switch (s.tab) {
         .overview => 0,
-        .channels => channelIds(app, app.fa()).len,
+        .channels => chanRows(app, app.fa()).len,
         // cargo padrão + os outros (no modo membro, só os outros)
-        .roles => roleList(app, app.fa()).len + @as(usize, if (app.sset.member() == null) 1 else 0),
-        .emojis => app.sset.emojis.len,
-        .invites => app.sset.invites.len,
-        .bans => app.sset.bans.len,
+        .roles => roleList(app, app.fa()).len + @as(usize, if (s.member() == null) 1 else 0),
+        .members => memberList(app, app.fa()).rows.len,
+        .emojis => s.emojis.len,
+        .invites => s.invites.len,
+        .bans => banRows(app, app.fa()).len,
     };
 }
 
-/// Cargo da linha `i` (null = o padrão @everyone).
-fn roleAt(app: *App, i: usize) ?model.RoleEntry {
-    const l = roleList(app, app.fa());
-    const off: usize = if (app.sset.member() == null) 1 else 0;
-    if (i < off) return null;
-    if (i - off >= l.len) return null;
-    return l[i - off];
-}
-
 fn setTarget(s: *State, id: []const u8) void {
-    const n = @min(id.len, s.target_buf.len);
-    @memcpy(s.target_buf[0..n], id[0..n]);
-    s.target_len = @intCast(n);
+    put(&s.target_buf, &s.target_len, id);
 }
 
 fn ask(app: *App, f: Field, title: []const u8, initial: []const u8) void {
     app.openPrompt(.{ .server_field = f }, title, initial);
+}
+
+fn askPassword(app: *App, op: SecretOp, comptime fmt: []const u8, args: anytype) void {
+    var tb: [96]u8 = undefined;
+    app.sset.secret_op = op;
+    app.openPrompt(.server_password, std.fmt.bufPrint(&tb, fmt, args) catch "Senha da conta ou código 2FA", "");
+    app.overlay_input.mask = true;
+}
+
+/// Senha/código digitado (vai direto para o job, que o apaga).
+pub fn onPassword(app: *App, pw: []const u8) void {
+    const s = &app.sset;
+    if (pw.len == 0) return;
+    const j = app.worker.newJob() catch return;
+    const a = j.alloc();
+    j.kind = .{ .server_secret = .{
+        .op = s.secret_op,
+        .server = a.dupe(u8, s.server()) catch return,
+        .target = a.dupe(u8, s.target()) catch return,
+        .secret = a.dupe(u8, pw) catch return,
+    } };
+    app.worker.submit(j);
+    app.setNotice("{s}", .{if (s.secret_op == .delete_server) "apagando o servidor…" else "passando a posse…"}, false);
+}
+
+pub const InviteSpec = struct { secs: u64 = 0, uses: u32 = 0 };
+
+/// "7d 10", "1h", "nunca", "" → validade em segundos (0 = nunca) e usos
+/// (0 = sem limite). null = não entendi.
+pub fn parseInviteSpec(txt: []const u8) ?InviteSpec {
+    var out: InviteSpec = .{};
+    var it = std.mem.tokenizeAny(u8, txt, " ,·");
+    while (it.next()) |tok| {
+        if (std.ascii.eqlIgnoreCase(tok, "nunca")) continue;
+        const last = tok[tok.len - 1];
+        if (last == 'h' or last == 'd' or last == 'm') {
+            const n = std.fmt.parseInt(u32, tok[0 .. tok.len - 1], 10) catch return null;
+            const unit: u64 = if (last == 'd') 86400 else if (last == 'h') 3600 else 60;
+            out.secs = n * unit;
+        } else {
+            out.uses = std.fmt.parseInt(u32, tok, 10) catch return null;
+            if (out.uses > 100) return null;
+        }
+    }
+    // o backend aceita no máximo 30 dias; folga de 2 min para relógio adiantado
+    if (out.secs > 30 * 86400) return null;
+    if (out.secs == 30 * 86400) out.secs -= 120;
+    return out;
+}
+
+/// Canal do convite novo: o aberto (se for deste servidor) ou o primeiro.
+fn inviteChannel(app: *App) ?[]const u8 {
+    const sv = app.store.server(app.sset.server()) orelse return null;
+    if (app.sel_channel) |cur| for (sv.channels) |cid| if (std.mem.eql(u8, cid, cur)) return cid;
+    for (sv.channels) |cid| if (app.store.channels.get(cid)) |ch| if (ch.kind() == .text) return cid;
+    return null;
 }
 
 /// Resposta de um prompt desta tela (volta para ela depois).
@@ -300,9 +721,38 @@ pub fn onPrompt(app: *App, f: Field, txt: []const u8) void {
         .server_name => if (txt.len > 0) manage(app, .edit_server, "", J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
         .server_desc => manage(app, .edit_server, "", if (txt.len == 0) "{\"remove\":[\"Description\"]}" else J.valueAlloc(a, .{ .description = unescape(a, txt) }, .{}) catch return, ""),
         .server_icon => if (localPath(app, txt)) |p| manage(app, .server_icon, "", "", p),
+        .server_banner => if (txt.len == 0) manage(app, .edit_server, "", "{\"remove\":[\"Banner\"]}", "") else if (localPath(app, txt)) |p| manage(app, .server_banner, "", "", p),
+        .server_delete => {
+            const sv = app.store.server(s.server()) orelse return;
+            if (!std.mem.eql(u8, txt, sv.name)) return app.setNotice("o nome não confere — nada foi apagado", .{}, true);
+            askPassword(app, .delete_server, "APAGAR o servidor (sem volta): senha da conta ou código 2FA", .{});
+        },
         .channel_new_text, .channel_new_voice => if (txt.len > 0) manage(app, .create_channel, "", J.valueAlloc(a, .{ .type = if (f == .channel_new_voice) "Voice" else "Text", .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
         .channel_name => if (txt.len > 0) manage(app, .edit_channel, s.target(), J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
         .channel_desc => manage(app, .edit_channel, s.target(), if (txt.len == 0) "{\"remove\":[\"Description\"]}" else J.valueAlloc(a, .{ .description = unescape(a, txt) }, .{}) catch return, ""),
+        .channel_slow => {
+            const secs = if (txt.len == 0) 0 else std.fmt.parseInt(u32, txt, 10) catch return app.setNotice("modo lento: segundos entre mensagens (0 a 21600)", .{}, true);
+            if (secs > 21600) return app.setNotice("modo lento: no máximo 21600 segundos (6 h)", .{}, true);
+            manage(app, .edit_channel, s.target(), J.valueAlloc(a, .{ .slowmode = secs }, .{}) catch return, "");
+        },
+        .category_new => if (txt.len > 0) {
+            const cats = catsDraft(app, a);
+            const more = a.alloc(CatL, cats.len + 1) catch return;
+            @memcpy(more[0..cats.len], cats);
+            var rnd: [10]u8 = undefined;
+            app.io.random(&rnd);
+            const id = a.dupe(u8, &model.ulidNew(@intCast(sys.nowMs()), rnd)) catch return;
+            more[cats.len] = .{ .id = id, .title = txt[0..@min(txt.len, 32)] };
+            follow(s, id);
+            saveCats(app, more);
+        },
+        .category_name => if (txt.len > 0) {
+            const cats = catsDraft(app, a);
+            for (cats) |*cat| if (std.mem.eql(u8, cat.id, s.target())) {
+                cat.title = txt[0..@min(txt.len, 32)];
+            };
+            saveCats(app, cats);
+        },
         .role_new => if (txt.len > 0) manage(app, .create_role, "", J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
         .role_name => if (txt.len > 0) manage(app, .edit_role, s.target(), J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
         .role_colour => manage(app, .edit_role, s.target(), if (txt.len == 0) "{\"remove\":[\"Colour\"]}" else J.valueAlloc(a, .{ .colour = txt[0..@min(txt.len, 128)] }, .{}) catch return, ""),
@@ -329,6 +779,25 @@ pub fn onPrompt(app: *App, f: Field, txt: []const u8) void {
             if (txt.len == 0 or txt.len > 32) return;
             manage(app, .rename_emoji, s.target(), J.valueAlloc(a, .{ .name = txt }, .{}) catch return, "");
         },
+        .filter => {
+            put(&s.filter_buf, &s.filter_len, txt);
+            s.sel = 0;
+        },
+        .member_nick => manage(app, .edit_member, s.target(), if (txt.len == 0) "{\"remove\":[\"Nickname\"]}" else J.valueAlloc(a, .{ .nickname = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
+        .invite_new => {
+            const spec = parseInviteSpec(txt) orelse return app.setNotice("não entendi — exemplos: \"7d 10\" (7 dias, 10 usos), \"1h\", \"nunca\"; até 30d e 100 usos", .{}, true);
+            const cid = inviteChannel(app) orelse return app.setNotice("o servidor não tem canal de texto para o convite", .{}, true);
+            var w: std.ArrayList(u8) = .empty;
+            w.append(a, '{') catch return;
+            if (spec.uses > 0) w.appendSlice(a, std.fmt.allocPrint(a, "\"max_uses\":{d}", .{spec.uses}) catch return) catch return;
+            if (spec.secs > 0) {
+                var ib: [40]u8 = undefined;
+                const iso = perms.formatIso(&ib, sys.nowMs() + @as(i64, @intCast(spec.secs)) * 1000) catch return;
+                w.appendSlice(a, std.fmt.allocPrint(a, "{s}\"expires\":\"{s}\"", .{ if (spec.uses > 0) "," else "", iso }) catch return) catch return;
+            }
+            w.append(a, '}') catch return;
+            manage(app, .create_invite, cid, w.items, "");
+        },
     }
 }
 
@@ -344,34 +813,12 @@ fn localPath(app: *App, txt: []const u8) ?[]const u8 {
     return paths_mod.expandUser(app.fa(), app.paths.home, local) catch null;
 }
 
-/// Liga/desliga o bit `bit` (allow; `deny` para negar) no cargo da linha.
-fn togglePerm(app: *App, bit: u6, deny: bool) void {
-    const s = &app.sset;
-    const sv = app.store.server(s.server()) orelse return;
-    const m: u64 = @as(u64, 1) << bit;
-    const a = app.fa();
-    if (roleAt(app, s.sel)) |r| {
-        var al = r.permissions.a;
-        var dn = r.permissions.d;
-        if (deny) {
-            dn ^= m;
-            al &= ~m;
-        } else {
-            al ^= m;
-            dn &= ~m;
-        }
-        manage(app, .role_perms, r.id, std.json.Stringify.valueAlloc(a, .{ .permissions = .{ .allow = al, .deny = dn } }, .{}) catch return, "");
-    } else {
-        // cargo padrão: só liga/desliga (não existe negar)
-        manage(app, .role_perms, "default", std.json.Stringify.valueAlloc(a, .{ .permissions = sv.default_permissions ^ m }, .{}) catch return, "");
-    }
-}
-
 /// Modo membro: dá/tira o cargo da linha.
 fn toggleMemberRole(app: *App) void {
     const s = &app.sset;
     const uid = s.member() orelse return;
     const r = roleAt(app, s.sel) orelse return;
+    if (!canEditRole(app, r)) return app.setNotice("só dá para atribuir cargos abaixo do seu", .{}, true);
     const m = app.store.member(s.server(), uid) orelse return app.setNotice("membro ainda não carregado", .{}, true);
     const a = app.fa();
     var out: std.ArrayList([]const u8) = .empty;
@@ -388,17 +835,42 @@ fn toggleMemberRole(app: *App) void {
     manage(app, .edit_member, uid, body, "");
 }
 
+/// Depois de mover: acha a linha do id seguido e põe a seleção nela.
+fn applyFollow(app: *App) void {
+    const s = &app.sset;
+    if (s.follow_len == 0 or s.perms_mode or s.chan_mode) return;
+    const id = s.follow_buf[0..s.follow_len];
+    const a = app.fa();
+    switch (s.tab) {
+        .channels => {
+            const sv = app.store.server(s.server()) orelse return;
+            for (chanRows(app, a), 0..) |r, i| {
+                const rid = switch (r) {
+                    .chan => |x| x,
+                    .cat => |ci| sv.categories[ci].id,
+                };
+                if (std.mem.eql(u8, rid, id)) s.sel = i;
+            }
+        },
+        .roles => for (roleList(app, a), 0..) |r, i| {
+            if (std.mem.eql(u8, r.id, id)) s.sel = i + 1;
+        },
+        else => {},
+    }
+}
+
 pub fn draw(app: *App) void {
     const g = &app.grid;
     const t = &app.theme;
     const a = app.fa();
     const s = &app.sset;
     const sv = app.store.server(s.server()) orelse return app.closeOverlay();
+    applyFollow(app);
     const title = if (s.member()) |uid|
         std.fmt.allocPrint(a, "cargos de {s} · {s}", .{ app.store.displayName(uid, sv._id), sv.name[0..@min(sv.name.len, 30)] }) catch "cargos"
     else
         std.fmt.allocPrint(a, "configurações · {s}", .{sv.name[0..@min(sv.name.len, 40)]}) catch "configurações";
-    const inner = views.overlayBox(app, @min(90, g.w - 4), @min(30, g.h - 4), title);
+    const inner = views.overlayBox(app, @min(96, g.w - 4), @min(32, g.h - 4), title);
     const dim = t.get(.tertiary_foreground);
     g.cursor = null;
     // abas (só as permitidas)
@@ -409,6 +881,7 @@ pub fn draw(app: *App) void {
             .overview => " Visão geral ",
             .channels => " Canais ",
             .roles => " Cargos ",
+            .members => " Membros ",
             .emojis => " Emojis ",
             .invites => " Convites ",
             .bans => " Banimentos ",
@@ -422,23 +895,41 @@ pub fn draw(app: *App) void {
         drawOverview(app, inner, sv, &y);
     } else {
         const n = rows(app);
+        var head_rows: i32 = 0;
         if (s.perms_mode) {
-            const who = if (roleAt(app, s.sel)) |r| r.name else "padrão (@everyone)";
-            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Permissões do cargo {s}", .{who}) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
-            y += 1;
+            const cx = permCtx(app);
+            const where = if (s.chan_mode) std.fmt.allocPrint(a, " no canal #{s}", .{chanName(app, s.chan())}) catch "" else "";
+            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Permissões de {s}{s}{s}", .{ cx.name, where, if (s.dirty) "  — não salvo" else "" }) catch "", .{ .fg = if (s.dirty) t.get(.warning) else t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
+            head_rows = 1;
+        } else if (s.chan_mode) {
+            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Regras do canal #{s} por cargo{s}", .{ chanName(app, s.chan()), if (s.chan_loading) "  (carregando…)" else "" }) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
+            head_rows = 1;
+        } else if (s.tab == .members or s.tab == .bans) {
+            const count = if (s.tab == .members) blk: {
+                const ml = memberList(app, a);
+                break :blk std.fmt.allocPrint(a, "{d} / {d}", .{ ml.rows.len, ml.total }) catch "";
+            } else std.fmt.allocPrint(a, "{d} / {d}", .{ n, s.bans.len }) catch "";
+            var hx = inner.x + g.text(inner.x, y, count, .{ .fg = t.get(.accent), .style = .{ .bold = true } }) + 2;
+            if (s.filter_len > 0) hx += g.text(hx, y, std.fmt.allocPrint(a, "busca: {s}", .{s.filter()}) catch "", .{ .fg = t.get(.foreground), .max = 40 }) + 2;
+            if (s.role_filter_len > 0) for (sv.roles) |r| if (std.mem.eql(u8, r.id, s.roleFilter())) {
+                _ = g.text(hx, y, std.fmt.allocPrint(a, "cargo: {s}", .{r.name}) catch "", .{ .fg = t.get(.foreground), .max = 40 });
+            };
+            head_rows = 1;
         }
+        y += head_rows;
         if (s.loading and n == 0) {
             _ = g.text(inner.x, y, "carregando…", .{ .fg = dim, .style = .{ .italic = true } });
         } else if (n == 0) {
             _ = g.text(inner.x, y, switch (s.tab) {
-                .bans => "ninguém banido",
-                .invites => "nenhum convite",
+                .bans => if (s.filter_len > 0) "nenhum banimento com essa busca" else "ninguém banido",
+                .invites => "nenhum convite — n cria um",
                 .emojis => "nenhum emoji — n envia um (PNG/GIF até 500 KB)",
+                .members => "nenhum membro com esse filtro",
                 else => "vazio",
             }, .{ .fg = dim, .style = .{ .italic = true } });
         }
-        const cur_sel = if (s.perms_mode) s.perm_sel else s.sel;
-        const vis: usize = @intCast(@max(1, body_h - 1 - @as(i32, if (s.perms_mode) 1 else 0)));
+        const cur_sel = if (s.perms_mode) s.perm_sel else if (s.chan_mode) s.chan_sel else s.sel;
+        const vis: usize = @intCast(@max(1, body_h - 1 - head_rows));
         const first = if (cur_sel >= vis) cur_sel - vis + 1 else 0;
         var i = first;
         while (i < n and i < first + vis) : (i += 1) {
@@ -450,23 +941,31 @@ pub fn draw(app: *App) void {
             y += 1;
         }
     }
-    const hint: []const u8 = if (s.armed) switch (s.tab) {
+    const hint: []const u8 = if (s.perms_mode)
+        (if (s.armed) "Esc de novo DESCARTA as mudanças · s salva" else if (permCtx(app).tri) "↑↓ · Espaço herda→permite→nega · - nega · s salva · Esc volta" else "↑↓ · Espaço liga/desliga · s salva · Esc volta")
+    else if (s.armed) switch (s.tab) {
         .invites => "Enter de novo REVOGA o convite · Esc cancela",
         .bans => "Enter de novo DESBANE · Esc cancela",
         else => "x de novo APAGA · Esc cancela",
-    } else if (s.perms_mode)
-        (if (roleAt(app, s.sel) != null) "↑↓ · Espaço permite · - nega · Esc volta" else "↑↓ · Espaço liga/desliga · Esc volta")
+    } else if (s.chan_mode)
+        "↑↓ · Enter edita as regras desse cargo neste canal · Esc volta"
     else if (s.member() != null)
         "↑↓ · Espaço dá/tira o cargo · Esc fecha"
     else switch (s.tab) {
-        .overview => if (perms.has(myPerms(app), .manage_server)) "←→ aba · n nome · d descrição · i ícone · Esc fecha" else "←→ aba · Esc fecha",
-        .channels => "←→ · ↑↓ · Enter renomeia · d descrição · n novo texto · v novo voz · x apaga",
-        .roles => "←→ · ↑↓ · Enter renomeia · c cor · h destaque · p permissões · n novo · x apaga",
+        .overview => if (isOwner(app)) "←→ aba · n nome · d descrição · i ícone · b banner · X apaga o servidor · Esc" else if (perms.has(myPerms(app), .manage_server)) "←→ aba · n nome · d descrição · i ícone · b banner · Esc fecha" else "←→ aba · Esc fecha",
+        .channels => "Enter renomeia · d descr. · J/K move · p permissões · m maduro · t lento · n/v novo · c categoria · x apaga",
+        .roles => "Enter renomeia · c cor · h destaque · p permissões · J/K move · n novo · x apaga",
+        .members => if (isOwner(app)) "Enter cargos · / busca · f cargo · a apelido · k expulsa · b bane · t castigo · o passa a posse" else "Enter cargos · / busca · f filtra por cargo · a apelido · k expulsa · b bane · t castigo",
         .emojis => "←→ · ↑↓ · Enter renomeia · n envia (arquivo) · x apaga",
-        .invites => "←→ aba · ↑↓ · Enter revoga · c copia o código · Esc",
-        .bans => "←→ aba · ↑↓ · Enter desbane · Esc",
+        .invites => "←→ aba · ↑↓ · n novo · Enter revoga · c copia o link · Esc",
+        .bans => "←→ aba · ↑↓ · / busca (nome ou motivo) · Enter desbane · Esc",
     };
     _ = g.text(inner.x, inner.y + inner.h - 1, hint, .{ .fg = if (s.armed) t.get(.@"error") else dim, .max = inner.w });
+}
+
+fn chanName(app: *App, id: []const u8) []const u8 {
+    const ch = app.store.channels.get(id) orelse return "?";
+    return app.store.channelName(ch);
 }
 
 fn drawOverview(app: *App, inner: Rect, sv: *model.StoredServer, y: *i32) void {
@@ -480,7 +979,7 @@ fn drawOverview(app: *App, inner: Rect, sv: *model.StoredServer, y: *i32) void {
         .{ "Nome", sv.name },
         .{ "Dono", owner },
         .{ "Membros", std.fmt.allocPrint(a, "~{d}", .{sv.approximate_member_count}) catch "" },
-        .{ "Canais", std.fmt.allocPrint(a, "{d}", .{sv.channels.len}) catch "" },
+        .{ "Canais", std.fmt.allocPrint(a, "{d} em {d} categoria(s)", .{ sv.channels.len, sv.categories.len }) catch "" },
         .{ "Cargos", std.fmt.allocPrint(a, "{d}", .{sv.roles.len}) catch "" },
         .{ "ID", sv._id },
     };
@@ -507,11 +1006,15 @@ fn drawOverview(app: *App, inner: Rect, sv: *model.StoredServer, y: *i32) void {
                 return if (b) "sim" else "não";
             }
         }.f;
-        const mine = std.fmt.allocPrint(a, "Você pode: gerenciar {s} · canais {s} · cargos {s} · emojis {s} · expulsar {s} · banir {s}", .{
+        const mine = if (isOwner(app)) "Você é o dono: pode tudo." else std.fmt.allocPrint(a, "Você pode: gerenciar {s} · canais {s} · cargos {s} · emojis {s} · expulsar {s} · banir {s}", .{
             yes(perms.has(p, .manage_server)), yes(perms.has(p, .manage_channel)), yes(perms.has(p, .manage_role)), yes(perms.has(p, .manage_customisation)), yes(perms.has(p, .kick_members)), yes(perms.has(p, .ban_members)),
         }) catch "";
         _ = g.text(inner.x, y.*, mine, .{ .fg = dim, .max = inner.w });
     }
+}
+
+fn popcount(v: u64) u32 {
+    return @popCount(v);
 }
 
 fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, sel: bool, rbg: ?Color) void {
@@ -519,27 +1022,60 @@ fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, se
     const t = &app.theme;
     const a = app.fa();
     const s = &app.sset;
+    const dim = t.get(.tertiary_foreground);
     const fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground);
     const st: Style = .{ .bold = sel };
     if (s.perms_mode) {
-        const pm = perm_list[i];
+        const pr = permRows(app);
+        if (i >= pr.len) return;
+        const pm = perm_list[pr[i]];
         const m: u64 = @as(u64, 1) << pm.bit;
-        const mark: []const u8, const col = if (roleAt(app, s.sel)) |r|
-            (if (r.permissions.a & m != 0) .{ "[permite]", t.get(.success) } else if (r.permissions.d & m != 0) .{ "[nega]   ", t.get(.@"error") } else .{ "[herda]  ", t.get(.tertiary_foreground) })
-        else if (sv.default_permissions & m != 0) .{ "[sim]    ", t.get(.success) } else .{ "[não]    ", t.get(.tertiary_foreground) };
+        const cx = permCtx(app);
+        const locked = !cx.editable or (!isOwner(app) and myPerms(app) & m == 0);
+        const mark: []const u8, const col = if (cx.tri)
+            (if (s.draft_a & m != 0) .{ "[permite]", t.get(.success) } else if (s.draft_d & m != 0) .{ "[nega]   ", t.get(.@"error") } else .{ "[herda]  ", dim })
+        else if (s.draft_a & m != 0) .{ "[sim]    ", t.get(.success) } else .{ "[não]    ", dim };
         _ = g.text(inner.x + 1, y, mark, .{ .fg = col, .bg = rbg });
-        _ = g.text(inner.x + 12, y, pm.name, .{ .fg = fg, .bg = rbg, .style = st, .max = inner.w - 12 });
+        _ = g.text(inner.x + 12, y, pm.name, .{ .fg = if (locked) dim else fg, .bg = rbg, .style = st, .max = inner.w - 24 });
+        if (locked) _ = g.textRight(inner.x + inner.w - 1, y, "travada", .{ .fg = dim, .bg = rbg, .style = .{ .italic = true } });
+        return;
+    }
+    if (s.chan_mode) {
+        const l = roleList(app, a);
+        const name: []const u8, const o: model.Override, const colour: ?[]const u8 = if (i == 0)
+            .{ "@everyone", s.chan_default, null }
+        else if (i - 1 < l.len)
+            .{ l[i - 1].name, chanOverride(app, l[i - 1].id), l[i - 1].colour }
+        else
+            return;
+        const paint = views.parsePaint(colour) orelse views.Paint{ .solid = fg };
+        _ = views.drawPainted(g, inner.x + 1, y, name, paint, .{ .fg = fg, .bg = rbg, .style = st, .max = 34 });
+        const has = o.a != 0 or o.d != 0;
+        const info = if (has) std.fmt.allocPrint(a, "permite {d} · nega {d}", .{ popcount(o.a), popcount(o.d) }) catch "" else "sem regra";
+        _ = g.textRight(inner.x + inner.w - 1, y, info, .{ .fg = if (has) t.get(.foreground) else dim, .bg = rbg });
         return;
     }
     switch (s.tab) {
         .overview => {},
         .channels => {
-            const cid = channelIds(app, a)[i];
-            const ch = app.store.channels.get(cid) orelse return;
-            const glyph = if (ch.kind() == .voice) t.glyph(.channel_voice) else t.glyph(.channel_text);
-            const line = std.fmt.allocPrint(a, "{s} {s}", .{ glyph, app.store.channelName(ch) }) catch "";
-            const nx = g.text(inner.x + 1, y, line, .{ .fg = fg, .bg = rbg, .style = st, .max = 34 });
-            if (ch.description) |d| _ = g.text(inner.x + 3 + @max(nx, 30), y, d, .{ .fg = t.get(.tertiary_foreground), .bg = rbg, .max = inner.w - 34 });
+            const rs = chanRows(app, a);
+            if (i >= rs.len) return;
+            switch (rs[i]) {
+                .cat => |ci| {
+                    const cat = sv.categories[ci];
+                    _ = g.text(inner.x + 1, y, std.fmt.allocPrint(a, "▾ {s}", .{cat.title}) catch "", .{ .fg = t.get(.accent), .bg = rbg, .style = .{ .bold = true }, .max = inner.w - 16 });
+                    _ = g.textRight(inner.x + inner.w - 1, y, std.fmt.allocPrint(a, "{d} canal(is)", .{cat.channels.len}) catch "", .{ .fg = dim, .bg = rbg });
+                },
+                .chan => |cid| {
+                    const ch = app.store.channels.get(cid) orelse return;
+                    const glyph = if (ch.kind() == .voice) t.glyph(.channel_voice) else t.glyph(.channel_text);
+                    const line = std.fmt.allocPrint(a, "{s} {s}", .{ glyph, app.store.channelName(ch) }) catch "";
+                    const nx = g.text(inner.x + 3, y, line, .{ .fg = fg, .bg = rbg, .style = st, .max = 34 });
+                    var dx = inner.x + 5 + @max(nx, 30);
+                    if (ch.nsfw orelse false) dx += g.text(dx, y, "maduro", .{ .fg = t.get(.warning), .bg = rbg }) + 1;
+                    if (ch.description) |d| _ = g.text(dx, y, d, .{ .fg = dim, .bg = rbg, .max = inner.x + inner.w - dx });
+                },
+            }
         },
         .roles => {
             const r = roleAt(app, i) orelse {
@@ -557,8 +1093,27 @@ fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, se
             }
             const paint = views.parsePaint(r.colour) orelse views.Paint{ .solid = fg };
             cx += views.drawPainted(g, cx, y, r.name, paint, .{ .fg = fg, .bg = rbg, .style = st, .max = 32 });
-            const info = std.fmt.allocPrint(a, "{s}{s}", .{ if (r.hoist) "destacado · " else "", r.colour orelse "sem cor" }) catch "";
-            _ = g.textRight(inner.x + inner.w - 1, y, info, .{ .fg = t.get(.tertiary_foreground), .bg = rbg, .max = 40 });
+            const info = std.fmt.allocPrint(a, "{s}{s}{s}", .{ if (!canEditRole(app, r)) "travado (acima de você) · " else "", if (r.hoist) "destacado · " else "", r.colour orelse "sem cor" }) catch "";
+            _ = g.textRight(inner.x + inner.w - 1, y, info, .{ .fg = dim, .bg = rbg, .max = 50 });
+        },
+        .members => {
+            const ml = memberList(app, a).rows;
+            if (i >= ml.len) return;
+            const uid = ml[i].id;
+            const paint = views.parsePaint(app.store.roleColour(uid, sv._id)) orelse views.Paint{ .solid = fg };
+            const nx = views.drawPainted(g, inner.x + 1, y, ml[i].name, paint, .{ .fg = fg, .bg = rbg, .style = st, .max = 28 });
+            var dx = inner.x + 2 + @max(nx, 20);
+            if (app.store.users.get(uid)) |u| dx += g.text(dx, y, std.fmt.allocPrint(a, "@{s}#{s}{s}", .{ u.username, u.discriminator, if (u.bot != null) " [bot]" else "" }) catch "", .{ .fg = dim, .bg = rbg, .max = 28 }) + 2;
+            var info: std.ArrayList(u8) = .empty;
+            if (std.mem.eql(u8, uid, sv.owner)) info.appendSlice(a, "dono") catch {};
+            if (app.store.member(sv._id, uid)) |m| {
+                if (perms.timedOut(m, sys.nowMs())) info.appendSlice(a, if (info.items.len > 0) " · de castigo" else "de castigo") catch {};
+                for (app.store.memberRoles(a, uid, sv._id)) |r| {
+                    if (info.items.len > 0) info.appendSlice(a, " · ") catch {};
+                    info.appendSlice(a, r.name) catch {};
+                }
+            }
+            _ = g.textRight(inner.x + inner.w - 1, y, info.items, .{ .fg = dim, .bg = rbg, .max = inner.x + inner.w - 1 - dx });
         },
         .emojis => {
             const e = s.emojis[i];
@@ -571,33 +1126,74 @@ fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, se
         .invites => {
             const iv = s.invites[i];
             const who = app.store.displayName(iv.creator, sv._id);
-            const chn = if (app.store.channels.get(iv.channel)) |ch| app.store.channelName(ch) else "?";
-            _ = g.text(inner.x + 1, y, std.fmt.allocPrint(a, "{s}  por {s} · #{s} · {d} uso(s)", .{ iv.code, who, chn, iv.uses }) catch "", .{ .fg = fg, .bg = rbg, .style = st, .max = inner.w - 1 });
+            const uses = if (iv.max_uses > 0) std.fmt.allocPrint(a, "{d}/{d} usos", .{ iv.uses, iv.max_uses }) catch "" else std.fmt.allocPrint(a, "{d} uso(s)", .{iv.uses}) catch "";
+            const exp = if (iv.expires.len >= 16) std.fmt.allocPrint(a, " · expira {s} {s} UTC", .{ iv.expires[0..10], iv.expires[11..16] }) catch "" else " · não expira";
+            _ = g.text(inner.x + 1, y, std.fmt.allocPrint(a, "{s}  por {s} · #{s} · {s}{s}", .{ iv.code, who, chanName(app, iv.channel), uses, exp }) catch "", .{ .fg = fg, .bg = rbg, .style = st, .max = inner.w - 1 });
         },
         .bans => {
-            const b = s.bans[i];
+            const idx = banRows(app, a);
+            if (i >= idx.len) return;
+            const b = s.bans[idx[i]];
             _ = g.text(inner.x + 1, y, std.fmt.allocPrint(a, "{s}  {s}", .{ b.name, if (b.reason.len > 0) b.reason else "(sem motivo)" }) catch "", .{ .fg = fg, .bg = rbg, .style = st, .max = inner.w - 1 });
         },
     }
 }
 
+/// Esc: sai de um nível (rascunho, regras do canal, arma, busca). false = fechar.
+pub fn back(app: *App) bool {
+    const s = &app.sset;
+    if (s.perms_mode) {
+        if (s.dirty and !s.armed) {
+            s.armed = true;
+            return true;
+        }
+        s.perms_mode = false;
+        s.dirty = false;
+        s.armed = false;
+        return true;
+    }
+    if (s.armed) {
+        s.armed = false;
+        return true;
+    }
+    if (s.chan_mode) {
+        s.chan_mode = false;
+        return true;
+    }
+    if (s.filter_len > 0 or s.role_filter_len > 0) {
+        s.filter_len = 0;
+        s.role_filter_len = 0;
+        s.sel = 0;
+        return true;
+    }
+    return false;
+}
+
 pub fn onKey(app: *App, key: c.SDL_Keycode) void {
     const s = &app.sset;
     const n = rows(app);
-    if (s.perms_mode) switch (key) {
-        c.SDLK_ESCAPE => {
-            s.perms_mode = false;
-            return;
-        },
-        c.SDLK_UP => return {
-            s.perm_sel -|= 1;
-        },
-        c.SDLK_DOWN => return {
-            if (s.perm_sel + 1 < perm_list.len) s.perm_sel += 1;
-        },
-        c.SDLK_RETURN, c.SDLK_KP_ENTER, c.SDLK_SPACE => return togglePerm(app, perm_list[s.perm_sel].bit, false),
-        else => return,
-    };
+    const enter = key == c.SDLK_RETURN or key == c.SDLK_KP_ENTER;
+    if (s.perms_mode) {
+        switch (key) {
+            c.SDLK_UP => s.perm_sel -|= 1,
+            c.SDLK_DOWN => {
+                if (s.perm_sel + 1 < n) s.perm_sel += 1;
+            },
+            c.SDLK_SPACE => changePerm(app, false),
+            else => if (enter) changePerm(app, false),
+        }
+        return;
+    }
+    if (s.chan_mode) {
+        switch (key) {
+            c.SDLK_UP => s.chan_sel -|= 1,
+            c.SDLK_DOWN => {
+                if (s.chan_sel + 1 < n) s.chan_sel += 1;
+            },
+            else => if (enter and !s.chan_loading) enterPerms(app),
+        }
+        return;
+    }
     switch (key) {
         c.SDLK_LEFT, c.SDLK_RIGHT => {
             var tab = s.tab;
@@ -612,24 +1208,42 @@ pub fn onKey(app: *App, key: c.SDL_Keycode) void {
         c.SDLK_UP => {
             s.sel -|= 1;
             s.armed = false;
+            s.follow_len = 0;
         },
         c.SDLK_DOWN => {
             if (s.sel + 1 < n) s.sel += 1;
             s.armed = false;
+            s.follow_len = 0;
         },
         c.SDLK_SPACE => if (s.member() != null) toggleMemberRole(app),
         c.SDLK_RETURN, c.SDLK_KP_ENTER => if (n > 0 and s.sel < n) {
             if (s.member() != null) return toggleMemberRole(app);
             switch (s.tab) {
-                .channels => {
-                    const cid = channelIds(app, app.fa())[s.sel];
+                .channels => if (chanAt(app, s.sel)) |cid| {
                     setTarget(s, cid);
-                    const ch = app.store.channels.get(cid) orelse return;
-                    ask(app, .channel_name, "Nome do canal", app.store.channelName(ch));
+                    ask(app, .channel_name, "Nome do canal", chanName(app, cid));
+                } else if (catAt(app, s.sel)) |ci| {
+                    const sv = app.store.server(s.server()) orelse return;
+                    setTarget(s, sv.categories[ci].id);
+                    ask(app, .category_name, "Nome da categoria", sv.categories[ci].title);
                 },
                 .roles => if (roleAt(app, s.sel)) |r| {
+                    if (!canEditRole(app, r)) return app.setNotice("cargo igual ou acima do seu: só leitura", .{}, true);
                     setTarget(s, r.id);
                     ask(app, .role_name, "Nome do cargo", r.name);
+                },
+                .members => {
+                    const ml = memberList(app, app.fa()).rows;
+                    if (s.sel >= ml.len) return;
+                    if (!perms.has(myPerms(app), .assign_roles)) return app.setNotice("precisa de \"Atribuir cargos\"", .{}, true);
+                    var ub: [32]u8 = undefined;
+                    const uid = ml[s.sel].id;
+                    if (uid.len > ub.len) return;
+                    @memcpy(ub[0..uid.len], uid);
+                    var sb: [32]u8 = undefined;
+                    const sid = s.server();
+                    @memcpy(sb[0..sid.len], sid);
+                    openMemberRoles(app, sb[0..sid.len], ub[0..uid.len]);
                 },
                 .emojis => {
                     setTarget(s, s.emojis[s.sel].id);
@@ -641,10 +1255,73 @@ pub fn onKey(app: *App, key: c.SDL_Keycode) void {
                         return;
                     }
                     s.armed = false;
-                    if (s.tab == .bans) request(app, .unban, s.bans[s.sel].user) else request(app, .revoke_invite, s.invites[s.sel].code);
+                    if (s.tab == .bans) {
+                        const idx = banRows(app, app.fa());
+                        if (s.sel < idx.len) request(app, .unban, s.bans[idx[s.sel]].user);
+                    } else request(app, .revoke_invite, s.invites[s.sel].code);
                 },
                 .overview => {},
             }
+        },
+        else => {},
+    }
+}
+
+/// Tecla de ação que pede a mesma tecla duas vezes. true = pode executar.
+fn confirmed(s: *State) bool {
+    if (!s.armed) {
+        s.armed = true;
+        return false;
+    }
+    s.armed = false;
+    return true;
+}
+
+fn memberAction(app: *App, ch: u8) void {
+    const s = &app.sset;
+    const p = myPerms(app);
+    if (ch == '/') return ask(app, .filter, "Buscar membro (nome ou usuário; vazio limpa)", s.filter());
+    if (ch == 'f') {
+        // passa pelos cargos: nenhum → 1º → 2º → … → nenhum
+        const l = roleList(app, app.fa());
+        var next: usize = 0;
+        if (s.role_filter_len > 0) for (l, 0..) |r, i| if (std.mem.eql(u8, r.id, s.roleFilter())) {
+            next = i + 1;
+        };
+        if (next < l.len) put(&s.role_filter_buf, &s.role_filter_len, l[next].id) else s.role_filter_len = 0;
+        s.sel = 0;
+        return;
+    }
+    const ml = memberList(app, app.fa()).rows;
+    if (s.sel >= ml.len) return;
+    var ub: [32]u8 = undefined;
+    if (ml[s.sel].id.len > ub.len) return;
+    const uid = ub[0..ml[s.sel].id.len];
+    @memcpy(uid, ml[s.sel].id);
+    var sb: [32]u8 = undefined;
+    const sid = sb[0..s.server_len];
+    @memcpy(sid, s.server());
+    const is_self = std.mem.eql(u8, uid, app.store.self_id);
+    switch (ch) {
+        'a' => {
+            if (!(if (is_self) perms.has(p, .change_nickname) else perms.has(p, .manage_nicknames) and canActOn(app, uid))) return app.setNotice("você não pode mudar o apelido dessa pessoa", .{}, true);
+            setTarget(s, uid);
+            const cur = if (app.store.member(sid, uid)) |m| m.nickname orelse "" else "";
+            ask(app, .member_nick, "Apelido no servidor (vazio tira)", cur);
+        },
+        'k', 'b', 't' => {
+            const need: perms.Perm = if (ch == 'k') .kick_members else if (ch == 'b') .ban_members else .timeout_members;
+            if (!perms.has(p, need) or !canActOn(app, uid)) return app.setNotice("você não pode fazer isso com essa pessoa (cargo igual/acima do seu, dono ou você)", .{}, true);
+            const timed = if (app.store.member(sid, uid)) |m| perms.timedOut(m, sys.nowMs()) else false;
+            moderation.open(app, if (ch == 'k') .kick else if (ch == 'b') .ban else if (timed) .untimeout else .timeout, sid, uid);
+        },
+        'o' => {
+            if (!isOwner(app)) return;
+            if (is_self) return;
+            if (app.store.users.get(uid)) |u| if (u.bot != null) return app.setNotice("não dá para passar a posse a um bot", .{}, true);
+            setTarget(s, uid);
+            const name = app.store.displayName(uid, sid);
+            askPassword(app, .transfer_owner, "PASSAR A POSSE para {s} (sem volta): senha ou código 2FA", .{name[0..@min(name.len, 24)]});
         },
         else => {},
     }
@@ -655,94 +1332,188 @@ pub fn onText(app: *App, txt: []const u8) void {
     if (txt.len != 1) return;
     const ch = txt[0];
     if (s.perms_mode) {
-        if (ch == '-' and roleAt(app, s.sel) != null) togglePerm(app, perm_list[s.perm_sel].bit, true);
+        switch (ch) {
+            '-' => if (permCtx(app).tri) changePerm(app, true),
+            's' => savePerms(app),
+            else => {},
+        }
         return;
     }
-    if (s.member() != null) return;
+    if (s.chan_mode or s.member() != null) return;
     const n = rows(app);
+    const p = myPerms(app);
     switch (s.tab) {
-        .overview => if (perms.has(myPerms(app), .manage_server)) {
+        .overview => if (perms.has(p, .manage_server)) {
             const sv = app.store.server(s.server()) orelse return;
             switch (ch) {
                 'n' => ask(app, .server_name, "Nome do servidor", sv.name),
                 'd' => ask(app, .server_desc, "Descrição (\\n quebra linha; vazio apaga)", sv.description orelse ""),
                 'i' => ask(app, .server_icon, "Ícone do servidor (caminho; até 2,5 MB)", "~/"),
+                'b' => ask(app, .server_banner, "Banner do servidor (caminho; até 6 MB; vazio tira)", "~/"),
+                'X' => if (isOwner(app)) ask(app, .server_delete, "APAGAR o servidor: digite o nome dele para confirmar", ""),
                 else => {},
             }
         },
-        .channels => switch (ch) {
-            'n' => ask(app, .channel_new_text, "Nome do novo canal de texto", ""),
-            'v' => ask(app, .channel_new_voice, "Nome do novo canal de voz", ""),
-            'd' => if (s.sel < n) {
-                const cid = channelIds(app, app.fa())[s.sel];
-                setTarget(s, cid);
-                const c2 = app.store.channels.get(cid) orelse return;
-                ask(app, .channel_desc, "Descrição do canal (vazio apaga)", c2.description orelse "");
-            },
-            'x' => if (s.sel < n) {
-                if (!s.armed) {
-                    s.armed = true;
-                    return;
-                }
-                s.armed = false;
-                manage(app, .delete_channel, channelIds(app, app.fa())[s.sel], "", "");
-            },
-            else => {},
+        .channels => {
+            const cid = chanAt(app, s.sel);
+            const can = perms.has(p, .manage_channel);
+            switch (ch) {
+                'J', 'K' => moveRow(app, ch == 'J'),
+                'p' => if (cid) |id| {
+                    put(&s.chan_buf, &s.chan_len, id);
+                    s.chan_mode = true;
+                    s.chan_sel = 0;
+                    s.chan_loading = true;
+                    s.chan_default = .{};
+                    s.chan_roles = &.{};
+                    manage(app, .channel_perms_fetch, id, "", "");
+                },
+                else => if (can) switch (ch) {
+                    'n' => ask(app, .channel_new_text, "Nome do novo canal de texto", ""),
+                    'v' => ask(app, .channel_new_voice, "Nome do novo canal de voz", ""),
+                    'c' => ask(app, .category_new, "Nome da nova categoria", ""),
+                    'd' => if (cid) |id| {
+                        setTarget(s, id);
+                        const c2 = app.store.channels.get(id) orelse return;
+                        ask(app, .channel_desc, "Descrição do canal (vazio apaga)", c2.description orelse "");
+                    },
+                    'm' => if (cid) |id| {
+                        const c2 = app.store.channels.get(id) orelse return;
+                        manage(app, .edit_channel, id, if (c2.nsfw orelse false) "{\"nsfw\":false}" else "{\"nsfw\":true}", "");
+                    },
+                    't' => if (cid) |id| {
+                        setTarget(s, id);
+                        ask(app, .channel_slow, "Modo lento: segundos entre mensagens (0 desliga; até 21600)", "");
+                    },
+                    'x' => if (s.sel < n and confirmed(s)) {
+                        if (cid) |id| {
+                            manage(app, .delete_channel, id, "", "");
+                        } else if (catAt(app, s.sel)) |ci| {
+                            // os canais da categoria ficam "sem categoria"
+                            const cats = catsDraft(app, app.fa());
+                            const rest = app.fa().alloc(CatL, cats.len - 1) catch return;
+                            var k: usize = 0;
+                            for (cats, 0..) |cat, i| if (i != ci) {
+                                rest[k] = cat;
+                                k += 1;
+                            };
+                            saveCats(app, rest);
+                        }
+                    },
+                    else => {},
+                },
+            }
         },
         .roles => {
             const r = roleAt(app, s.sel);
+            if (ch == 'J' or ch == 'K') return moveRole(app, ch == 'J');
+            if (ch == 'p') return enterPerms(app);
+            if (!perms.has(p, .manage_role)) return;
+            if (ch == 'n') return ask(app, .role_new, "Nome do novo cargo", "");
+            const x = r orelse return;
+            if (ch != 'c' and ch != 'h' and ch != 'x') return;
+            if (!canEditRole(app, x)) return app.setNotice("cargo igual ou acima do seu: só leitura", .{}, true);
             switch (ch) {
-                'n' => ask(app, .role_new, "Nome do novo cargo", ""),
-                'p' => {
-                    s.perms_mode = true;
-                    s.perm_sel = 0;
-                },
-                'c' => if (r) |x| {
+                'c' => {
                     setTarget(s, x.id);
                     ask(app, .role_colour, "Cor (#hex, nome CSS ou linear-gradient(…); vazio tira)", x.colour orelse "");
                 },
-                'h' => if (r) |x| manage(app, .edit_role, x.id, if (x.hoist) "{\"hoist\":false}" else "{\"hoist\":true}", ""),
-                'x' => if (r) |x| {
-                    if (!s.armed) {
-                        s.armed = true;
-                        return;
-                    }
-                    s.armed = false;
-                    manage(app, .delete_role, x.id, "", "");
-                },
+                'h' => manage(app, .edit_role, x.id, if (x.hoist) "{\"hoist\":false}" else "{\"hoist\":true}", ""),
+                'x' => if (confirmed(s)) manage(app, .delete_role, x.id, "", ""),
                 else => {},
             }
         },
+        .members => memberAction(app, ch),
         .emojis => switch (ch) {
             'n' => ask(app, .emoji_path, "Imagem do emoji (caminho; o nome vem do arquivo)", "~/"),
-            'x' => if (s.sel < n) {
-                if (!s.armed) {
-                    s.armed = true;
-                    return;
-                }
-                s.armed = false;
-                manage(app, .delete_emoji, s.emojis[s.sel].id, "", "");
+            'x' => if (s.sel < n and confirmed(s)) manage(app, .delete_emoji, s.emojis[s.sel].id, "", ""),
+            else => {},
+        },
+        .invites => switch (ch) {
+            'n' => ask(app, .invite_new, "Convite novo — validade e usos (ex.: 7d 10 · 1h · nunca)", "7d"),
+            'c' => if (s.sel < s.invites.len) {
+                var zb: [160]u8 = undefined;
+                const code = s.invites[s.sel].code;
+                // stt.gg só existe no Stoat oficial; nas outras instâncias vai o link do cliente web
+                const base = std.mem.trimEnd(u8, app.app_url orelse "", "/");
+                const link = if (std.mem.find(u8, base, "stoat.chat") != null)
+                    std.fmt.bufPrintSentinel(&zb, "https://stt.gg/{s}", .{code}, 0) catch return
+                else if (base.len > 0)
+                    std.fmt.bufPrintSentinel(&zb, "{s}/invite/{s}", .{ base, code }, 0) catch return
+                else
+                    std.fmt.bufPrintSentinel(&zb, "{s}", .{code}, 0) catch return;
+                _ = c.SDL_SetClipboardText(link.ptr);
+                app.setNotice("convite copiado: {s}", .{link}, false);
             },
             else => {},
         },
-        .invites => if (ch == 'c' and s.sel < s.invites.len) {
-            var zb: [64]u8 = undefined;
-            const code = s.invites[s.sel].code;
-            if (code.len >= zb.len) return;
-            @memcpy(zb[0..code.len], code);
-            zb[code.len] = 0;
-            _ = c.SDL_SetClipboardText(&zb);
-            app.setNotice("código do convite copiado: {s}", .{code}, false);
-        },
-        .bans => {},
+        .bans => if (ch == '/') ask(app, .filter, "Buscar banimento (nome ou motivo; vazio limpa)", s.filter()),
     }
 }
 
 pub fn click(app: *App, i: usize) void {
-    if (app.sset.perms_mode) {
-        app.sset.perm_sel = i;
+    const s = &app.sset;
+    if (s.perms_mode) {
+        s.perm_sel = i;
         return;
     }
-    app.sset.sel = i;
-    app.sset.armed = false;
+    if (s.chan_mode) {
+        s.chan_sel = i;
+        return;
+    }
+    s.sel = i;
+    s.armed = false;
+    s.follow_len = 0;
+}
+
+fn testCats(a: std.mem.Allocator, spec: []const []const []const u8) ![]CatL {
+    const out = try a.alloc(CatL, spec.len);
+    for (spec, 0..) |chs, i| {
+        out[i] = .{ .id = "c", .title = "t" };
+        try out[i].channels.appendSlice(a, chs);
+    }
+    return out;
+}
+
+test "moveChannel: dentro, entre categorias e para fora" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cats = try testCats(a, &.{ &.{ "a", "b" }, &.{"c"} });
+    // dentro da categoria
+    try std.testing.expect(try moveChannel(a, cats, "a", true));
+    try std.testing.expectEqualStrings("b", cats[0].channels.items[0]);
+    // do fim de uma para o topo da próxima
+    try std.testing.expect(try moveChannel(a, cats, "a", true));
+    try std.testing.expectEqual(@as(usize, 1), cats[0].channels.items.len);
+    try std.testing.expectEqualStrings("a", cats[1].channels.items[0]);
+    // do topo de uma para o fim da anterior
+    try std.testing.expect(try moveChannel(a, cats, "a", false));
+    try std.testing.expectEqualStrings("a", cats[0].channels.items[1]);
+    // último canal da última categoria não desce
+    try std.testing.expect(!try moveChannel(a, cats, "c", true));
+    // do topo da primeira para cima: fica sem categoria
+    try std.testing.expect(try moveChannel(a, cats, "b", false));
+    try std.testing.expectEqual(@as(usize, 1), cats[0].channels.items.len);
+    // sem categoria desce para o topo da primeira; não sobe
+    try std.testing.expect(!try moveChannel(a, cats, "b", false));
+    try std.testing.expect(try moveChannel(a, cats, "b", true));
+    try std.testing.expectEqualStrings("b", cats[0].channels.items[0]);
+}
+
+test "parseInviteSpec" {
+    try std.testing.expectEqual(InviteSpec{ .secs = 7 * 86400, .uses = 10 }, parseInviteSpec("7d 10").?);
+    try std.testing.expectEqual(InviteSpec{ .secs = 3600 }, parseInviteSpec("1h").?);
+    try std.testing.expectEqual(InviteSpec{}, parseInviteSpec("nunca").?);
+    try std.testing.expectEqual(InviteSpec{}, parseInviteSpec("").?);
+    try std.testing.expectEqual(InviteSpec{ .secs = 30 * 86400 - 120 }, parseInviteSpec("30d").?);
+    try std.testing.expect(parseInviteSpec("31d") == null);
+    try std.testing.expect(parseInviteSpec("500") == null);
+    try std.testing.expect(parseInviteSpec("abc") == null);
+}
+
+test "containsFold" {
+    try std.testing.expect(containsFold("Dono do Teste", "dono"));
+    try std.testing.expect(containsFold("abc", ""));
+    try std.testing.expect(!containsFold("abc", "abcd"));
 }

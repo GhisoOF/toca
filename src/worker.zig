@@ -63,6 +63,8 @@ pub const Job = struct {
         moderate: struct { op: ModOp, server: []const u8, user: []const u8, name: []const u8 = "", reason: ?[]const u8 = null, seconds: u32 = 0 },
         leave_server: struct { server: []const u8, name: []const u8 = "", silent: bool },
         server_admin: struct { op: AdminOp, server: []const u8, arg: []const u8 = "" },
+        /// apagar o servidor / passar a posse: a senha vira ticket de MFA
+        server_secret: struct { op: SecretOp, server: []const u8, target: []const u8 = "", secret: []u8 },
         manage: struct { op: ManageOp, server: []const u8, target: []const u8 = "", body: []const u8 = "", path: []const u8 = "" },
         ack_server: []const u8,
         create_invite: []const u8,
@@ -156,7 +158,8 @@ pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
 
 /// Gestão do servidor (aba Canais/Cargos/Emojis/Visão geral). `target`: id do
 /// canal/cargo/membro/emoji; `body`: JSON pronto; `path`: arquivo local (ícone, emoji).
-pub const ManageOp = enum { edit_server, server_icon, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
+pub const SecretOp = enum { delete_server, transfer_owner };
+pub const ManageOp = enum { edit_server, server_icon, server_banner, role_ranks, channel_perms_fetch, channel_perms_set, create_invite, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
 
 /// Executa uma ação de gestão. Devolve o evento a postar (aviso ou lista de
 /// emojis) ou null (já avisou o erro).
@@ -183,6 +186,42 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
             const b = try std.json.Stringify.valueAlloc(a, .{ .icon = id }, .{});
             _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail("ícone", err);
             break :blk "ícone trocado";
+        },
+        .server_banner => blk: {
+            if (self.autumn.len == 0) return error.UploadUnavailable;
+            const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(6_000_000)) catch |err| {
+                self.notice("banner", if (err == error.StreamTooLong) "imagem maior que 6 MB" else @errorName(err), true);
+                return null;
+            };
+            const id = api.uploadTag(a, self.autumn, "banners", std.fs.path.basename(path), data) catch |err| return self.manageFail("envio do banner", err);
+            const b = try std.json.Stringify.valueAlloc(a, .{ .banner = id }, .{});
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail("banner", err);
+            break :blk "banner trocado";
+        },
+        .role_ranks => blk: {
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/roles/ranks", .{sid}), body) catch |err| return self.manageFail("ordem dos cargos", err);
+            break :blk "ordem dos cargos salva";
+        },
+        .channel_perms_set, .channel_perms_fetch => {
+            if (op == .channel_perms_set) {
+                _ = api.call(a, .PUT, p(&pb, "/channels/{s}/permissions/{s}", .{ target, path }), body) catch |err| return self.manageFail("permissões do canal", err);
+                self.notice("permissões do canal salvas", "", false);
+            }
+            var ub: [1024]u8 = undefined;
+            const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}", .{ api.base, target }) catch return null;
+            const cp = api.json(model.ChannelPerms, a, .GET, u, null) catch |err| return self.manageFail("permissões do canal", err);
+            var roles: std.ArrayList(model.RolePerm) = .empty;
+            if (cp.role_permissions) |rp| {
+                var it = rp.map.iterator();
+                while (it.next()) |kv| try roles.append(a, .{ .id = try a.dupe(u8, kv.key_ptr.*), .a = kv.value_ptr.a, .d = kv.value_ptr.d });
+            }
+            return .{ .channel_perms = .{ .channel = try a.dupe(u8, target), .default = cp.default_permissions orelse .{}, .roles = roles.items } };
+        },
+        .create_invite => {
+            _ = api.call(a, .POST, p(&pb, "/channels/{s}/invites", .{target}), body) catch |err| return self.manageFail("criar convite", err);
+            self.notice("convite criado", "", false);
+            const list = api.fetchInvites(a, sid) catch return null;
+            return .{ .invites_data = .{ .server = try a.dupe(u8, sid), .data = list } };
         },
         .create_channel => blk: {
             _ = api.call(a, .POST, p(&pb, "/servers/{s}/channels", .{sid}), body) catch |err| return self.manageFail("criar canal", err);
@@ -258,6 +297,9 @@ fn manageError(err: anyerror) []const u8 {
     if (eq(u8, t, "TooManyEmoji")) return "limite de emojis do servidor (100)";
     if (eq(u8, t, "FailedValidation")) return "valor inválido (tamanho ou formato)";
     if (eq(u8, t, "CannotGiveMissingPermissions")) return "você não pode dar permissões que não tem";
+    if (eq(u8, t, "CannotRemoveOwnChannelView")) return "isso tiraria o seu próprio acesso";
+    if (eq(u8, t, "InvalidCredentials")) return "senha ou código errado";
+    if (eq(u8, t, "NotOwner")) return "só o dono pode fazer isso";
     return modError(err);
 }
 
@@ -374,6 +416,7 @@ pub const Worker = struct {
             .set_token => |t| if (t) |s| std.crypto.secureZero(u8, s),
             .session_end => |x| std.crypto.secureZero(u8, x.password),
             .bots => |x| std.crypto.secureZero(u8, x.secret),
+            .server_secret => |x| std.crypto.secureZero(u8, x.secret),
             else => {},
         }
         j.arena.deinit();
@@ -659,6 +702,33 @@ pub const Worker = struct {
             },
             .bots => |x| {
                 if (try botsImpl(self, a, x.op, x.id, x.body, x.path, x.secret)) |k| e.kind = k else return;
+            },
+            .server_secret => |x| {
+                const ticket = api.mfaTicketAuto(a, x.secret) catch |err| {
+                    self.notice("confirmação", manageError(err), true);
+                    return;
+                };
+                defer std.crypto.secureZero(u8, ticket);
+                var pb: [128]u8 = undefined;
+                const path = try std.fmt.bufPrint(&pb, "/servers/{s}", .{x.server});
+                switch (x.op) {
+                    .delete_server => {
+                        api.callQuiet(a, .DELETE, path, null, ticket) catch |err| {
+                            self.notice("apagar servidor", manageError(err), true);
+                            return;
+                        };
+                        self.notice("servidor apagado", "", false);
+                    },
+                    .transfer_owner => {
+                        const b = try std.json.Stringify.valueAlloc(a, .{ .owner = x.target }, .{});
+                        api.callQuiet(a, .PATCH, path, b, ticket) catch |err| {
+                            self.notice("passar a posse", manageError(err), true);
+                            return;
+                        };
+                        self.notice("posse do servidor transferida", "", false);
+                    },
+                }
+                return;
             },
             .manage => |x| {
                 if (try self.manage(a, x.op, x.server, x.target, x.body, x.path)) |k| e.kind = k else return;

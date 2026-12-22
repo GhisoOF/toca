@@ -79,6 +79,8 @@ pub const Kind = union(enum) {
     /// `clear_colour`: clear ["Colour"] (cor removida)
     role_update: struct { server: []const u8, role_id: []const u8, data: PartialRole, clear_colour: bool = false },
     role_delete: struct { server: []const u8, role_id: []const u8 },
+    /// ordem nova dos cargos (o rank é a posição na lista)
+    role_ranks: struct { server: []const u8, ranks: []const []const u8 },
     user_update: struct { id: []const u8, data: PartialUser, clear: []const []const u8 },
     user_relationship: struct { user: model.User, status: []const u8 },
     emoji_create: model.Emoji,
@@ -114,6 +116,8 @@ pub const Kind = union(enum) {
     notify_open: []const u8,
     /// GET /servers/{id}/emojis (aba Emojis das configurações)
     emojis_data: struct { server: []const u8, list: []const model.Emoji },
+    /// sobreposições de um canal (aba Canais → permissões)
+    channel_perms: struct { channel: []const u8, default: model.Override, roles: []const model.RolePerm },
     /// GET /auth/session/all
     sessions_data: []const @import("net/api.zig").Client.SessionInfo,
     /// resultado de /channels/{id}/search (busca ou fixadas)

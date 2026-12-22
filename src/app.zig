@@ -184,6 +184,8 @@ pub const PromptAction = union(enum) {
     /// senha/código para apagar um bot (mascarado, como session_password)
     bot_password: void,
     server_field: serversettings.Field,
+    /// senha/código para apagar o servidor ou passar a posse (mascarado)
+    server_password: void,
     react: void,
     status_text: void,
     preset_save: void,
@@ -1036,7 +1038,7 @@ pub const App = struct {
         self.members_wanted.clearRetainingCapacity();
     }
 
-    fn requestMembers(self: *App, server: []const u8) void {
+    pub fn requestMembers(self: *App, server: []const u8) void {
         if (self.members_requested.contains(server)) return;
         const key = self.gpa.dupe(u8, server) catch return;
         self.members_requested.put(self.gpa, key, {}) catch {
@@ -1345,6 +1347,7 @@ pub const App = struct {
             .bans_data => |d| serversettings.onBans(self, d.server, d.data),
             .invites_data => |d| serversettings.onInvites(self, d.server, d.data),
             .emojis_data => |d| serversettings.onEmojis(self, d.server, d.list),
+            .channel_perms => |d| serversettings.onChannelPerms(self, d.channel, d.default, d.roles),
             .bots_failed => bots_view.onFailed(self),
             .bot_profile => |d| bots_view.onProfile(self, d.id, d.bio),
             .invite_created => |code| {
@@ -3186,14 +3189,15 @@ pub const App = struct {
     fn submitPrompt(self: *App) void {
         const action = self.prompt orelse return self.closeOverlay();
         // senha: vai direto para o job (apagado lá) sem cópia no arena do frame
-        if (action == .bot_password) {
+        if (action == .bot_password or action == .server_password) {
             defer {
                 self.overlay_input.wipe();
                 self.overlay_input.mask = false;
                 self.prompt = null;
-                self.overlay = .bots;
+                self.overlay = if (action == .bot_password) .bots else .server_settings;
             }
-            return bots_view.onPassword(self, self.overlay_input.slice());
+            const pw = self.overlay_input.slice();
+            return if (action == .bot_password) bots_view.onPassword(self, pw) else serversettings.onPassword(self, pw);
         }
         if (action == .session_password) {
             defer {
@@ -3228,7 +3232,7 @@ pub const App = struct {
                 self.accountPrompt(action, txt);
                 self.overlay = .account;
             },
-            .session_password, .bot_password => {},
+            .session_password, .bot_password, .server_password => {},
             .bot_field => |f| bots_view.onPrompt(self, f, txt),
             .server_field => |f| serversettings.onPrompt(self, f, txt),
             .group_name => if (txt.len > 0) {
@@ -4022,10 +4026,15 @@ pub const App = struct {
         // capturando a tecla do push-to-talk: até o Esc vai para a tela de áudio
         if (self.overlay == .audio and self.asettings.capturing) return audio_settings.onKey(self, key);
         // configurações do servidor: Esc sai das permissões / desarma antes de fechar
-        if (self.overlay == .server_settings and key == c.SDLK_ESCAPE and (self.sset.perms_mode or self.sset.armed)) {
-            self.sset.armed = false;
-            return serversettings.onKey(self, key);
-        }
+        if (key == c.SDLK_ESCAPE and self.overlay == .server_settings and serversettings.back(self)) return;
+        // Esc num prompt aberto pelas configurações do servidor volta para elas
+        if (key == c.SDLK_ESCAPE and self.overlay == .prompt) if (self.prompt) |p| if (p == .server_field or p == .server_password) {
+            self.overlay_input.wipe();
+            self.overlay_input.mask = false;
+            self.prompt = null;
+            self.overlay = .server_settings;
+            return;
+        };
         // meus bots: Esc volta um nível (ficha → lista) e cancela um prompt da tela
         if (key == c.SDLK_ESCAPE and self.overlay == .bots and bots_view.back(self)) return;
         if (key == c.SDLK_ESCAPE and self.overlay == .prompt) if (self.prompt) |p| if (p == .bot_field or p == .bot_password) {
@@ -4153,6 +4162,7 @@ pub const App = struct {
             .friends => friends_view.open(self),
             .account => account_view.open(self),
             .bots => bots_view.open(self),
+            .server_settings => if (self.currentServer()) |sv| serversettings.open(self, sv._id) else self.setNotice("abra um servidor primeiro", .{}, true),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
             .shrug => {}, // tratado no envio (sendInput)

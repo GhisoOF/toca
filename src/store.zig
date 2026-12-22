@@ -506,7 +506,11 @@ pub const Store = struct {
                 if (u.data.owner) |o| try deep.replace(g, []const u8, &s.owner, o);
                 if (u.data.icon) |ic| try deep.replace(g, ?model.File, &s.icon, ic);
                 if (u.data.default_permissions) |p| s.default_permissions = p;
-                for (u.clear) |f| if (std.mem.eql(u8, f, "Icon")) try deep.replace(g, ?model.File, &s.icon, null);
+                for (u.clear) |f| {
+                    if (std.mem.eql(u8, f, "Icon")) try deep.replace(g, ?model.File, &s.icon, null);
+                    if (std.mem.eql(u8, f, "Description")) try deep.replace(g, ?[]const u8, &s.description, null);
+                    if (std.mem.eql(u8, f, "Categories")) try deep.replace(g, []const model.Category, &s.categories, &.{});
+                }
             },
             .server_delete => |id| if (self.serverIndex(id)) |i| {
                 const s = self.servers.orderedRemove(i);
@@ -549,6 +553,14 @@ pub const Store = struct {
                 }
                 if (!found) try list.append(g, .{ .id = r.role_id, .name = r.data.name orelse "", .colour = r.data.colour, .hoist = r.data.hoist orelse false, .rank = r.data.rank orelse 0, .permissions = r.data.permissions orelse .{} });
                 try deep.replace(g, []const model.RoleEntry, &s.roles, list.items);
+            },
+            .role_ranks => |r| if (self.server(r.server)) |s| {
+                const list = try g.dupe(model.RoleEntry, s.roles);
+                defer g.free(list);
+                for (list) |*x| for (r.ranks, 0..) |id, i| if (std.mem.eql(u8, id, x.id)) {
+                    x.rank = @intCast(i);
+                };
+                try deep.replace(g, []const model.RoleEntry, &s.roles, list);
             },
             .role_delete => |r| if (self.server(r.server)) |s| {
                 var list: std.ArrayList(model.RoleEntry) = .empty;
@@ -762,6 +774,10 @@ test "store aplica eventos sem vazar memória" {
     try std.testing.expectEqualStrings("#f00", s.roleColour("U2", "S1").?); // R1 tem rank 0 (o mais alto)
     try std.testing.expectEqual(@as(usize, 3), s.memberRoles(a, "U2", "S1").len);
     try std.testing.expectEqualStrings("adm", s.memberRoles(a, "U2", "S1")[0].name); // rank 0 primeiro
+    // ordem nova dos cargos: o rank passa a ser a posição na lista
+    try s.apply(&.{ .role_ranks = .{ .server = "S1", .ranks = &.{ "R3", "R2", "R1" } } }, 0);
+    try std.testing.expectEqualStrings("dono", s.memberRoles(a, "U2", "S1")[0].name);
+    try std.testing.expectEqualStrings("adm", s.memberRoles(a, "U2", "S1")[2].name);
     try s.apply(&ready, 0); // novo Ready limpa tudo
     try std.testing.expect(s.messages.get("C1") == null);
 }

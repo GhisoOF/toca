@@ -36,10 +36,18 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
   status (online/ausente/ocupado/foco/invisível)
-- configurações do servidor (botão direito no ícone → Configurações): visão geral
-  editável (`n` nome, `d` descrição, `i` ícone), **canais** (criar texto/voz, renomear,
-  descrição, apagar), **cargos** (criar, renomear, cor — inclusive gradiente —,
-  destaque, permissões com permite/nega, apagar), **emojis** (enviar, renomear, apagar),
+- configurações do servidor (botão direito no ícone → Configurações, ou `/servidor`):
+  visão geral editável (`n` nome, `d` descrição, `i` ícone, `b` banner; o dono pode
+  apagar o servidor com `X` — digita o nome e depois a senha da conta ou o código 2FA),
+  **canais** (criar texto/voz, renomear, descrição, apagar; **categorias** com `c`;
+  `J`/`K` movem o canal ou a categoria da linha, gravando na hora; `m` marca como
+  maduro, `t` modo lento; `p` abre as **regras do canal por cargo**, mostrando quem tem
+  regra), **cargos** (criar, renomear, cor — inclusive gradiente —, destaque, apagar;
+  `J`/`K` mudam a ordem; `p` edita as permissões num **rascunho**: Espaço passa por
+  herda → permite → nega, `s` salva tudo de uma vez e Esc avisa antes de descartar;
+  cargos iguais ou acima do seu e permissões que você não tem aparecem travados),
+  **membros** (contador, `/` busca, `f` filtra por cargo, Enter cargos, `a` apelido,
+  `k` expulsa, `b` bane, `t` castigo; o dono passa a posse com `o`, que pede a senha), **emojis** (enviar, renomear, apagar),
   convites e banimentos; no menu do membro, **Cargos…** dá/tira cargos
 - editar o próprio perfil (nome de exibição, bio, avatar) e gerenciar sessões
 - amigos (pedidos, aceitar, recusar, desfazer), bloquear/desbloquear (também no menu do
@@ -107,9 +115,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   botão direito nela renomeia, move, marca tudo como lido ou apaga (os servidores ficam).
   A cor da pasta definida no cliente oficial aparece no nome; recolhida, ela soma as menções
 - **configurações do servidor**: visão geral (nome, dono, membros, descrição e o que você
-  pode fazer), **convites** (quem criou, canal, usos; `Enter` duas vezes revoga, `c` copia
-  o código — precisa de "Gerenciar servidor") e **banimentos** (com o motivo; `Enter` duas
-  vezes desbane — precisa de "Banir membros")
+  pode fazer), **convites** (quem criou, canal, usos e validade; `n` cria um com validade
+  e limite de usos, ex. `7d 10`; `Enter` duas vezes revoga, `c` copia o link — precisa de
+  "Gerenciar servidor") e **banimentos** (com o motivo; `/` busca por nome ou motivo;
+  `Enter` duas vezes desbane — precisa de "Banir membros")
 - **vídeo na call**: a tela da call é uma grade de cartões — um por pessoa (com a
   **câmera dela dentro do cartão**) e um **separado para cada tela transmitida** —, e
   todos os vídeos aparecem ao mesmo tempo (até 8). `M` ou duplo clique **maximiza** um
@@ -460,8 +469,8 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   janela, `j` no `Alt+A`, cada conta pode ficar numa call)
 - GIFs e imagens animadas não são exibidos (o Autumn só faz preview estático de
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
-- gestão de servidor sem categorias, ordem de canais/cargos, permissões por canal,
-  webhooks e banner (use o cliente web para isso)
+- gestão de servidor sem webhooks, registro de auditoria, canais de mensagens de
+  sistema e ícone de cargo/canal (use o cliente web para isso)
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
 
 ## Licença

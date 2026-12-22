@@ -133,6 +133,13 @@ pub const RoleEntry = struct {
     permissions: Override = .{},
 };
 
+/// Sobreposições de um canal (`GET /channels/{id}`), para a tela de permissões.
+pub const ChannelPerms = struct {
+    default_permissions: ?Override = null,
+    role_permissions: ?std.json.ArrayHashMap(Override) = null,
+};
+pub const RolePerm = struct { id: []const u8, a: u64 = 0, d: u64 = 0 };
+
 pub const Server = struct {
     _id: []const u8,
     owner: []const u8 = "",
@@ -155,7 +162,7 @@ pub const ServerBan = struct { _id: MemberId, reason: ?[]const u8 = null };
 pub const BanList = struct { users: []const BannedUser = &.{}, bans: []const ServerBan = &.{} };
 
 /// GET /servers/{id}/invites (Invite::Server)
-pub const ServerInvite = struct { _id: []const u8, server: []const u8 = "", creator: []const u8 = "", channel: []const u8 = "", uses: ?u64 = null, max_uses: ?u64 = null };
+pub const ServerInvite = struct { _id: []const u8, server: []const u8 = "", creator: []const u8 = "", channel: []const u8 = "", uses: ?u64 = null, max_uses: ?u64 = null, expires: ?[]const u8 = null };
 
 pub const Member = struct {
     _id: MemberId,
@@ -447,6 +454,28 @@ pub fn ulidTimestamp(id: []const u8) ?u64 {
     return v;
 }
 
+/// ULID novo (categorias são criadas no cliente): 48 bits de tempo + 80 aleatórios.
+pub fn ulidNew(ms: u64, rand: [10]u8) [26]u8 {
+    const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    var out: [26]u8 = undefined;
+    var t = ms;
+    var i: usize = 10;
+    while (i > 0) {
+        i -= 1;
+        out[i] = alphabet[@intCast(t & 31)];
+        t >>= 5;
+    }
+    var acc: u128 = 0;
+    for (rand) |b| acc = (acc << 8) | b;
+    i = 26;
+    while (i > 10) {
+        i -= 1;
+        out[i] = alphabet[@intCast(acc & 31)];
+        acc >>= 5;
+    }
+    return out;
+}
+
 /// Compara dois ULIDs (ordem lexicográfica = ordem temporal).
 pub fn ulidLess(a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
@@ -455,6 +484,9 @@ pub fn ulidLess(a: []const u8, b: []const u8) bool {
 test "ulid" {
     // 01ARZ3NDEK... -> 1469922850259 ms (conferido à parte)
     try std.testing.expectEqual(@as(u64, 1469922850259), ulidTimestamp("01ARZ3NDEKTSV4RRFFQ69G5FAV").?);
+    const novo = ulidNew(1469922850259, @splat(0xff));
+    try std.testing.expectEqualStrings("01ARZ3NDEKZZZZZZZZZZZZZZZZ", &novo);
+    try std.testing.expectEqual(@as(u64, 1469922850259), ulidTimestamp(&novo).?);
 }
 
 test "parse mensagem com reações e campos novos" {

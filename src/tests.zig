@@ -51,4 +51,5 @@ test {
     _ = @import("voice/session.zig");
     _ = @import("perms.zig");
     _ = @import("ui/bots_view.zig");
+    _ = @import("ui/serversettings.zig");
 }

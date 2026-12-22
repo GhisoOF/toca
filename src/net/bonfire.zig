@@ -301,6 +301,7 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
         };
         return .{ .role_update = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id"), .data = try P(ev.PartialRole, a, field(v, "data")), .clear_colour = clear_colour } };
     }
+    if (eq(u8, t, "ServerRoleRanksUpdate")) return .{ .role_ranks = .{ .server = try strField(a, v, "id"), .ranks = try P([]const []const u8, a, field(v, "ranks")) } };
     if (eq(u8, t, "ServerRoleDelete")) return .{ .role_delete = .{ .server = try strField(a, v, "id"), .role_id = try strField(a, v, "role_id") } };
     if (eq(u8, t, "UserUpdate")) return .{ .user_update = .{ .id = try strField(a, v, "id"), .data = try P(ev.PartialUser, a, field(v, "data")), .clear = try clearList(a, v) } };
     if (eq(u8, t, "UserRelationship")) {
