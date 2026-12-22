@@ -50,6 +50,8 @@ pub const Job = struct {
         invite_join: []const u8,
         bot_preview: []const u8,
         bot_add: struct { bot: []const u8, server: []const u8 },
+        /// meus bots (ui/bots_view.zig). `secret`: senha/código para apagar.
+        bots: struct { op: BotOp, id: []const u8 = "", body: []const u8 = "", path: []const u8 = "", secret: []u8 = &.{} },
         edit: struct { channel: []const u8, id: []const u8, content: []const u8 },
         delete: struct { channel: []const u8, id: []const u8 },
         react: struct { channel: []const u8, id: []const u8, emoji: []const u8, add: bool },
@@ -72,6 +74,82 @@ pub const Job = struct {
         return j.arena.allocator();
     }
 };
+
+/// `list` só busca; os outros agem e depois buscam a lista de novo (não há
+/// evento de bot no Bonfire). `invite`: `body` = {"server"|"group": id}.
+pub const BotOp = enum { list, create, edit, edit_user, avatar, delete, invite, profile };
+
+fn botError(err: anyerror) []const u8 {
+    const t = api_mod.Client.lastError();
+    const eq = std.mem.eql;
+    if (eq(u8, t, "ReachedMaximumBots")) return "você chegou ao limite de bots da conta";
+    if (eq(u8, t, "UsernameTaken")) return "esse nome já está em uso";
+    if (eq(u8, t, "InvalidUsername")) return "nome não permitido (só letras, números, _ . -)";
+    if (eq(u8, t, "FailedValidation")) return "valor inválido (tamanho ou formato)";
+    if (eq(u8, t, "InvalidCredentials")) return "senha ou código errado";
+    if (eq(u8, t, "BotIsPrivate")) return "o bot é privado";
+    if (eq(u8, t, "AlreadyInServer")) return "o bot já está nesse servidor";
+    if (eq(u8, t, "AlreadyInGroup")) return "o bot já está nesse grupo";
+    if (eq(u8, t, "Banned")) return "o bot está banido desse servidor";
+    if (eq(u8, t, "GroupTooLarge")) return "o grupo está cheio";
+    return modError(err);
+}
+
+fn botsImpl(self: *Worker, a: std.mem.Allocator, op: BotOp, id: []const u8, body: []const u8, path: []const u8, secret: []const u8) !?ev.Kind {
+    const api = &self.api;
+    var pb: [256]u8 = undefined;
+    const p = struct {
+        fn f(buf: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
+            return std.fmt.bufPrint(buf, fmt, args) catch "";
+        }
+    }.f;
+    switch (op) {
+        .list => {},
+        .create => {
+            api.callQuiet(a, .POST, "/bots/create", body, null) catch |err| return self.botFail("criar bot", err);
+            self.notice("bot criado", "", false);
+        },
+        .edit => {
+            api.callQuiet(a, .PATCH, p(&pb, "/bots/{s}", .{id}), body, null) catch |err| return self.botFail("bot", err);
+            self.notice(if (std.mem.find(u8, body, "\"Token\"") != null) "token novo gerado (o antigo parou de valer)" else "bot atualizado", "", false);
+        },
+        .edit_user => {
+            api.callQuiet(a, .PATCH, p(&pb, "/users/{s}", .{id}), body, null) catch |err| return self.botFail("perfil do bot", err);
+            self.notice("perfil do bot atualizado", "", false);
+        },
+        .avatar => {
+            if (self.autumn.len == 0) return error.UploadUnavailable;
+            const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(4_000_000)) catch |err| {
+                self.notice("avatar do bot", if (err == error.StreamTooLong) "imagem maior que 4 MB" else @errorName(err), true);
+                return null;
+            };
+            const fid = api.uploadTag(a, self.autumn, "avatars", std.fs.path.basename(path), data) catch |err| return self.botFail("envio do avatar", err);
+            const b = try std.json.Stringify.valueAlloc(a, .{ .avatar = fid }, .{});
+            api.callQuiet(a, .PATCH, p(&pb, "/users/{s}", .{id}), b, null) catch |err| return self.botFail("avatar do bot", err);
+            self.notice("avatar do bot trocado", "", false);
+        },
+        .delete => {
+            const ticket = api.mfaTicketAuto(a, secret) catch |err| return self.botFail("confirmação", err);
+            defer std.crypto.secureZero(u8, ticket);
+            api.callQuiet(a, .DELETE, p(&pb, "/bots/{s}", .{id}), null, ticket) catch |err| return self.botFail("apagar bot", err);
+            self.notice("bot apagado", "", false);
+        },
+        .invite => {
+            api.callQuiet(a, .POST, p(&pb, "/bots/{s}/invite", .{id}), body, null) catch |err| return self.botFail("não adicionou o bot", err);
+            self.notice("bot adicionado — ele entra sem permissões: dê um cargo a ele", "", false);
+            return null;
+        },
+        .profile => {
+            const pr = api.fetchProfile(a, id) catch return null;
+            return .{ .bot_profile = .{ .id = try a.dupe(u8, id), .bio = pr.content } };
+        },
+    }
+    const data = api.ownedBots(a) catch |err| {
+        self.notice("meus bots", botError(err), true);
+        return .{ .bots_failed = {} };
+    };
+    return .{ .bots_data = data };
+}
 
 pub const ModOp = enum { kick, ban, timeout, untimeout };
 pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
@@ -277,6 +355,12 @@ pub const Worker = struct {
         return manageImpl(self, a, op, sid, target, body, path);
     }
 
+    fn botFail(self: *Worker, what: []const u8, err: anyerror) ?ev.Kind {
+        self.notice(what, botError(err), true);
+        // a tela sai do "salvando…" mesmo sem lista nova
+        return .{ .bots_failed = {} };
+    }
+
     fn manageFail(self: *Worker, what: []const u8, err: anyerror) ?ev.Kind {
         self.notice(what, manageError(err), true);
         return null;
@@ -289,6 +373,7 @@ pub const Worker = struct {
             .login_mfa => |l| std.crypto.secureZero(u8, l.code),
             .set_token => |t| if (t) |s| std.crypto.secureZero(u8, s),
             .session_end => |x| std.crypto.secureZero(u8, x.password),
+            .bots => |x| std.crypto.secureZero(u8, x.secret),
             else => {},
         }
         j.arena.deinit();
@@ -571,6 +656,9 @@ pub const Worker = struct {
                 };
                 self.notice(if (x.id == null) "outras sessões encerradas" else "sessão encerrada", "", false);
                 e.kind = .{ .sessions_data = api.sessions(a) catch return };
+            },
+            .bots => |x| {
+                if (try botsImpl(self, a, x.op, x.id, x.body, x.path, x.secret)) |k| e.kind = k else return;
             },
             .manage => |x| {
                 if (try self.manage(a, x.op, x.server, x.target, x.body, x.path)) |k| e.kind = k else return;

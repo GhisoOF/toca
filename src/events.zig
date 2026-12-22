@@ -133,6 +133,10 @@ pub const Kind = union(enum) {
     invite_preview: discover.InvitePreview,
     invite_joined: struct { server_id: ?[]const u8, name: []const u8 },
     bot_preview: discover.PublicBot,
+    /// meus bots (ui/bots_view.zig). Os tokens são zerados em `destroy`.
+    bots_data: model.OwnedBots,
+    bots_failed: void,
+    bot_profile: struct { id: []const u8, bio: ?[]const u8 },
     /// imagem lida da área de transferência (Ctrl+V; clipboard.zig)
     clipboard_image: struct { data: []const u8, name: []const u8 },
     /// Ctrl+V com um arquivo copiado (text/uri-list): caminho local
@@ -174,6 +178,8 @@ pub const Event = struct {
         return e;
     }
     pub fn destroy(e: *Event, gpa: std.mem.Allocator) void {
+        // segredo: tokens de bot não ficam na memória liberada
+        if (e.kind == .bots_data) for (e.kind.bots_data.bots) |b| std.crypto.secureZero(u8, b.token);
         e.arena.deinit();
         gpa.destroy(e);
     }

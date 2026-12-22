@@ -32,6 +32,8 @@ pub const Client = struct {
     token_header: []const u8 = "X-Session-Token",
     /// cabeçalho X-MFA-Ticket da próxima chamada (endSessions liga e desliga)
     mfa_ticket: ?[]const u8 = null,
+    /// a resposta traz segredo (token de bot): o corpo é zerado antes de liberar
+    wipe_body: bool = false,
     /// chamado durante o envio do corpo (uploads), em blocos de 64 KB
     progress: ?Progress = null,
 
@@ -177,7 +179,10 @@ pub const Client = struct {
                 res = try self.request(method, path_url, body, "application/json");
             }
         }
-        defer self.gpa.free(res.body);
+        defer {
+            if (self.wipe_body) std.crypto.secureZero(u8, res.body);
+            self.gpa.free(res.body);
+        }
         try checkStatus(res, arena);
         if (T == void) return;
         return std.json.parseFromSliceLeaky(T, arena, res.body, .{
@@ -553,6 +558,51 @@ pub const Client = struct {
         defer std.crypto.secureZero(u8, body);
         const r = try self.json(struct { token: []u8 }, arena, .PUT, try self.url(&b, "/auth/mfa/ticket", .{}), body);
         return r.token;
+    }
+
+    /// Ticket de MFA para apagar bot/servidor: com 2FA ligado a conta só
+    /// aceita o código TOTP (ou de recuperação); sem 2FA, a senha.
+    pub fn mfaTicketAuto(self: *Client, arena: std.mem.Allocator, secret: []const u8) ![]u8 {
+        var b: [1024]u8 = undefined;
+        const methods = self.json([]const []const u8, arena, .GET, try self.url(&b, "/auth/mfa/methods", .{}), null) catch &.{};
+        var totp = false;
+        for (methods) |m| if (std.mem.eql(u8, m, "Totp")) {
+            totp = true;
+        };
+        if (!totp) return self.mfaTicket(arena, secret);
+        const digits = blk: {
+            if (secret.len != 6) break :blk false;
+            for (secret) |ch| if (!std.ascii.isDigit(ch)) break :blk false;
+            break :blk true;
+        };
+        const body = if (digits)
+            try std.json.Stringify.valueAlloc(arena, .{ .totp_code = secret }, .{})
+        else
+            try std.json.Stringify.valueAlloc(arena, .{ .recovery_code = secret }, .{});
+        defer std.crypto.secureZero(u8, body);
+        const r = try self.json(struct { token: []u8 }, arena, .PUT, try self.url(&b, "/auth/mfa/ticket", .{}), body);
+        return r.token;
+    }
+
+    /// Meus bots, com o usuário de cada um (o corpo tem os tokens: é zerado).
+    pub fn ownedBots(self: *Client, arena: std.mem.Allocator) !model.OwnedBots {
+        var b: [1024]u8 = undefined;
+        self.wipe_body = true;
+        defer self.wipe_body = false;
+        return self.json(model.OwnedBots, arena, .GET, try self.url(&b, "/bots/@me", .{}), null);
+    }
+
+    /// Chamada de gestão que não guarda a resposta (ela pode trazer o token
+    /// do bot). `ticket`: X-MFA-Ticket só nesta chamada.
+    pub fn callQuiet(self: *Client, arena: std.mem.Allocator, method: http.Method, path: []const u8, body: ?[]const u8, ticket: ?[]const u8) !void {
+        var b: [1024]u8 = undefined;
+        self.wipe_body = true;
+        self.mfa_ticket = ticket;
+        defer {
+            self.wipe_body = false;
+            self.mfa_ticket = null;
+        }
+        return self.json(void, arena, method, try self.url(&b, "{s}", .{path}), body);
     }
 
     /// Encerra uma sessão (`id`) ou todas menos esta (null). Precisa do ticket.

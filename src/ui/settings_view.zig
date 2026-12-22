@@ -35,6 +35,7 @@ pub const Row = enum {
     go_accounts,
     go_friends,
     go_account,
+    go_bots,
 };
 const rows = std.enums.values(Row);
 
@@ -78,6 +79,7 @@ fn label(row: Row) []const u8 {
         .go_accounts => "Contas… (Alt+A)",
         .go_friends => "Amigos e bloqueados… (/amigos)",
         .go_account => "Minha conta: perfil e sessões… (/conta)",
+        .go_bots => "Meus bots… (/bots)",
     };
 }
 
@@ -187,6 +189,7 @@ fn go(app: *App, row: Row) void {
         .go_accounts => @import("accounts_view.zig").open(app),
         .go_friends => @import("friends_view.zig").open(app),
         .go_account => @import("account_view.zig").open(app),
+        .go_bots => @import("bots_view.zig").open(app),
         else => {},
     }
 }

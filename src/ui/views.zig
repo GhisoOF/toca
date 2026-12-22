@@ -63,6 +63,7 @@ pub fn draw(app: *App) void {
         .server_search => @import("server_search.zig").draw(app),
         .friends => @import("friends_view.zig").draw(app),
         .account => @import("account_view.zig").draw(app),
+        .bots => @import("bots_view.zig").draw(app),
         .server_settings => @import("serversettings.zig").draw(app),
         .accounts => @import("accounts_view.zig").draw(app),
         .discover => {
@@ -877,7 +878,7 @@ pub fn initials(buf: *[8]u8, name: []const u8) []const u8 {
 }
 
 /// Desenha um quadradinho 2×1: a imagem se estiver pronta, senão as iniciais.
-fn drawThumb(app: *App, x: i32, y: i32, tag: @import("../media/service.zig").Tag, file: ?model.File, id: []const u8, name: []const u8) void {
+pub fn drawThumb(app: *App, x: i32, y: i32, tag: @import("../media/service.zig").Tag, file: ?model.File, id: []const u8, name: []const u8) void {
     const g = &app.grid;
     if (file) |f| switch (app.media.lookup(tag, f._id)) {
         .ready => |r| {

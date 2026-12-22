@@ -36,6 +36,20 @@ pub const UserStatus = struct {
 
 pub const Bot = struct { owner: []const u8 = "" };
 
+/// Bot do qual eu sou dono (`GET /bots/@me`). O `token` é segredo: fica só
+/// no arena do evento e é zerado em `Event.destroy`.
+pub const OwnedBot = struct {
+    _id: []const u8,
+    owner: []const u8 = "",
+    token: []u8 = &.{},
+    public: bool = false,
+    analytics: bool = false,
+    discoverable: bool = false,
+    interactions_url: ?[]const u8 = null,
+    flags: ?u32 = null,
+};
+pub const OwnedBots = struct { bots: []OwnedBot = &.{}, users: []const User = &.{} };
+
 pub const User = struct {
     _id: []const u8,
     username: []const u8 = "",
@@ -364,9 +378,15 @@ pub const Features = struct {
     autumn: Feature = .{},
     january: Feature = .{},
     livekit: VoiceFeature = .{},
+    limits: Limits = .{},
 };
+/// `features.limits` (só o que o toca mostra): bots por conta.
+pub const LimitSet = struct { bots: u32 = 0 };
+pub const Limits = struct { default: LimitSet = .{} };
 pub const RootConfig = struct {
     revolt: []const u8 = "",
+    /// endereço do cliente web da instância (links de convite de bot)
+    app: []const u8 = "",
     ws: []const u8,
     features: Features = .{},
 };

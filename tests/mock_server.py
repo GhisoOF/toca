@@ -432,6 +432,83 @@ async def bot_invite_post(req):
     return web.Response(status=204)
 
 
+# ---- meus bots (/bots): em memória; o token é falso
+MY_BOTS = {}
+
+
+def bot_pair(b):
+    return {k: v for k, v in b.items() if k != "user"}, b["user"]
+
+
+async def bots_owned(req):
+    if not auth_ok(req):
+        return web.json_response({"type": "Unauthorized"}, status=401)
+    pairs = [bot_pair(b) for _, b in sorted(MY_BOTS.items())]
+    return web.json_response({"bots": [p[0] for p in pairs], "users": [p[1] for p in pairs]})
+
+
+async def bots_create(req):
+    name = (await req.json()).get("name", "")
+    if not (2 <= len(name) <= 32):
+        return web.json_response({"type": "FailedValidation"}, status=400)
+    if len(MY_BOTS) >= 5:
+        return web.json_response({"type": "ReachedMaximumBots"}, status=400)
+    bid = ulid()
+    user = {"_id": bid, "username": name, "discriminator": "0001", "bot": {"owner": ME}}
+    MY_BOTS[bid] = {"_id": bid, "owner": ME, "token": "mock-token-" + bid, "public": False, "user": user}
+    USERS[bid] = user
+    return web.json_response({**bot_pair(MY_BOTS[bid])[0], "user": user})
+
+
+async def bots_edit(req):
+    b = MY_BOTS.get(req.match_info["bid"])
+    if not b:
+        return web.json_response({"type": "NotFound"}, status=404)
+    body = await req.json()
+    for k in ("public", "analytics", "interactions_url"):
+        if k in body:
+            b[k] = body[k]
+    if "name" in body:
+        b["user"]["username"] = body["name"]
+    for r in body.get("remove", []):
+        if r == "Token":
+            b["token"] = "mock-token-novo-" + ulid()
+        if r == "InteractionsURL":
+            b.pop("interactions_url", None)
+    return web.json_response({**bot_pair(b)[0], "user": b["user"]})
+
+
+async def bots_delete(req):
+    # como o backend: sem ticket de MFA não apaga
+    if not req.headers.get("X-MFA-Ticket"):
+        return web.json_response({"type": "InvalidCredentials"}, status=401)
+    MY_BOTS.pop(req.match_info["bid"], None)
+    return web.Response(status=204)
+
+
+async def mfa_methods(req):
+    return web.json_response(["Password"])
+
+
+async def mfa_ticket(req):
+    if (await req.json()).get("password") != "senha":
+        return web.json_response({"type": "InvalidCredentials"}, status=401)
+    return web.json_response({"_id": ulid(), "account_id": ME, "token": "ticket-mock", "validated": True})
+
+
+async def patch_user(req):
+    """PATCH /users/{id}: perfil de um bot meu (o dono edita com a própria sessão)."""
+    b = MY_BOTS.get(req.match_info["uid"])
+    if not b:
+        return web.json_response({"type": "NotFound"}, status=404)
+    body = await req.json()
+    if "display_name" in body:
+        b["user"]["display_name"] = body["display_name"]
+    if "DisplayName" in body.get("remove", []):
+        b["user"].pop("display_name", None)
+    return web.json_response(b["user"])
+
+
 async def open_dm(req):
     """GET /users/{id}/dm: devolve (ou cria) a DM com a pessoa."""
     uid = req.match_info["uid"]
@@ -611,6 +688,13 @@ def main():
     app.router.add_get("/stt/_next/data/{build}/discover/{kind}.json", stt_data)
     app.router.add_get("/invites/{code}", invite_get)
     app.router.add_post("/invites/{code}", invite_post)
+    app.router.add_get("/bots/@me", bots_owned)
+    app.router.add_post("/bots/create", bots_create)
+    app.router.add_patch("/bots/{bid}", bots_edit)
+    app.router.add_delete("/bots/{bid}", bots_delete)
+    app.router.add_get("/auth/mfa/methods", mfa_methods)
+    app.router.add_put("/auth/mfa/ticket", mfa_ticket)
+    app.router.add_patch("/users/{uid}", patch_user)
     app.router.add_get("/bots/{bid}/invite", bot_invite_get)
     app.router.add_post("/bots/{bid}/invite", bot_invite_post)
     app.router.add_post("/autumn/attachments", upload)

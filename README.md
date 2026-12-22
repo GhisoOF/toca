@@ -277,6 +277,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
 | `/de @membro [texto]` / botão direito no membro → "Mensagens no servidor" | mensagens de um membro em todos os canais do servidor, com texto opcional; o Stoat não filtra por autor, então o toca percorre os canais (até as 1000 mais recentes de cada um; com texto, usa a busca do canal) e mostra o progresso; Enter abre o canal na mensagem |
 | `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
+| `/bots` | meus bots (os que eu criei): `n` cria; Enter abre a ficha — nome de usuário, nome de exibição, bio, avatar, público/privado, URL de interações; token escondido (`c` copia, `r` mostra/esconde, "Gerar token novo" pede Enter duas vezes); `l` copia o link de convite, `i` o ID, `a` adiciona a um servidor onde posso gerenciar ou a um grupo, `x` apaga (pede a senha da conta, ou o código 2FA) |
 | `/amigos` | amigos, pedidos e bloqueados: Enter DM/aceita, `x` desfaz/recusa/desbloqueia, `b` bloqueia, `n` pedido (nome#1234), Espaço + `g` cria grupo |
 | `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |
 | clique na imagem / NORMAL: `v` | ver a imagem grande: `←`/`→` (ou roda do mouse, clique nas metades) passam pelas imagens do canal, `o`/`Enter` abre o original no navegador, `Esc` fecha |

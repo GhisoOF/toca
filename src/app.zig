@@ -31,6 +31,7 @@ const server_search = @import("ui/server_search.zig");
 const perms = @import("perms.zig");
 const friends_view = @import("ui/friends_view.zig");
 const account_view = @import("ui/account_view.zig");
+const bots_view = @import("ui/bots_view.zig");
 const accounts = @import("accounts.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
@@ -134,7 +135,7 @@ pub const HitAction = union(enum) {
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, msg_menu, image_view, folder_menu, server_search };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, bots, msg_menu, image_view, folder_menu, server_search };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -179,6 +180,9 @@ pub const PromptAction = union(enum) {
     avatar_path: void,
     session_name: void,
     session_password: void,
+    bot_field: bots_view.Field,
+    /// senha/código para apagar um bot (mascarado, como session_password)
+    bot_password: void,
     server_field: serversettings.Field,
     react: void,
     status_text: void,
@@ -406,6 +410,10 @@ pub const App = struct {
     ssearch: server_search.State = .{},
     friends: friends_view.State = .{},
     account: account_view.State = .{},
+    bots: bots_view.State = .{},
+    /// endereço do cliente web da instância e limite de bots (GET /)
+    app_url: ?[]u8 = null,
+    bot_limit: u32 = 0,
     sset: serversettings.State = .{},
     /// abrindo a captura da tela (portal esperando a pessoa escolher)
     screen_thread: ?std.Thread = null,
@@ -575,6 +583,8 @@ pub const App = struct {
         search_view.free(self);
         server_search.free(self);
         account_view.free(self);
+        bots_view.free(self);
+        if (self.app_url) |x| self.gpa.free(x);
         var rit = self.revealed.keyIterator();
         while (rit.next()) |k| g.free(k.*);
         self.revealed.deinit(g);
@@ -1077,6 +1087,7 @@ pub const App = struct {
             .search_results => return search_view.apply(self, e),
             .server_search_page => return server_search.apply(self, e),
             .sessions_data => return account_view.apply(self, e),
+            .bots_data => return bots_view.apply(self, e),
             .discover_data => |d| {
                 const i = @backingInt(d.kind);
                 if (self.disc_data[i]) |old| old.destroy(self.gpa);
@@ -1110,6 +1121,9 @@ pub const App = struct {
                 self.root_ws = self.gpa.dupe(u8, rc.ws) catch null;
                 if (self.autumn_url) |x| self.gpa.free(x);
                 self.autumn_url = if (rc.features.autumn.enabled) self.gpa.dupe(u8, rc.features.autumn.url) catch null else null;
+                if (self.app_url) |x| self.gpa.free(x);
+                self.app_url = if (sys.isSafeUrl(rc.app)) self.gpa.dupe(u8, rc.app) catch null else null;
+                self.bot_limit = rc.features.limits.default.bots;
                 self.freeVoiceNodes();
                 if (rc.features.livekit.enabled) for (rc.features.livekit.nodes[0..@min(rc.features.livekit.nodes.len, 16)]) |n| {
                     const name = self.gpa.dupe(u8, n.name) catch continue;
@@ -1331,6 +1345,8 @@ pub const App = struct {
             .bans_data => |d| serversettings.onBans(self, d.server, d.data),
             .invites_data => |d| serversettings.onInvites(self, d.server, d.data),
             .emojis_data => |d| serversettings.onEmojis(self, d.server, d.list),
+            .bots_failed => bots_view.onFailed(self),
+            .bot_profile => |d| bots_view.onProfile(self, d.id, d.bio),
             .invite_created => |code| {
                 var zb: [64]u8 = undefined;
                 if (code.len < zb.len) {
@@ -3116,6 +3132,7 @@ pub const App = struct {
         if (self.overlay == .search) search_view.free(self);
         if (self.overlay == .server_search) server_search.free(self);
         if (self.overlay == .account) account_view.free(self);
+        bots_view.free(self);
         self.overlay_input.mask = false;
         if (self.overlay == .editor) {
             config.saveTheme(self.gpa, self.io, &self.paths, &self.theme) catch {};
@@ -3169,6 +3186,15 @@ pub const App = struct {
     fn submitPrompt(self: *App) void {
         const action = self.prompt orelse return self.closeOverlay();
         // senha: vai direto para o job (apagado lá) sem cópia no arena do frame
+        if (action == .bot_password) {
+            defer {
+                self.overlay_input.wipe();
+                self.overlay_input.mask = false;
+                self.prompt = null;
+                self.overlay = .bots;
+            }
+            return bots_view.onPassword(self, self.overlay_input.slice());
+        }
         if (action == .session_password) {
             defer {
                 self.overlay_input.wipe();
@@ -3202,7 +3228,8 @@ pub const App = struct {
                 self.accountPrompt(action, txt);
                 self.overlay = .account;
             },
-            .session_password => {},
+            .session_password, .bot_password => {},
+            .bot_field => |f| bots_view.onPrompt(self, f, txt),
             .server_field => |f| serversettings.onPrompt(self, f, txt),
             .group_name => if (txt.len > 0) {
                 const j = self.worker.newJob() catch return;
@@ -3488,6 +3515,7 @@ pub const App = struct {
         }
         const hit = self.hitAt(cell.x, cell.y) orelse return;
         if (self.overlay == .friends and hit == .list_item) return friends_view.click(self, hit.list_item, clicks >= 2);
+        if (self.overlay == .bots and hit == .list_item) return bots_view.click(self, hit.list_item, clicks >= 2);
         if (self.overlay == .account and hit == .list_item) return account_view.click(self, hit.list_item, clicks >= 2);
         switch (hit) {
             .server => |s| {
@@ -3806,6 +3834,7 @@ pub const App = struct {
                 .friends => friends_view.onText(self, txt),
                 .msg_menu => msgmenu.onText(self, txt),
                 .account => account_view.onText(self, txt),
+                .bots => bots_view.onText(self, txt),
                 else => {},
             }
             return;
@@ -3997,6 +4026,15 @@ pub const App = struct {
             self.sset.armed = false;
             return serversettings.onKey(self, key);
         }
+        // meus bots: Esc volta um nível (ficha → lista) e cancela um prompt da tela
+        if (key == c.SDLK_ESCAPE and self.overlay == .bots and bots_view.back(self)) return;
+        if (key == c.SDLK_ESCAPE and self.overlay == .prompt) if (self.prompt) |p| if (p == .bot_field or p == .bot_password) {
+            self.overlay_input.wipe();
+            self.overlay_input.mask = false;
+            self.prompt = null;
+            self.overlay = .bots;
+            return;
+        };
         if (key == c.SDLK_ESCAPE) {
             const back = self.ed.return_to_editor;
             self.ed.return_to_editor = false;
@@ -4027,6 +4065,7 @@ pub const App = struct {
             .folder_menu => foldermenu.onKey(self, key),
             .server_search => server_search.onKey(self, key),
             .account => account_view.onKey(self, key),
+            .bots => bots_view.onKey(self, key),
             .friends => friends_view.onKey(self, key),
             .server_settings => serversettings.onKey(self, key),
             .accounts => accounts_view.onKey(self, key),
@@ -4113,6 +4152,7 @@ pub const App = struct {
             .pinned => search_view.start(self, "", true),
             .friends => friends_view.open(self),
             .account => account_view.open(self),
+            .bots => bots_view.open(self),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
             .shrug => {}, // tratado no envio (sendInput)
