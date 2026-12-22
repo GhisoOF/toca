@@ -110,11 +110,14 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   pode fazer), **convites** (quem criou, canal, usos; `Enter` duas vezes revoga, `c` copia
   o código — precisa de "Gerenciar servidor") e **banimentos** (com o motivo; `Enter` duas
   vezes desbane — precisa de "Banir membros")
-- **assistir transmissões de tela**: o cartão de quem transmite mostra "▶ transmitindo";
-  no menu dela, "Assistir transmissão" (precisa estar na call). O vídeo aparece na tela
-  da call, em cima dos cartões, com nome, resolução e fps; `F` alterna tela cheia (some
-  com as colunas), `X` para. Só VP8 por enquanto (o padrão do cliente oficial); o toca
-  pede a camada de maior qualidade (até 1080p) e decodifica num processo isolado
+- **vídeo na call**: a tela da call é uma grade de cartões — um por pessoa (com a
+  **câmera dela dentro do cartão**) e um **separado para cada tela transmitida** —, e
+  todos os vídeos aparecem ao mesmo tempo (até 8). `M` ou duplo clique **maximiza** um
+  cartão (os outros vão para uma faixa embaixo, ainda com vídeo); `F` põe em **foco** (só
+  ele, na área toda, sem as colunas); `X`/`Esc` voltam à grade. Só VP8 por enquanto (o
+  padrão do cliente oficial); cada cartão pede ao servidor um tamanho de acordo com o
+  espaço que ocupa (270p na grade, até 1080p maximizado) e cada vídeo é decodificado num
+  processo isolado. Fora da tela da call nada é assinado nem decodificado
 - **câmera** (`Alt+C` ou "◉ Câmera" na tela da call): webcam V4L2 em 720p30 (MJPEG; sem
   MJPEG, YUYV 640×480), VP8 a 1,7 Mbps como o preset h720 do livekit-client; pode ficar
   ligada junto com a tela. A prévia aparece como a da tela (`P` desliga). `toca
@@ -207,9 +210,15 @@ emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
            media-libs/libwebp media-libs/libpng media-libs/libjpeg-turbo
 # opcional, para colar imagens: gui-apps/wl-clipboard (Wayland) ou x11-misc/xclip (X11)
 # Zig 0.17: tarball oficial em https://ziglang.org/download/
-zig build -Drelease=true
-./zig-out/bin/toca
+zig build -Drelease=true --prefix ~/.local
+toca
 ```
+
+O `--prefix ~/.local` instala o binário em `~/.local/bin`, a entrada do menu de
+aplicativos (`share/applications/toca.desktop`) e o ícone. Aberto de um terminal, o toca
+**solta o terminal** (o prompt volta na hora e fechar o terminal não fecha a janela); o
+log vai para `~/.local/share/toca/toca.log`. `toca --foreground` (ou `-f`) mantém o
+comportamento antigo, preso ao terminal com o log no stderr.
 
 Há um ebuild live em `packaging/gentoo/net-im/toca/` (use `ZIG=/caminho/zig` se o Zig
 não estiver no PATH).
@@ -261,7 +270,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
 | `/` no campo | lista de comandos com descrição e atalho: `Enter` executa, `Tab` completa (para os que recebem argumento, ex. `/buscar texto`) |
 | botão direito na mensagem / NORMAL: `m` | menu da mensagem com o atalho de cada ação |
-| coluna da esquerda, embaixo dos servidores / barra de status | **ações** clicáveis com o atalho ao lado (comandos, ir para, buscar, anexar, fixadas, notificações, amigos, conta, config, tema, todos, ajuda); `^K` `^P` `F4` `F2` `F1` da barra também clicam |
+| barra de status, à direita | o único lugar dos atalhos gerais, todos clicáveis: chaves `▣ servidores` `▣ canais` `▣ membros` (recolhem/mostram cada painel), `^K ir para`, `^P menu` (todos os comandos, com o atalho de cada um) e `F1 ajuda` |
 | `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
 | `/de @membro [texto]` / botão direito no membro → "Mensagens no servidor" | mensagens de um membro em todos os canais do servidor, com texto opcional; o Stoat não filtra por autor, então o toca percorre os canais (até as 1000 mais recentes de cada um; com texto, usa a busca do canal) e mostra o progresso; Enter abre o canal na mensagem |
 | `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
@@ -280,11 +289,13 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `F3` / `/audio` | configurações de áudio (dispositivos, ganho, push-to-talk) |
 | `F4` / `/config` | configurações: notificações, digitando, hora, avatares, densidade, imagens, janela |
 | tela da call: `←→↑↓` `Enter` `+` `-` `0` `Esc` | escolher, menu, volume, silenciar, voltar ao chat |
-| tela da call assistindo: `F`, `X` | tela cheia do vídeo, parar de assistir |
+| tela da call: `M` / duplo clique, `F`, `X` | maximizar o cartão escolhido, foco só nele, voltar à grade |
 | `Alt+C` | liga/desliga a câmera (na call) |
-| tela da call transmitindo: `P` | liga/desliga a prévia da sua tela (lembrada no `config.json`) |
+| tela da call transmitindo: `P` | liga/desliga a prévia do que você transmite, nos seus cartões (lembrada no `config.json`) |
 | botão direito num participante ou membro | menu (volume, silenciar, perfil, mensagem, mencionar, copiar ID; castigar/expulsar/banir com permissão) |
-| `Alt+S` / `Alt+B` | mostrar/ocultar servidores / membros |
+| `Alt+S` / `Alt+H` / `Alt+B` | recolher/mostrar servidores / canais / membros (fica salvo no tema) |
+| `Alt+Z` | só o chat: recolhe todos os painéis; de novo, traz de volta os de antes |
+| `AltGr` (Alt direito) | é do layout do teclado (`AltGr+,` = ç no us-intl); os atalhos `Alt+…` usam o Alt **esquerdo** |
 | mouse | clique em servidores/canais/mensagens, roda rola, duplo clique responde |
 
 Arquivos:
@@ -312,6 +323,7 @@ Arquivos:
   "notifications": true,
   "notify_sound": true,
   "send_typing": true,
+  "cedilha": true,
   "mic_gain": 100,
   "out_volume": 100,
   "mic_device": null,
@@ -324,6 +336,9 @@ Arquivos:
   "discover_url": "https://stt.gg"
 }
 ```
+
+`cedilha`: a tecla morta `'` + `c` escreve "ç" (fora de locale `pt_*` o X entregaria
+"ć"); `false` deixa como o sistema manda.
 
 `notifications`: notificações do sistema (D-Bus, `org.freedesktop.Notifications`). As
 regras são as do cliente oficial: por padrão, em servidor só menções e em DM/grupo todas;

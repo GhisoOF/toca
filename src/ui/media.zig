@@ -41,8 +41,35 @@ pub const Lookup = union(enum) {
     off,
 };
 
-/// chave da textura da transmissão assistida no TextureSource
-pub const video_key = "\x00video";
+/// prefixo das chaves de vídeo no TextureSource ("\x00v:" + id da trilha)
+pub const video_prefix = "\x00v:";
+/// vídeos da call com textura ao mesmo tempo (transmissões + prévias)
+pub const max_videos = 12;
+
+/// Textura YUV de um vídeo da call, atualizada a cada quadro novo.
+pub const VideoSlot = struct {
+    key_buf: [80]u8 = undefined,
+    key_len: u8 = 0,
+    tex: ?*c.SDL_Texture = null,
+    w: u16 = 0,
+    h: u16 = 0,
+    seen: u32 = 0,
+    /// pedido neste frame (quem não for pedido perde a textura no sweep)
+    used: bool = false,
+    /// quadros por segundo mostrados (medido a cada ~1 s)
+    fps: u32 = 0,
+    fps_n: u32 = 0,
+    fps_t: i64 = 0,
+
+    pub fn key(s: *const VideoSlot) []const u8 {
+        return s.key_buf[0..s.key_len];
+    }
+
+    fn free(s: *VideoSlot) void {
+        if (s.tex) |t| c.SDL_DestroyTexture(t);
+        s.* = .{};
+    }
+};
 
 pub const Media = struct {
     gpa: std.mem.Allocator,
@@ -59,18 +86,15 @@ pub const Media = struct {
     pending: std.StringHashMapUnmanaged(void) = .empty,
     failed: std.StringHashMapUnmanaged([]u8) = .empty,
     revealed: std.StringHashMapUnmanaged(void) = .empty,
-    /// transmissão assistida: textura YUV atualizada a cada quadro novo
-    video_tex: ?*c.SDL_Texture = null,
-    video_w: u16 = 0,
-    video_h: u16 = 0,
-    video_seen: u32 = 0,
+    /// vídeos da call (um por trilha/prévia na tela)
+    videos: [max_videos]VideoSlot = @splat(.{}),
 
     pub fn init(gpa: std.mem.Allocator, io: Io, ren: *c.SDL_Renderer, mode: Mode, cache_dir: []const u8, cache_mb: u32) Media {
         return .{ .gpa = gpa, .io = io, .ren = ren, .mode = mode, .cache_dir = cache_dir, .cache_mb = cache_mb, .tex = .init(gpa, .{}, texture_budget) };
     }
 
     pub fn deinit(self: *Media) void {
-        self.clearVideo();
+        self.clearVideos();
         if (self.svc) |s| s.destroy();
         self.tex.deinit();
         freeKeys(self.gpa, &self.dims);
@@ -229,43 +253,77 @@ pub const Media = struct {
 
     fn getTex(ctx: *anyopaque, key: []const u8) ?*c.SDL_Texture {
         const self: *Media = @ptrCast(@alignCast(ctx));
-        if (std.mem.eql(u8, key, video_key)) return self.video_tex;
+        if (std.mem.startsWith(u8, key, video_prefix)) return if (self.videoByKey(key)) |v| v.tex else null;
         return self.tex.get(key);
     }
 
-    /// Copia o quadro novo da transmissão para a textura (só se mudou). O
-    /// SDL converte I420 → RGB na GPU (textura IYUV em streaming).
+    fn videoByKey(self: *Media, key: []const u8) ?*VideoSlot {
+        for (&self.videos) |*v| if (v.key_len > 0 and std.mem.eql(u8, v.key(), key)) return v;
+        return null;
+    }
+
+    /// Slot do vídeo `id` (sid da trilha ou nome da prévia), se já existe.
+    pub fn video(self: *Media, id: []const u8) ?*VideoSlot {
+        for (&self.videos) |*v| if (v.key_len > video_prefix.len and std.mem.eql(u8, v.key()[video_prefix.len..], id)) return v;
+        return null;
+    }
+
+    /// Copia o quadro novo de um vídeo para a textura dele (só se mudou). O
+    /// SDL converte I420 → RGB (textura IYUV em streaming).
     /// `st`: *Stream (transmissão assistida) ou *Preview (a própria).
-    pub fn updateVideo(self: *Media, st: anytype) void {
-        const ver = st.version.load(.acquire);
+    pub fn updateVideo(self: *Media, id: []const u8, st: anytype) void {
         defer st.ack();
-        if (ver == self.video_seen and self.video_tex != null) return;
+        const v = self.video(id) orelse new: {
+            if (id.len == 0 or id.len + video_prefix.len > 80) return;
+            for (&self.videos) |*x| if (x.key_len == 0) {
+                @memcpy(x.key_buf[0..video_prefix.len], video_prefix);
+                @memcpy(x.key_buf[video_prefix.len..][0..id.len], id);
+                x.key_len = @intCast(video_prefix.len + id.len);
+                x.fps_t = @import("../util/sys.zig").monoMs();
+                break :new x;
+            };
+            return;
+        };
+        v.used = true;
+        const now = @import("../util/sys.zig").monoMs();
+        if (now - v.fps_t >= 1000) {
+            v.fps = @intCast(@divTrunc(@as(i64, v.fps_n) * 1000, now - v.fps_t));
+            v.fps_n = 0;
+            v.fps_t = now;
+        }
+        const ver = st.version.load(.acquire);
+        if (ver == v.seen and v.tex != null) return;
         const pic = st.lockPicture();
         defer st.unlockPicture();
         if (pic.w == 0 or pic.h == 0 or pic.data.items.len != @import("../media/vp8.zig").i420Len(pic.w, pic.h)) return;
-        if (self.video_tex == null or pic.w != self.video_w or pic.h != self.video_h) {
-            if (self.video_tex) |t| c.SDL_DestroyTexture(t);
-            self.video_tex = c.SDL_CreateTexture(self.ren, c.SDL_PIXELFORMAT_IYUV, c.SDL_TEXTUREACCESS_STREAMING, pic.w, pic.h);
-            if (self.video_tex) |t| _ = c.SDL_SetTextureScaleMode(t, c.SDL_ScaleModeLinear);
-            self.video_w = pic.w;
-            self.video_h = pic.h;
+        if (v.tex == null or pic.w != v.w or pic.h != v.h) {
+            if (v.tex) |t| c.SDL_DestroyTexture(t);
+            v.tex = c.SDL_CreateTexture(self.ren, c.SDL_PIXELFORMAT_IYUV, c.SDL_TEXTUREACCESS_STREAMING, pic.w, pic.h);
+            if (v.tex) |t| _ = c.SDL_SetTextureScaleMode(t, c.SDL_ScaleModeLinear);
+            v.w = pic.w;
+            v.h = pic.h;
         }
-        const t = self.video_tex orelse return;
+        const t = v.tex orelse return;
         const w: usize = pic.w;
         const cw: usize = (w + 1) / 2;
         const ysz = w * pic.h;
         const csz = cw * ((@as(usize, pic.h) + 1) / 2);
         const d = pic.data.items;
         _ = c.SDL_UpdateYUVTexture(t, null, d.ptr, @intCast(w), d[ysz..].ptr, @intCast(cw), d[ysz + csz ..].ptr, @intCast(cw));
-        self.video_seen = ver;
+        v.seen = ver;
+        v.fps_n += 1;
     }
 
-    pub fn clearVideo(self: *Media) void {
-        if (self.video_tex) |t| c.SDL_DestroyTexture(t);
-        self.video_tex = null;
-        self.video_w = 0;
-        self.video_h = 0;
-        self.video_seen = 0;
+    /// Depois de atualizar os vídeos do frame: solta os que ninguém pediu.
+    pub fn sweepVideos(self: *Media) void {
+        for (&self.videos) |*v| {
+            if (v.key_len > 0 and !v.used) v.free();
+            v.used = false;
+        }
+    }
+
+    pub fn clearVideos(self: *Media) void {
+        for (&self.videos) |*v| v.free();
     }
 };
 

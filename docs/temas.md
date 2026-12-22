@@ -81,7 +81,7 @@ controle e de direção bidi são recusados.
 | chave | valores |
 |---|---|
 | `server-width` `channel-width` `member-width` | colunas (8–48) |
-| `show-servers` `show-members` | bool |
+| `show-servers` `show-channels` `show-members` | bool — painéis à mostra (`Alt+S`/`Alt+H`/`Alt+B`, `Alt+Z` ou as chaves da barra de status mudam e gravam aqui) |
 | `density` | `cozy` (cabeçalho + corpo) ou `compact` (uma linha) |
 | `timestamp` | `h24`, `h12`, `off` |
 | `show-seconds` `group-messages` | bool |

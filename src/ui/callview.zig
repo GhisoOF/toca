@@ -18,7 +18,7 @@ const Color = @import("../theme/color.zig").Color;
 const Rect = grid_mod.Rect;
 
 /// Botões da barra da call.
-pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, stop_watch, full, share, camera, preview };
+pub const Button = enum { mic, deafen, audio, join, leave, chat, stage, maximize, focus, share, camera, preview };
 
 // ================================================================ menu
 
@@ -63,9 +63,8 @@ fn isSelf(app: *App, uid: []const u8) bool {
 fn items(app: *App, uid: []const u8, buf: *[max_items]Item) []const Item {
     var n: usize = 0;
     const me = isSelf(app, uid);
-    // transmissão: só dá para assistir estando na call
-    // a própria só enquanto transmite (prévia)
-    if ((app.voice != null or app.env.get("TOCA_DEMO_VIDEO") != null) and app.userVideo(uid) != null) {
+    // tem vídeo (tela ou câmera): maximizar o cartão na tela da call
+    if (app.userTrack(uid, true) != null or app.userTrack(uid, false) != null) {
         buf[n] = .watch;
         n += 1;
     }
@@ -138,7 +137,10 @@ pub fn open(app: *App, uid: []const u8, ax: i32, ay: i32) void {
 
 fn label(app: *App, it: Item, uid: []const u8) []const u8 {
     return switch (it) {
-        .watch => if (app.isWatchingUser(uid)) "Parar de assistir" else if (isSelf(app, uid)) "Ver a minha transmissão" else "Assistir transmissão",
+        .watch => blk: {
+            const screen = app.userTrack(uid, true) != null;
+            break :blk if (app.isMaximized(uid, screen)) "Restaurar a grade" else if (screen) "Maximizar a transmissão" else "Maximizar a câmera";
+        },
         .volume => "Volume",
         .silence => if (app.userVolume(uid) == 0) "Tirar o silêncio" else "Silenciar para mim",
         .profile => "Ver perfil",
@@ -239,7 +241,7 @@ fn activate(app: *App, it: Item) void {
         .volume => {},
         .watch => {
             app.closeOverlay();
-            if (app.isWatchingUser(uid)) app.stopWatching() else app.watchUser(uid);
+            app.maximizeTile(uid, app.userTrack(uid, true) != null);
         },
         .silence => silence(app),
         .profile => app.openProfile(uid),
@@ -363,10 +365,109 @@ pub fn click(app: *App, idx: u8, cx: i32) void {
 }
 
 // ================================================================ tela da call
+//
+// A call é uma grade de cartões: um por pessoa (com a câmera dela dentro,
+// se estiver ligada) e um por tela transmitida, separado do cartão de quem
+// transmite. Três arranjos:
+//   grade      todos do mesmo tamanho;
+//   maximizado (M / duplo clique) um cartão grande, os outros numa faixa;
+//   foco       (F) só um cartão, na área toda (some até a barra de botões).
 
-const tile_w = 22;
-const tile_h_full = 8; // borda + avatar 8×4 + nome + estado
+/// Um cartão: a pessoa (`screen` = false) ou a tela que ela transmite.
+pub const Tile = struct { uid: []const u8, screen: bool };
+
+const tile_min_w = 18;
 const tile_h_compact = 4; // borda + nome + estado
+
+/// Cartões da call do canal aberto, na ordem da tela: cada pessoa e, logo
+/// depois, a tela dela (se transmite). Memória do frame.
+pub fn tiles(app: *App) []const Tile {
+    const ch = app.sel_channel orelse return &.{};
+    const parts: []const model.VoiceParticipant = if (app.store.voice.get(ch)) |ps| ps.* else &.{};
+    var list: std.ArrayList(Tile) = .empty;
+    for (parts) |p| {
+        list.append(app.fa(), .{ .uid = p.id, .screen = false }) catch break;
+        // o Stoat avisa que a pessoa transmite mesmo para quem está fora da call
+        const sharing = app.userTrack(p.id, true) != null or (p.screensharing and !isSelf(app, p.id));
+        if (sharing) list.append(app.fa(), .{ .uid = p.id, .screen = true }) catch break;
+    }
+    return list.items;
+}
+
+/// Cartão escolhido (←→↑↓ / clique).
+pub fn selected(app: *App) ?Tile {
+    const ts = tiles(app);
+    const s = app.voice_sel orelse return null;
+    return if (s < ts.len) ts[s] else null;
+}
+
+pub fn selectTile(app: *App, uid: []const u8, screen: bool) void {
+    var person: ?usize = null;
+    for (tiles(app), 0..) |tl, i| if (std.mem.eql(u8, tl.uid, uid)) {
+        if (tl.screen == screen) {
+            app.voice_sel = i;
+            return;
+        }
+        if (!tl.screen) person = i;
+    };
+    if (person) |i| app.voice_sel = i;
+}
+
+fn maxIndex(app: *App, ts: []const Tile) ?usize {
+    const uid = app.callMaxUid() orelse return null;
+    for (ts, 0..) |tl, i| if (tl.screen == app.call_max_screen and std.mem.eql(u8, tl.uid, uid)) return i;
+    return null;
+}
+
+/// Largura (em células) de um cartão de `h` linhas com miolo 16:9.
+fn widthFor(app: *App, h: i32) i32 {
+    const body = @max(1, h - 3); // bordas + rodapé
+    return @divTrunc(body * app.font.cell_h * 16, 9 * app.font.cell_w) + 2;
+}
+
+fn heightFor(app: *App, w: i32) i32 {
+    return @divTrunc(@max(1, w - 2) * app.font.cell_w * 9, 16 * app.font.cell_h) + 3;
+}
+
+pub const GridFit = struct { cols: i32, tw: i32, th: i32 };
+
+/// A grade que deixa os `n` cartões o maior possível em w×h células, com
+/// cartões perto de 16:9 (`cw`/`ch`: pixels da célula). Sem espaço para
+/// todos, cai em cartões compactos (o chamador rola).
+pub fn fitGrid(n: i32, w: i32, h: i32, cw: i32, ch: i32, max_h: i32) GridFit {
+    var best: GridFit = .{ .cols = @max(1, @divTrunc(w + 1, tile_min_w + 1)), .tw = tile_min_w, .th = tile_h_compact };
+    var best_score: i32 = 0;
+    var cols: i32 = 1;
+    while (cols <= n) : (cols += 1) {
+        const rows = @divTrunc(n + cols - 1, cols);
+        const tw = @divTrunc(w - (cols - 1), cols);
+        var th = @min(@divTrunc(h, rows), max_h);
+        if (tw < tile_min_w or th < tile_h_compact) continue;
+        // encolhe o lado que sobra para o miolo ficar ~16:9
+        const ideal_h = @divTrunc((tw - 2) * cw * 9, 16 * ch) + 3;
+        th = @min(th, @max(tile_h_compact, ideal_h));
+        const ideal_w = @divTrunc(@max(1, th - 3) * ch * 16, 9 * cw) + 2;
+        const fw = @max(tile_min_w, @min(tw, ideal_w));
+        const score = fw * th;
+        if (score > best_score) {
+            best_score = score;
+            best = .{ .cols = cols, .tw = fw, .th = th };
+        }
+    }
+    return best;
+}
+
+test "fitGrid: um cartão ocupa a área, muitos viram grade" {
+    const one = fitGrid(1, 100, 30, 9, 18, 100);
+    try std.testing.expectEqual(@as(i32, 1), one.cols);
+    try std.testing.expect(one.th >= 20 and one.tw <= 100);
+    const four = fitGrid(4, 100, 30, 9, 18, 100);
+    try std.testing.expectEqual(@as(i32, 2), four.cols);
+    try std.testing.expect(four.th * 2 <= 30 and four.tw * 2 + 1 <= 100);
+    // sem altura para nada melhor: compacto
+    const many = fitGrid(40, 60, 8, 9, 18, 100);
+    try std.testing.expectEqual(@as(i32, tile_h_compact), many.th);
+}
 
 /// Desenha a tela da call em `r` (miolo da caixa do chat).
 pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
@@ -376,6 +477,13 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
     const parts: []const model.VoiceParticipant = if (app.store.voice.get(ch._id)) |ps| ps.* else &.{};
     const here = app.inVoiceHere();
     const sid: ?[]const u8 = if (app.currentServer()) |s| s._id else null;
+    const ts = tiles(app);
+    if (app.voice_sel) |s| if (s >= ts.len) {
+        app.voice_sel = if (ts.len == 0) null else ts.len - 1;
+    };
+    const maxi = maxIndex(app, ts);
+    // o cartão maximizado sumiu (saiu da call, parou de transmitir): grade
+    if (maxi == null and app.call_max_len > 0) app.restoreStage();
 
     // ---- topo: estado da call
     const st_txt, const st_col = if (here and app.voice_connected)
@@ -388,163 +496,209 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
     x += g.text(x, r.y, st_txt, .{ .fg = st_col, .style = .{ .bold = here } });
     const cnt = std.fmt.allocPrint(a, " · {d} {s}", .{ parts.len, if (parts.len == 1) "pessoa" else "pessoas" }) catch "";
     x += g.text(x, r.y, cnt, .{ .fg = t.get(.tertiary_foreground), .max = r.x + r.w - x });
-    if (app.voice) |v| if (v.screenStats()) |ss| {
-        const sh = if (!ss.published)
-            std.fmt.allocPrint(a, " · ▣ preparando a transmissão…", .{}) catch ""
-        else
-            std.fmt.allocPrint(a, " · ▣ transmitindo sua tela {d}×{d}", .{ ss.w, ss.h }) catch "";
-        _ = g.text(x, r.y, sh, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = r.x + r.w - x });
-    };
 
-    // ---- transmissão assistida: vídeo em cima (ou a área toda, em tela cheia)
-    const watching = app.watchingAny();
-    if (watching and app.video_full) {
-        drawVideo(app, .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 1 }, sid);
+    // ---- foco: só o cartão, na área toda
+    if (maxi != null and app.call_focus) {
+        const hint = " sair do foco · F ";
+        const hw: i32 = @intCast(width.strWidth(hint));
+        _ = g.text(r.x + r.w - hw, r.y, hint, .{ .fg = t.get(.accent), .bg = t.get(.block), .style = .{ .bold = true } });
+        app.addHit(.{ .x = r.x + r.w - hw, .y = r.y, .w = hw, .h = 1 }, .{ .call_button = .focus });
+        app.call_cols = 1;
+        drawTile(app, .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 1 }, ts[maxi.?], maxi.?, sid, false);
         return;
     }
 
     // ---- barra de botões embaixo
     drawBar(app, .{ .x = r.x, .y = r.y + r.h - 1, .w = r.w, .h = 1 }, here);
-
-    var area: Rect = .{ .x = r.x, .y = r.y + 2, .w = r.w, .h = r.h - 4 };
-    if (watching and area.h >= tile_h_compact + 8) {
-        // cartões numa faixa compacta embaixo do vídeo
-        const strip_h = tile_h_compact;
-        drawVideo(app, .{ .x = area.x, .y = area.y - 1, .w = area.w, .h = area.h - strip_h }, sid);
-        area = .{ .x = area.x, .y = area.y + area.h - strip_h, .w = area.w, .h = strip_h };
-    }
-    drawTiles(app, area, parts, sid);
-}
-
-fn drawTiles(app: *App, area: Rect, parts: []const model.VoiceParticipant, sid: ?[]const u8) void {
-    const g = &app.grid;
-    const t = &app.theme;
-    const a = app.fa();
-    if (parts.len == 0) {
+    const area: Rect = .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 3 };
+    if (ts.len == 0) {
         const msg = "ninguém na chamada — Alt+J para entrar";
         _ = g.text(area.x + @divTrunc(area.w - @as(i32, @intCast(width.strWidth(msg))), 2), area.y + @divTrunc(area.h, 2), msg, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         app.call_cols = 1;
         return;
     }
-    const gap = 2;
-    const cols: i32 = @max(1, @divTrunc(area.w + gap, tile_w + gap));
-    const nrows: i32 = @intCast((parts.len + @as(usize, @intCast(cols)) - 1) / @as(usize, @intCast(cols)));
-    const th: i32 = if (nrows * (tile_h_full + 1) <= area.h) tile_h_full else tile_h_compact;
-    const fit_rows: i32 = @max(1, @divTrunc(area.h + 1, th + 1));
-    app.call_cols = cols;
-    const max_tiles: usize = @intCast(cols * fit_rows);
-    // centraliza a grade na horizontal
-    const used_cols: i32 = @intCast(@min(parts.len, @as(usize, @intCast(cols))));
-    const x0 = area.x + @divTrunc(area.w - (used_cols * tile_w + (used_cols - 1) * gap), 2);
-    if (app.voice_sel) |s| if (s >= parts.len) {
-        app.voice_sel = parts.len - 1;
+    if (maxi) |mi| if (ts.len > 1 and area.h >= 12) {
+        // maximizado: o cartão em cima, os outros numa faixa embaixo
+        const strip_h: i32 = std.math.clamp(@divTrunc(area.h, 4), tile_h_compact, 9);
+        drawTile(app, .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h - strip_h }, ts[mi], mi, sid, app.voice_sel != null and app.voice_sel.? == mi);
+        drawStrip(app, .{ .x = area.x, .y = area.y + area.h - strip_h, .w = area.w, .h = strip_h }, ts, mi, sid);
+        return;
+    } else {
+        app.call_cols = 1;
+        return drawTile(app, area, ts[mi], mi, sid, app.voice_sel != null and app.voice_sel.? == mi);
     };
-    // rola para manter o escolhido visível
-    var first: usize = 0;
-    if (app.voice_sel) |s| if (s >= max_tiles) {
-        first = (s / @as(usize, @intCast(cols)) - @as(usize, @intCast(fit_rows - 1))) * @as(usize, @intCast(cols));
-    };
-    for (parts[first..], first..) |p, i| {
-        if (i - first >= max_tiles) break;
-        const k: i32 = @intCast(i - first);
-        const tx = x0 + @mod(k, cols) * (tile_w + gap);
-        const ty = area.y + @divTrunc(k, cols) * (th + 1);
-        if (sid) |s| app.requestMember(s, p.id);
-        const chosen = app.voice_sel != null and app.voice_sel.? == i;
-        if (chosen) app.call_anchor = .{ tx + 2, ty + th };
-        drawTile(app, .{ .x = tx, .y = ty, .w = tile_w, .h = th }, p, sid, chosen);
-        app.addHit(.{ .x = tx, .y = ty, .w = tile_w, .h = th }, .{ .voice_tile = i });
-    }
-    if (parts.len - first > max_tiles) {
-        const more = std.fmt.allocPrint(a, "+{d} (↓)", .{parts.len - first - max_tiles}) catch "";
-        _ = g.textRight(area.x + area.w - 1, area.y + area.h - 1, more, .{ .fg = t.get(.tertiary_foreground) });
-    }
+    drawGrid(app, area, ts, sid);
 }
 
-fn drawTile(app: *App, r: Rect, p: model.VoiceParticipant, sid: ?[]const u8, chosen: bool) void {
+fn anyVideo(app: *App, ts: []const Tile) bool {
+    for (ts) |tl| if (tl.screen or app.userTrack(tl.uid, false) != null) return true;
+    return false;
+}
+
+fn drawGrid(app: *App, area: Rect, ts: []const Tile, sid: ?[]const u8) void {
     const g = &app.grid;
     const t = &app.theme;
-    const me = isSelf(app, p.id);
-    const speaking = app.voice_speaking.contains(p.id);
-    const vol = app.userVolume(p.id);
-    const border = if (chosen) t.get(.accent) else if (speaking) t.get(.success) else if (app.userVideo(p.id) != null) t.get(.accent).mix(t.tuiColor(.border), 128) else t.tuiColor(.border);
-    g.box(r, .{ .border = t.border, .fg = border, .bg = if (chosen) t.tuiColor(.selection_bg) else t.get(.secondary_background) });
-    const inner = r.inset(1);
-    const bg = if (chosen) t.tuiColor(.selection_bg) else t.get(.secondary_background);
-    const name = app.store.displayName(p.id, sid);
-    var y = inner.y;
-    if (r.h >= tile_h_full) {
-        const ax = inner.x + @divTrunc(inner.w - 8, 2);
-        drawAvatar(app, ax, y, p.id, sid, name);
-        y += 4;
+    const n: i32 = @intCast(ts.len);
+    // só gente sem vídeo: cartões de tamanho de "perfil", não a tela toda
+    const fit = fitGrid(n, area.w, area.h, app.font.cell_w, app.font.cell_h, if (anyVideo(app, ts)) area.h else 12);
+    const cols = fit.cols;
+    app.call_cols = cols;
+    const fit_rows: i32 = @max(1, @divTrunc(area.h, fit.th));
+    const total_rows = @divTrunc(n + cols - 1, cols);
+    // rola por linhas para manter o escolhido visível
+    var first_row: i32 = 0;
+    if (app.voice_sel) |s| {
+        const row = @divTrunc(@as(i32, @intCast(s)), cols);
+        if (row >= fit_rows) first_row = row - fit_rows + 1;
     }
-    // nome centralizado, na cor do cargo
-    const nw: i32 = @intCast(@min(width.strWidth(name), @as(usize, @intCast(inner.w))));
-    const nx = inner.x + @divTrunc(inner.w - nw, 2);
-    const base = if (speaking) t.get(.success) else t.get(.foreground);
-    const paint: views.Paint = (if (sid) |s| views.memberPaint(app, p.id, s) else null) orelse .{ .solid = base };
-    _ = views.drawPainted(g, nx, y, name, paint, .{ .fg = base, .bg = bg, .style = .{ .bold = speaking or chosen, .strike = vol == 0 and !me }, .max = inner.w });
-    y += 1;
-    // estado: o meu vem do app; dos outros, volume local e o que transmitem
-    var sb: [64]u8 = undefined;
-    const st: []const u8, const col: Color = if (me and app.inVoiceHere()) blk: {
-        if (app.voice_deafened) break :blk .{ "ensurdecido", t.get(.@"error") };
-        if (app.sharingScreen()) break :blk .{ if (app.watching_self) "▶ transmitindo · prévia" else "▶ transmitindo · Enter", t.get(.accent) };
-        if (app.cameraOn()) break :blk .{ if (app.watching_self) "◉ câmera · prévia" else "◉ câmera · Enter", t.get(.accent) };
-        if (app.voice_muted) break :blk .{ "mudo", t.get(.@"error") };
-        break :blk .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
-    } else if (vol == 0)
-        .{ "silenciado para você", t.get(.@"error") }
-    else if (app.isWatchingUser(p.id))
-        .{ "▶ assistindo", t.get(.accent) }
-    else if (app.userVideo(p.id) != null)
-        .{ if (app.voice != null) "▶ transmitindo · Enter" else "▶ transmitindo", t.get(.accent) }
-    else if (speaking)
-        .{ "falando", t.get(.success) }
-    else if (p.screensharing)
-        .{ "transmitindo a tela", t.get(.accent) }
-    else if (vol != 100)
-        .{ std.fmt.bufPrint(&sb, "volume {d}%", .{vol}) catch "", t.get(.tertiary_foreground) }
-    else
-        .{ if (me) "você" else "", t.get(.tertiary_foreground) };
-    const sw: i32 = @intCast(@min(width.strWidth(st), @as(usize, @intCast(inner.w))));
-    _ = g.text(inner.x + @divTrunc(inner.w - sw, 2), y, st, .{ .fg = col, .bg = bg, .max = inner.w });
+    const shown_rows = @min(fit_rows, total_rows - first_row);
+    const y0 = area.y + @divTrunc(area.h - shown_rows * fit.th, 2);
+    var i: usize = @intCast(first_row * cols);
+    while (i < ts.len) : (i += 1) {
+        const k: i32 = @as(i32, @intCast(i)) - first_row * cols;
+        const row = @divTrunc(k, cols);
+        if (row >= fit_rows) break;
+        // centraliza cada linha (a última pode ter menos cartões)
+        const in_row: i32 = @min(cols, n - (first_row + row) * cols);
+        const x0 = area.x + @divTrunc(area.w - (in_row * fit.tw + (in_row - 1)), 2);
+        const tr: Rect = .{ .x = x0 + @mod(k, cols) * (fit.tw + 1), .y = y0 + row * fit.th, .w = fit.tw, .h = fit.th };
+        drawTile(app, tr, ts[i], i, sid, app.voice_sel != null and app.voice_sel.? == i);
+    }
+    if (first_row + fit_rows < total_rows) {
+        const more = std.fmt.allocPrint(app.fa(), " +{d} ↓ ", .{n - (first_row + fit_rows) * cols}) catch "";
+        _ = g.textRight(area.x + area.w - 1, area.y + area.h - 1, more, .{ .fg = t.get(.tertiary_foreground), .bg = t.get(.block) });
+    }
 }
 
-/// Transmissão assistida: cabeçalho (quem, tamanho, fps, atalhos) e o
-/// quadro encaixado no resto da área, centralizado e sem distorcer.
-fn drawVideo(app: *App, r: Rect, sid: ?[]const u8) void {
+/// Faixa dos cartões que não estão maximizados (uma linha, rola com ←→).
+fn drawStrip(app: *App, r: Rect, ts: []const Tile, skip: usize, sid: ?[]const u8) void {
+    const tw: i32 = std.math.clamp(widthFor(app, r.h), tile_min_w, 34);
+    const fit: usize = @intCast(@max(1, @divTrunc(r.w + 1, tw + 1)));
+    const others = ts.len - 1;
+    // posição do escolhido dentro da faixa (o maximizado não conta)
+    var first: usize = 0;
+    if (app.voice_sel) |s| if (s != skip) {
+        const pos = if (s > skip) s - 1 else s;
+        if (pos >= fit) first = pos - fit + 1;
+    };
+    const shown: i32 = @intCast(@min(fit, others - first));
+    var x = r.x + @divTrunc(r.w - (shown * tw + (shown - 1)), 2);
+    var pos: usize = 0;
+    var drawn: usize = 0;
+    for (ts, 0..) |tl, i| {
+        if (i == skip) continue;
+        defer pos += 1;
+        if (pos < first) continue;
+        if (drawn >= fit) break;
+        drawTile(app, .{ .x = x, .y = r.y, .w = tw, .h = r.h }, tl, i, sid, app.voice_sel != null and app.voice_sel.? == i);
+        x += tw + 1;
+        drawn += 1;
+    }
+    app.call_cols = 1;
+}
+
+/// Estado de alguém na call, para o rodapé do cartão.
+fn personStatus(app: *App, p_id: []const u8, buf: *[64]u8) struct { []const u8, Color } {
+    const t = &app.theme;
+    const me = isSelf(app, p_id);
+    const speaking = app.voice_speaking.contains(p_id);
+    const vol = app.userVolume(p_id);
+    if (me and app.inVoiceHere()) {
+        if (app.voice_deafened) return .{ "ensurdecido", t.get(.@"error") };
+        if (app.voice_muted) return .{ "mudo", t.get(.@"error") };
+        return .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
+    }
+    if (vol == 0) return .{ "silenciado para você", t.get(.@"error") };
+    if (speaking) return .{ "falando", t.get(.success) };
+    if (vol != 100) return .{ std.fmt.bufPrint(buf, "volume {d}%", .{vol}) catch "", t.get(.tertiary_foreground) };
+    return .{ if (me) "você" else "", t.get(.tertiary_foreground) };
+}
+
+fn centered(app: *App, r: Rect, y: i32, s: []const u8, fg: Color, bg: Color, italic: bool) void {
+    const w: i32 = @intCast(@min(width.strWidth(s), @as(usize, @intCast(@max(0, r.w)))));
+    _ = app.grid.text(r.x + @divTrunc(r.w - w, 2), y, s, .{ .fg = fg, .bg = bg, .style = .{ .italic = italic }, .max = r.w });
+}
+
+fn drawTile(app: *App, r: Rect, tl: Tile, index: usize, sid: ?[]const u8, chosen: bool) void {
     const g = &app.grid;
     const t = &app.theme;
     const a = app.fa();
-    if (r.h < 3) return;
-    const uid = app.watching_user orelse "";
-    const name = app.store.displayName(uid, sid);
-    const who = if (app.watching_self) "você (prévia do que os outros veem)" else name[0..@min(name.len, 64)];
-    const cam = if (app.watching_self) app.self_kind == .camera else if (app.userVideo(uid)) |vt| vt.source == .camera else false;
-    const info = std.fmt.allocPrint(a, "▶ {s} · {s} · {d}×{d} · {d} fps", .{ who, if (cam) "câmera" else "tela", app.media.video_w, app.media.video_h, app.video_fps }) catch "";
-    const hint = if (app.video_full) "F sai da tela cheia · X para" else "F tela cheia · X para";
-    const hw: i32 = @intCast(width.strWidth(hint));
-    _ = g.text(r.x, r.y, info, .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = r.w - hw - 2 });
-    _ = g.text(r.x + r.w - hw, r.y, hint, .{ .fg = t.get(.tertiary_foreground) });
-    const vr: Rect = .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 1 };
-    g.fill(vr, Color.black);
-    if (app.media.video_tex != null) {
+    if (r.w < 6 or r.h < 3) return;
+    if (sid) |s| app.requestMember(s, tl.uid);
+    const speaking = !tl.screen and app.voice_speaking.contains(tl.uid);
+    const maxed = app.isMaximized(tl.uid, tl.screen);
+    const border = if (chosen) t.get(.accent) else if (speaking) t.get(.success) else if (tl.screen) t.get(.accent).mix(t.tuiColor(.border), 128) else t.tuiColor(.border);
+    const bg = if (chosen) t.tuiColor(.selection_bg) else t.get(.secondary_background);
+    g.box(r, .{ .border = t.border, .fg = border, .bg = bg });
+    if (chosen) app.call_anchor = .{ r.x + 2, r.y + r.h };
+    app.addHit(r, .{ .voice_tile = index });
+    const inner = r.inset(1);
+    const name = app.store.displayName(tl.uid, sid);
+    const foot_y = inner.y + inner.h - 1;
+    const body: Rect = .{ .x = inner.x, .y = inner.y, .w = inner.w, .h = inner.h - 1 };
+    const has_track = tl.screen or app.userTrack(tl.uid, false) != null;
+    // vídeo só se couber alguma coisa (cartão compacto fica só com o nome)
+    const v: appm.TileVideo = if (has_track and body.h >= 2) app.tileVideo(tl.uid, tl.screen, inner.w * app.font.cell_w) else .{};
+
+    if (v.state == .ready) {
+        g.fill(body, Color.black);
         var row: i32 = 0;
-        while (row < vr.h) : (row += 1) g.image(.{
-            .key = media_ui.video_key,
-            .rect = .{ .x = vr.x, .y = vr.y + row, .w = vr.w, .h = 1 },
+        while (row < body.h) : (row += 1) g.image(.{
+            .key = v.key,
+            .rect = .{ .x = body.x, .y = body.y + row, .w = body.w, .h = 1 },
             .band = @intCast(row),
-            .bands = @intCast(vr.h),
-            .total_w = vr.w,
+            .bands = @intCast(body.h),
+            .total_w = body.w,
             .center = true,
         });
+    } else if (has_track and body.h >= 1) {
+        const msg, const bad = switch (v.state) {
+            .off => .{ "prévia desligada · P liga", false },
+            .need_join => .{ "entre na call para assistir · Alt+J", false },
+            .unsupported => .{ "codec que o toca ainda não mostra (só VP8)", true },
+            .limit => .{ "vídeos demais ao mesmo tempo — maximize este (M)", true },
+            .failed => .{ "o decodificador de vídeo caiu", true },
+            else => .{ if (body.h >= 2) "carregando o vídeo…" else "▶ vídeo", false },
+        };
+        g.fill(body, Color.black);
+        centered(app, body, body.y + @divTrunc(body.h, 2), msg, if (bad) t.get(.@"error") else t.get(.tertiary_foreground), Color.black, true);
+    } else if (body.h >= 4) {
+        drawAvatar(app, body.x + @divTrunc(body.w - 8, 2), body.y + @divTrunc(body.h - 4, 2), tl.uid, sid, name);
+    }
+
+    // ---- rodapé: quem é e o estado
+    if (tl.screen) {
+        const extra = if (v.state == .ready and inner.w >= 44) (std.fmt.allocPrint(a, " · {d}×{d} · {d} fps", .{ v.w, v.h, v.fps }) catch "") else "";
+        const who = if (isSelf(app, tl.uid)) "sua tela" else (std.fmt.allocPrint(a, "tela de {s}", .{name[0..@min(name.len, 64)]}) catch "tela");
+        const txt = std.fmt.allocPrint(a, "▣ {s}{s}{s}", .{ who, extra, if (maxed and app.call_focus) " · em foco" else if (maxed) " · maximizado" else "" }) catch "";
+        centered(app, inner, foot_y, txt, t.get(.accent), bg, false);
         return;
     }
-    const failed = if (app.watchingStream()) |st| st.failed.load(.acquire) else false;
-    const msg = if (failed) "o decodificador de vídeo caiu — X e assista de novo" else "carregando a transmissão…";
-    const mw: i32 = @intCast(width.strWidth(msg));
-    _ = g.text(vr.x + @divTrunc(vr.w - mw, 2), vr.y + @divTrunc(vr.h, 2), msg, .{ .fg = if (failed) t.get(.@"error") else t.get(.tertiary_foreground), .bg = Color.black, .style = .{ .italic = true } });
+    var sb: [64]u8 = undefined;
+    const st, const col = personStatus(app, tl.uid, &sb);
+    const base = if (speaking) t.get(.success) else t.get(.foreground);
+    const paint: views.Paint = (if (sid) |s| views.memberPaint(app, tl.uid, s) else null) orelse .{ .solid = base };
+    const strike = app.userVolume(tl.uid) == 0 and !isSelf(app, tl.uid);
+    if (inner.h >= 2 and v.state != .ready and !has_track) {
+        // sem vídeo: nome e estado centralizados, um em cada linha
+        const nw: i32 = @intCast(@min(width.strWidth(name), @as(usize, @intCast(inner.w))));
+        const ny = if (body.h >= 4) foot_y - 1 else inner.y + @divTrunc(inner.h - 2, 2);
+        if (body.h >= 4) g.fill(.{ .x = inner.x, .y = foot_y - 1, .w = inner.w, .h = 1 }, bg);
+        _ = views.drawPainted(g, inner.x + @divTrunc(inner.w - nw, 2), ny, name, paint, .{ .fg = base, .bg = bg, .style = .{ .bold = speaking or chosen, .strike = strike }, .max = inner.w });
+        centered(app, inner, ny + 1, st, col, bg, false);
+        return;
+    }
+    // com vídeo: uma linha só, "nome · estado"
+    const cam = if (v.state == .ready) "◉ " else "";
+    const total: i32 = @intCast(width.strWidth(cam) + width.strWidth(name) + (if (st.len > 0) width.strWidth(st) + 3 else 0));
+    var x = inner.x + @max(0, @divTrunc(inner.w - total, 2));
+    const end = inner.x + inner.w;
+    x += g.text(x, foot_y, cam, .{ .fg = t.get(.accent), .bg = bg, .max = end - x });
+    x += views.drawPainted(g, x, foot_y, name, paint, .{ .fg = base, .bg = bg, .style = .{ .bold = speaking or chosen, .strike = strike }, .max = end - x });
+    if (st.len > 0 and end - x > 4) {
+        x += g.text(x, foot_y, " · ", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = end - x });
+        _ = g.text(x, foot_y, st, .{ .fg = col, .bg = bg, .max = end - x });
+    }
 }
 
 /// Avatar 8×4 (≈ quadrado) ou bloco com as iniciais.
@@ -571,11 +725,12 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     // `txt`: "Texto · Atalho"; `icon`: palavra curta quando nem o texto cabe;
     // `extra`: tem atalho fácil e some primeiro se faltar espaço
     const Btn = struct { b: Button, txt: []const u8, icon: []const u8, fg: Color, on: bool = false, extra: bool = false };
-    var list: [11]Btn = undefined;
+    var list: [12]Btn = undefined;
     var n: usize = 0;
-    if (app.watchingAny()) {
-        list[n] = .{ .b = .stop_watch, .txt = "■ Parar · X", .icon = "■ Parar", .fg = t.get(.accent) };
-        list[n + 1] = .{ .b = .full, .txt = "Tela cheia · F", .icon = "Cheia", .fg = t.get(.accent), .extra = true };
+    if (selected(app)) |tl| {
+        const maxed = app.isMaximized(tl.uid, tl.screen);
+        list[n] = .{ .b = .maximize, .txt = if (maxed) "Restaurar · M" else "Maximizar · M", .icon = if (maxed) "Restaurar" else "Maximizar", .fg = t.get(.accent), .on = maxed };
+        list[n + 1] = .{ .b = .focus, .txt = "Foco · F", .icon = "Foco", .fg = t.get(.accent), .extra = true };
         n += 2;
     }
     if (here) {
@@ -646,8 +801,8 @@ pub fn press(app: *App, b: Button) void {
         .leave => app.leaveVoice(),
         .chat => app.focusInput(),
         .stage => app.openStage(),
-        .stop_watch => app.stopWatching(),
-        .full => app.toggleVideoFull(),
+        .maximize => if (selected(app)) |tl| app.maximizeTile(tl.uid, tl.screen),
+        .focus => if (app.call_focus) app.restoreStage() else if (selected(app)) |tl| app.focusTile(tl.uid, tl.screen),
         .share => app.toggleScreenShare(),
         .camera => app.toggleCamera(),
         .preview => app.toggleScreenPreview(),
@@ -656,19 +811,17 @@ pub fn press(app: *App, b: Button) void {
 
 /// ←→↑↓ na tela da call (↑↓ pulam uma linha da grade).
 pub fn move(app: *App, d: i32) void {
-    const ch = app.sel_channel orelse return;
-    const n = if (app.store.voice.get(ch)) |ps| ps.len else 0;
+    const n = tiles(app).len;
     if (n == 0) return;
     const cur: i32 = if (app.voice_sel) |s| @intCast(@min(s, n - 1)) else 0;
     app.voice_sel = @intCast(std.math.clamp(cur + d, 0, @as(i32, @intCast(n - 1))));
+    // em foco, ←→ troca o cartão mostrado
+    if (app.call_focus) if (selected(app)) |tl| app.focusTile(tl.uid, tl.screen);
 }
 
-/// Enter / tecla de menu na tela da call: menu do cartão escolhido.
+/// Enter / tecla de menu na tela da call: menu de quem é o cartão escolhido.
 pub fn openSelected(app: *App) void {
-    const ch = app.sel_channel orelse return;
-    const ps = app.store.voice.get(ch) orelse return;
-    const s = app.voice_sel orelse return;
-    if (s >= ps.len) return;
+    const tl = selected(app) orelse return;
     // logo abaixo do cartão escolhido (posição do último desenho)
-    open(app, ps.*[s].id, app.call_anchor[0], app.call_anchor[1]);
+    open(app, tl.uid, app.call_anchor[0], app.call_anchor[1]);
 }

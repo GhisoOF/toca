@@ -35,7 +35,27 @@ const accounts = @import("accounts.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const serversettings = @import("ui/serversettings.zig");
 /// "sid" da prévia da própria tela (não é trilha do LiveKit)
-const self_preview_sid = "\x00eu";
+/// Trilha de vídeo assinada no SFU e o tamanho pedido (0..2).
+const Watched = struct {
+    sid_buf: [64]u8 = undefined,
+    sid_len: u8 = 0,
+    tier: u8 = 0,
+    /// pedida neste frame (senão é desassinada depois do desenho)
+    keep: bool = false,
+
+    fn sid(w: *const Watched) []const u8 {
+        return w.sid_buf[0..w.sid_len];
+    }
+};
+
+/// Vídeo de um cartão da call, para a tela desenhar (ver `App.tileVideo`).
+pub const TileVideo = struct {
+    state: enum { none, off, need_join, unsupported, limit, loading, failed, ready } = .none,
+    key: []const u8 = "",
+    w: u16 = 0,
+    h: u16 = 0,
+    fps: u32 = 0,
+};
 const capture = @import("capture/capture.zig");
 const ev = @import("events.zig");
 const Store = @import("store.zig").Store;
@@ -101,6 +121,8 @@ pub const HitAction = union(enum) {
     command: commands.Command,
     /// botão que abre a paleta de comandos (Ctrl+P)
     open_palette: void,
+    /// chave de painel na barra de status (recolhe/mostra)
+    panel: App.Panel,
     /// botão "/ comandos": começa um / no campo (abre a lista)
     insert_slash: void,
     /// imagem inline: abre o visualizador (mensagem como msg_sel, n-ésima imagem)
@@ -269,6 +291,8 @@ pub const App = struct {
     voice_sel: ?usize = null,
     /// menu de um participante (botão direito / Enter na tela da call)
     umenu: callview.Menu = .{},
+    /// painéis que estavam à mostra antes do "só o chat" (Alt+Z)
+    zen_saved: [3]bool = @splat(true),
     /// colunas da grade de cartões no último desenho (↑↓ pulam uma linha)
     call_cols: i32 = 1,
     /// canto do cartão escolhido no último desenho (âncora do menu pelo teclado)
@@ -355,9 +379,17 @@ pub const App = struct {
     voice_speaking: std.StringHashMapUnmanaged(void) = .empty,
     /// trilhas de vídeo de cada pessoa na call (identidade do LiveKit = id do usuário)
     voice_videos: std.StringHashMapUnmanaged([]model.VideoTrack) = .empty,
-    /// transmissão assistida agora (sid da trilha) e de quem é
-    watching: ?[]u8 = null,
-    watching_user: ?[]u8 = null,
+    /// trilhas assinadas agora (uma por cartão com vídeo na tela da call)
+    watched: [voice.max_watch]Watched = @splat(.{}),
+    /// prévias próprias pedidas no frame / ligadas (índice = VideoKind)
+    preview_keep: [2]bool = @splat(false),
+    preview_on: [2]bool = @splat(false),
+    /// cartão maximizado na tela da call (len 0 = grade normal)
+    call_max_buf: [32]u8 = undefined,
+    call_max_len: u8 = 0,
+    call_max_screen: bool = false,
+    /// foco: só o cartão maximizado, na área toda
+    call_focus: bool = false,
     /// diálogo de moderação / sair do servidor (ui/moderation.zig)
     moder: moderation.State = .{},
     /// menu do servidor e configurações (ui/servermenu.zig, ui/serversettings.zig)
@@ -375,21 +407,12 @@ pub const App = struct {
     friends: friends_view.State = .{},
     account: account_view.State = .{},
     sset: serversettings.State = .{},
-    /// assistindo a prévia da própria transmissão (watching fica null)
-    watching_self: bool = false,
-    /// de qual vídeo é a prévia própria (tela tem prioridade)
-    self_kind: VoiceVideoKind = .screen,
-    /// vídeo ocupando o chat inteiro (f na tela da call)
-    video_full: bool = false,
-    /// quadros por segundo mostrados (medido a cada ~1 s)
-    video_fps: u32 = 0,
-    video_fps_t: i64 = 0,
-    video_fps_n: u32 = 0,
     /// abrindo a captura da tela (portal esperando a pessoa escolher)
     screen_thread: ?std.Thread = null,
     screen_cancel: std.atomic.Value(bool) = .init(false),
     /// só no debug (TOCA_DEMO_VIDEO=1): transmissão falsa para testar a tela
-    demo: ?*demovideo.Demo = null,
+    demos: [demovideo.sids.len]?*demovideo.Demo = @splat(null),
+    demo_keep: [demovideo.sids.len]bool = @splat(false),
     /// contas abertas (accounts.zig); `cur` é a da tela
     contas: [accounts.max]?*accounts.Conta = @splat(null),
     cur: *accounts.Conta = undefined,
@@ -680,9 +703,9 @@ pub const App = struct {
         self.grid.resize(cols, rows) catch return;
         const bg = self.theme.get(.background);
         self.grid.clear(bg);
-        self.refreshVideo();
         self.checkScreen();
         views.draw(self);
+        self.finishVideos();
         const show_cursor = self.blink_on or !self.theme.layout.cursor_blink;
         self.renderer.draw(&self.grid, bg, show_cursor, self.theme.layout.cursor, self.theme.tuiColor(.cursor), self.media.textureSource());
     }
@@ -1380,7 +1403,7 @@ pub const App = struct {
             return;
         };
         if (gone(self, sel)) {
-            if (!self.bg and (self.watching_self or self.watching != null)) self.stopWatching();
+            if (!self.bg) self.restoreStage();
             self.focus = .servers;
             self.selectServer(null);
             // sem DMs para abrir: não deixa o canal órfão na tela
@@ -1705,7 +1728,7 @@ pub const App = struct {
             self.leaveVoice();
             self.setNotice("saí da call: ela era da outra conta", .{}, false);
         }
-        if (self.watching_self or self.watching != null) self.stopWatching();
+        self.dropVideos();
         self.closeOverlay();
         self.dropStaged();
         self.stopTyping();
@@ -2362,6 +2385,55 @@ pub const App = struct {
         self.mode = .insert;
     }
 
+    pub const Panel = enum { servers, channels, members };
+
+    fn panelFlag(self: *App, p: Panel) *bool {
+        const L = &self.theme.layout;
+        return switch (p) {
+            .servers => &L.show_servers,
+            .channels => &L.show_channels,
+            .members => &L.show_members,
+        };
+    }
+
+    /// Recolhe ou mostra um painel lateral (Alt+S/H/B, clique na barra de
+    /// status). O foco não fica num painel que sumiu. Vai junto no theme.json.
+    pub fn togglePanel(self: *App, p: Panel) void {
+        const f = self.panelFlag(p);
+        f.* = !f.*;
+        self.fixPanelFocus();
+    }
+
+    /// Alt+Z: só o chat. Com algum painel à mostra, recolhe todos (lembrando
+    /// quais eram); com todos recolhidos, traz de volta os de antes.
+    pub fn toggleZen(self: *App) void {
+        const all = [_]Panel{ .servers, .channels, .members };
+        var any = false;
+        for (all) |p| any = any or self.panelFlag(p).*;
+        if (any) {
+            for (all, &self.zen_saved) |p, *sv| {
+                sv.* = self.panelFlag(p).*;
+                self.panelFlag(p).* = false;
+            }
+        } else {
+            var none = true;
+            for (self.zen_saved) |sv| none = none and !sv;
+            for (all, self.zen_saved) |p, sv| self.panelFlag(p).* = sv or none;
+        }
+        self.fixPanelFocus();
+    }
+
+    fn fixPanelFocus(self: *App) void {
+        const L = &self.theme.layout;
+        const gone = switch (self.focus) {
+            .servers => !L.show_servers,
+            .channels => !L.show_channels,
+            .members => !L.show_members,
+            else => false,
+        };
+        if (gone) self.focusInput();
+    }
+
     /// Tela da call no lugar do chat (canal de voz aberto).
     pub fn openStage(self: *App) void {
         if (!self.currentIsVoice()) return;
@@ -2533,15 +2605,40 @@ pub const App = struct {
     }
 
     // ---------------------------------------------------------------- vídeo da call
+    //
+    // Cada vídeo é um cartão da tela da call (ui/callview.zig): a câmera fica
+    // no cartão da pessoa e a tela transmitida num cartão separado. Quem
+    // desenha chama `tileVideo` para cada cartão visível; depois do desenho,
+    // `finishVideos` desassina o que não apareceu no frame (saiu da tela,
+    // trocou de canal, foi para o chat) — nada é decodificado à toa.
 
     fn clearVideos(self: *App) void {
-        self.stopWatching();
+        self.dropVideos();
         var it = self.voice_videos.iterator();
         while (it.next()) |e| {
             self.gpa.free(e.key_ptr.*);
             deep.free(self.gpa, []model.VideoTrack, e.value_ptr.*);
         }
         self.voice_videos.clearRetainingCapacity();
+    }
+
+    /// Solta tudo que está sendo assistido (a sessão de voz pode já ter ido).
+    fn dropVideos(self: *App) void {
+        for (&self.watched) |*w| {
+            if (w.sid_len > 0) if (self.voice) |v| v.unwatch(w.sid());
+            w.* = .{};
+        }
+        for (&self.demos) |*d| if (d.*) |x| {
+            x.destroy(self.gpa);
+            d.* = null;
+        };
+        if (self.voice) |v| for ([_]VoiceVideoKind{ .screen, .camera }) |k| {
+            _ = v.videoPreview(k, false);
+        };
+        self.preview_on = @splat(false);
+        self.preview_keep = @splat(false);
+        self.media.clearVideos();
+        self.restoreStage();
     }
 
     fn onVoiceVideo(self: *App, identity: []const u8, tracks: []const model.VideoTrack) void {
@@ -2560,103 +2657,31 @@ pub const App = struct {
                 deep.free(self.gpa, []model.VideoTrack, v);
             };
         }
-        // a transmissão assistida sumiu: para
-        if (self.watching) |sid| {
-            var alive = false;
-            var it = self.voice_videos.iterator();
-            while (it.next()) |e| for (e.value_ptr.*) |t| if (std.mem.eql(u8, t.sid, sid)) {
-                alive = true;
-            };
-            if (!alive) {
-                self.stopWatching();
-                self.setNotice("a transmissão acabou", .{}, false);
-            }
-        }
     }
 
-    /// Vídeo que dá para assistir de alguém (tela antes da câmera).
-    pub fn userVideo(self: *App, uid: []const u8) ?model.VideoTrack {
-        if (self.demoVideoOf(uid)) |t| return t;
-        if (std.mem.eql(u8, uid, self.store.self_id)) if (self.myVideoKind()) |k| {
-            const st = self.voice.?.videoStats(k).?;
-            return .{ .sid = self_preview_sid, .width = st.w, .height = st.h, .source = if (k == .camera) .camera else .screen };
-        };
+    /// Trilha de câmera ou de tela de alguém da call (a minha: só o tamanho).
+    pub fn userTrack(self: *App, uid: []const u8, screen: bool) ?model.VideoTrack {
+        if (self.demoTrack(uid, screen)) |t| return t;
+        if (std.mem.eql(u8, uid, self.store.self_id)) {
+            const v = self.voice orelse return null;
+            const st = v.videoStats(if (screen) .screen else .camera) orelse return null;
+            return .{ .sid = "", .width = st.w, .height = st.h, .source = if (screen) .screen else .camera };
+        }
         const ts = self.voice_videos.get(uid) orelse return null;
-        var best: ?model.VideoTrack = null;
-        for (ts) |t| {
-            if (best == null or (t.source == .screen and best.?.source != .screen)) best = t;
-        }
-        return best;
-    }
-
-    /// Tem vídeo na tela da call (de alguém ou a própria prévia).
-    pub fn watchingAny(self: *const App) bool {
-        return self.watching != null or self.watching_self;
-    }
-
-    pub fn isWatchingUser(self: *App, uid: []const u8) bool {
-        const w = self.watching_user orelse return false;
-        return std.mem.eql(u8, w, uid);
-    }
-
-    pub fn watchUser(self: *App, uid: []const u8) void {
-        if (demovideo.enabled and self.demo == null and self.env.get("TOCA_DEMO_VIDEO") != null) return self.watchDemo(uid);
-        const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para assistir", .{}, true);
-        const t = self.userVideo(uid) orelse return self.setNotice("essa pessoa não está transmitindo", .{}, false);
-        if (std.mem.eql(u8, t.sid, self_preview_sid)) return self.watchSelf();
-        if (!t.vp8) return self.setNotice("essa transmissão usa um codec que o toca ainda não mostra (só VP8)", .{}, true);
-        if (self.watching) |w| if (std.mem.eql(u8, w, t.sid)) return;
-        self.stopWatching();
-        // pede até 1080p; o SFU manda a maior camada que couber
-        v.watch(t.sid, 1920, 1080) catch |e| return self.setNotice("não deu para assistir: {s}", .{@errorName(e)}, true);
-        self.watching = self.gpa.dupe(u8, t.sid) catch null;
-        self.watching_user = self.gpa.dupe(u8, uid) catch null;
-        self.video_fps = 0;
-        self.video_fps_n = 0;
-        self.video_fps_t = sys.monoMs();
-        self.openStage();
-    }
-
-    /// Prévia da própria tela (o mesmo quadro que vai para a call).
-    /// O vídeo meu que dá para mostrar: tela antes da câmera.
-    pub fn myVideoKind(self: *App) ?VoiceVideoKind {
-        const v = self.voice orelse return null;
-        if (v.videoOn(.screen)) return .screen;
-        if (v.videoOn(.camera)) return .camera;
+        for (ts) |t| if ((t.source == .screen) == screen) return t;
         return null;
     }
 
-    fn watchSelf(self: *App) void {
-        const v = self.voice orelse return;
-        const kind = self.myVideoKind() orelse return;
-        if (self.watching_self and self.self_kind == kind) return;
-        self.stopWatching();
-        _ = v.videoPreview(kind, true) orelse return;
-        self.self_kind = kind;
-        self.watching_self = true;
-        self.watching_user = self.gpa.dupe(u8, self.store.self_id) catch null;
-        self.video_fps = 0;
-        self.video_fps_n = 0;
-        self.video_fps_t = sys.monoMs();
-        self.openStage();
-    }
-
-    /// P / botão: liga ou desliga a prévia da própria tela (e lembra).
-    pub fn toggleScreenPreview(self: *App) void {
-        self.cfg.screen_preview = !self.cfg.screen_preview;
-        self.saveConfig();
-        if (self.cfg.screen_preview) {
-            if (self.myVideoKind() != null and self.watching == null) self.watchSelf();
-        } else if (self.watching_self) self.stopWatching();
-        self.setNotice("prévia da transmissão {s}", .{if (self.cfg.screen_preview) "ligada" else "desligada"}, false);
-    }
-
-    fn watchDemo(self: *App, uid: []const u8) void {
-        self.demo = demovideo.Demo.create(self.gpa, .{ .ctx = self, .f = demoNotify }) catch return;
-        self.watching = self.gpa.dupe(u8, demovideo.sid) catch null;
-        self.watching_user = self.gpa.dupe(u8, uid) catch null;
-        self.video_fps_t = sys.monoMs();
-        self.openStage();
+    /// Demo (debug, TOCA_DEMO_VIDEO=1): a 1ª pessoa da call do canal aberto
+    /// "tem" tela e câmera; a 2ª, câmera.
+    fn demoTrack(self: *App, uid: []const u8, screen: bool) ?model.VideoTrack {
+        if (!demovideo.enabled or self.env.get("TOCA_DEMO_VIDEO") == null) return null;
+        const ps = self.voiceParticipants();
+        const idx: usize = for (ps, 0..) |p, i| {
+            if (std.mem.eql(u8, p.id, uid)) break i;
+        } else return null;
+        const k: usize = if (idx == 0) (if (screen) 0 else 1) else if (idx == 1 and !screen) 2 else return null;
+        return .{ .sid = demovideo.sids[k], .width = 1280, .height = 720, .source = if (screen) .screen else .camera };
     }
 
     fn demoNotify(ctx: *anyopaque) void {
@@ -2666,34 +2691,147 @@ pub const App = struct {
         self.sink().post(e);
     }
 
-    /// Demo: a 1ª pessoa da call do canal aberto "tem" vídeo.
-    fn demoVideoOf(self: *App, uid: []const u8) ?model.VideoTrack {
-        if (!demovideo.enabled or self.env.get("TOCA_DEMO_VIDEO") == null) return null;
-        const ps = self.voiceParticipants();
-        if (ps.len == 0 or !std.mem.eql(u8, ps[0].id, uid)) return null;
-        return .{ .sid = demovideo.sid, .width = 1280, .height = 720 };
+    fn slotInfo(self: *App, id: []const u8, failed: bool) TileVideo {
+        if (failed) return .{ .state = .failed };
+        const sl = self.media.video(id) orelse return .{ .state = .loading };
+        if (sl.tex == null) return .{ .state = .loading };
+        return .{ .state = .ready, .key = sl.key(), .w = sl.w, .h = sl.h, .fps = sl.fps };
     }
 
-    pub fn stopWatching(self: *App) void {
-        if (self.watching_self) {
-            self.watching_self = false;
-            if (self.voice) |v| _ = v.videoPreview(self.self_kind, false);
+    /// Chamado pelo desenho de cada cartão com vídeo: assina a trilha (se
+    /// ainda não), pede ao SFU um tamanho de acordo com o cartão (`px_w`,
+    /// largura em pixels) e copia o quadro novo para a textura.
+    pub fn tileVideo(self: *App, uid: []const u8, screen: bool, px_w: i32) TileVideo {
+        const t = self.userTrack(uid, screen) orelse return .{};
+        if (demovideo.enabled) for (demovideo.sids, 0..) |ds, i| if (std.mem.eql(u8, ds, t.sid)) {
+            if (self.demos[i] == null) self.demos[i] = demovideo.Demo.create(self.gpa, ds, .{ .ctx = self, .f = demoNotify }) catch return .{ .state = .failed };
+            self.demo_keep[i] = true;
+            const st = self.demos[i].?.stream;
+            self.media.updateVideo(ds, st);
+            return self.slotInfo(ds, st.failed.load(.acquire));
+        };
+        const v = self.voice orelse return .{ .state = .need_join };
+        if (std.mem.eql(u8, uid, self.store.self_id)) {
+            // a minha: prévia do que os outros veem (o quadro já codificado)
+            if (!self.cfg.screen_preview) return .{ .state = .off };
+            const kind: VoiceVideoKind = if (screen) .screen else .camera;
+            const pv = v.videoPreview(kind, true) orelse return .{};
+            const ki: usize = @backingInt(kind);
+            self.preview_keep[ki] = true;
+            self.preview_on[ki] = true;
+            const id = if (screen) "eu:tela" else "eu:camera";
+            self.media.updateVideo(id, pv);
+            return self.slotInfo(id, false);
         }
-        if (self.demo) |d| {
-            d.destroy(self.gpa);
-            self.demo = null;
-            if (self.watching) |w| self.gpa.free(w);
-            self.watching = null;
+        if (!t.vp8) return .{ .state = .unsupported };
+        if (t.sid.len == 0 or t.sid.len > 64) return .{};
+        // cartão pequeno pede pouco: o SFU manda a camada que couber
+        const tier: u8 = if (px_w <= 480) 0 else if (px_w <= 960) 1 else 2;
+        const dims = [_][2]u32{ .{ 480, 270 }, .{ 960, 540 }, .{ 1920, 1080 } };
+        const w: *Watched = for (&self.watched) |*x| {
+            if (x.sid_len > 0 and std.mem.eql(u8, x.sid(), t.sid)) break x;
+        } else new: {
+            const free = for (&self.watched) |*x| {
+                if (x.sid_len == 0) break x;
+            } else return .{ .state = .limit };
+            v.watch(t.sid, dims[tier][0], dims[tier][1]) catch |e| return .{ .state = if (e == error.TooManyStreams) .limit else .failed };
+            @memcpy(free.sid_buf[0..t.sid.len], t.sid);
+            free.sid_len = @intCast(t.sid.len);
+            free.tier = tier;
+            break :new free;
+        };
+        w.keep = true;
+        if (w.tier != tier) {
+            w.tier = tier;
+            v.setWatchSize(t.sid, dims[tier][0], dims[tier][1]);
         }
-        if (self.watching) |sid| {
-            if (self.voice) |v| v.unwatch(sid);
-            self.gpa.free(sid);
+        const st = v.stream(t.sid) orelse return .{ .state = .loading };
+        self.media.updateVideo(t.sid, st);
+        return self.slotInfo(t.sid, st.failed.load(.acquire));
+    }
+
+    /// Depois do desenho: para o que nenhum cartão pediu neste frame.
+    fn finishVideos(self: *App) void {
+        for (&self.watched) |*w| {
+            if (w.sid_len > 0 and !w.keep) {
+                if (self.voice) |v| v.unwatch(w.sid());
+                w.* = .{};
+            }
+            w.keep = false;
         }
-        if (self.watching_user) |u| self.gpa.free(u);
-        self.watching = null;
-        self.watching_user = null;
-        self.video_full = false;
-        self.media.clearVideo();
+        for (&self.demos, &self.demo_keep) |*d, *keep| {
+            if (!keep.*) if (d.*) |x| {
+                x.destroy(self.gpa);
+                d.* = null;
+            };
+            keep.* = false;
+        }
+        for ([_]VoiceVideoKind{ .screen, .camera }) |k| {
+            const ki: usize = @backingInt(k);
+            if (self.preview_on[ki] and !self.preview_keep[ki]) {
+                if (self.voice) |v| _ = v.videoPreview(k, false);
+                self.preview_on[ki] = false;
+            }
+            self.preview_keep[ki] = false;
+        }
+        self.media.sweepVideos();
+    }
+
+    /// O vídeo meu que está ligado: tela antes da câmera.
+    pub fn myVideoKind(self: *App) ?VoiceVideoKind {
+        const v = self.voice orelse return null;
+        if (v.videoOn(.screen)) return .screen;
+        if (v.videoOn(.camera)) return .camera;
+        return null;
+    }
+
+    /// P / botão: liga ou desliga a prévia do que eu transmito (e lembra).
+    pub fn toggleScreenPreview(self: *App) void {
+        self.cfg.screen_preview = !self.cfg.screen_preview;
+        self.saveConfig();
+        self.setNotice("prévia da sua transmissão {s}", .{if (self.cfg.screen_preview) "ligada" else "desligada"}, false);
+    }
+
+    // ---- maximizar / foco de um cartão
+
+    pub fn callMaxUid(self: *const App) ?[]const u8 {
+        return if (self.call_max_len == 0) null else self.call_max_buf[0..self.call_max_len];
+    }
+
+    pub fn isMaximized(self: *const App, uid: []const u8, screen: bool) bool {
+        const m = self.callMaxUid() orelse return false;
+        return self.call_max_screen == screen and std.mem.eql(u8, m, uid);
+    }
+
+    fn setCallMax(self: *App, uid: []const u8, screen: bool) void {
+        if (uid.len == 0 or uid.len > self.call_max_buf.len) return;
+        @memcpy(self.call_max_buf[0..uid.len], uid);
+        self.call_max_len = @intCast(uid.len);
+        self.call_max_screen = screen;
+    }
+
+    /// Volta à grade normal (nada maximizado nem em foco).
+    pub fn restoreStage(self: *App) void {
+        self.call_max_len = 0;
+        self.call_focus = false;
+    }
+
+    /// M / duplo clique: o cartão fica grande e os outros numa faixa embaixo.
+    pub fn maximizeTile(self: *App, uid: []const u8, screen: bool) void {
+        if (self.isMaximized(uid, screen) and !self.call_focus) return self.restoreStage();
+        self.setCallMax(uid, screen);
+        self.call_focus = false;
+        self.openStage();
+        callview.selectTile(self, uid, screen);
+    }
+
+    /// F: só este cartão, na área toda (F de novo volta para onde estava).
+    pub fn focusTile(self: *App, uid: []const u8, screen: bool) void {
+        if (self.call_focus and self.isMaximized(uid, screen)) return self.restoreStage();
+        self.setCallMax(uid, screen);
+        self.call_focus = true;
+        self.openStage();
+        callview.selectTile(self, uid, screen);
     }
 
     // ---------------------------------------------------------------- transmitir a tela
@@ -2711,7 +2849,6 @@ pub const App = struct {
     pub fn toggleScreenShare(self: *App) void {
         const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para transmitir a tela", .{}, true);
         if (v.sharingScreen()) {
-            if (self.watching_self and self.self_kind == .screen) self.stopWatching();
             v.stopScreen();
             return self.setNotice("parou de transmitir a tela", .{}, false);
         }
@@ -2755,8 +2892,6 @@ pub const App = struct {
         const v = self.voice orelse return s.deinit(); // saiu da call enquanto escolhia
         v.startScreen(s) catch |e| return self.setNotice("não deu para transmitir: {s}", .{@errorName(e)}, true);
         self.setNotice("transmitindo a tela ({s}) — Alt+T para parar", .{s.name}, false);
-        // mostra a prévia (se ligada), a não ser que já esteja assistindo alguém
-        if (self.cfg.screen_preview and self.watching == null) self.watchSelf();
     }
 
     /// A captura acabou sozinha (o compositor parou de compartilhar, etc.).
@@ -2765,7 +2900,6 @@ pub const App = struct {
         for ([_]VoiceVideoKind{ .screen, .camera }) |k| {
             const st = v.videoStats(k) orelse continue;
             if (!st.failed) continue;
-            if (self.watching_self and self.self_kind == k) self.stopWatching();
             v.stopVideo(k);
             self.setNotice("{s}", .{if (k == .camera) "a câmera parou (desconectada ou em uso?)" else "a transmissão da tela parou"}, true);
         }
@@ -2780,7 +2914,6 @@ pub const App = struct {
     pub fn toggleCamera(self: *App) void {
         const v = self.voice orelse return self.setNotice("entre na call (Alt+J) para ligar a câmera", .{}, true);
         if (v.videoOn(.camera)) {
-            if (self.watching_self and self.self_kind == .camera) self.stopWatching();
             v.stopVideo(.camera);
             return self.setNotice("câmera desligada", .{}, false);
         }
@@ -2796,40 +2929,6 @@ pub const App = struct {
         const sname = src.name;
         v.startVideo(.camera, src) catch |e| return self.setNotice("não deu para ligar a câmera: {s}", .{@errorName(e)}, true);
         self.setNotice("câmera ligada ({s}) — Alt+C para desligar", .{sname}, false);
-        // prévia (se ligada e se não estiver vendo outra coisa)
-        if (self.cfg.screen_preview and self.watching == null and !self.watching_self) self.watchSelf();
-    }
-
-    pub fn toggleVideoFull(self: *App) void {
-        if (self.watching == null and !self.watching_self) return;
-        self.video_full = !self.video_full;
-        self.openStage();
-    }
-
-    pub fn watchingStream(self: *App) ?*@import("voice/video.zig").Stream {
-        if (self.demo) |d| return d.stream;
-        const sid = self.watching orelse return null;
-        const v = self.voice orelse return null;
-        return v.stream(sid);
-    }
-
-    /// Antes de desenhar: quadro novo → textura; mede o fps.
-    fn refreshVideo(self: *App) void {
-        const before = self.media.video_seen;
-        if (self.watching_self) {
-            const v = self.voice orelse return;
-            self.media.updateVideo(v.videoPreview(self.self_kind, true) orelse return);
-        } else {
-            const st = self.watchingStream() orelse return;
-            self.media.updateVideo(st);
-        }
-        if (self.media.video_seen != before) self.video_fps_n += 1;
-        const now = sys.monoMs();
-        if (now - self.video_fps_t >= 1000) {
-            self.video_fps = @intCast(@divTrunc(@as(i64, self.video_fps_n) * 1000, now - self.video_fps_t));
-            self.video_fps_n = 0;
-            self.video_fps_t = now;
-        }
     }
 
     fn clearSpeaking(self: *App) void {
@@ -2938,10 +3037,8 @@ pub const App = struct {
     }
 
     fn voicePanelVolume(self: *App, op: enum { up, down, mute }) void {
-        const parts = self.voiceParticipants();
-        const s = self.voice_sel orelse return self.setNotice("←→ escolhe alguém da chamada; +/- ajusta o volume", .{}, false);
-        if (s >= parts.len) return;
-        const uid = parts[s].id;
+        const tl = callview.selected(self) orelse return self.setNotice("←→ escolhe alguém da chamada; +/- ajusta o volume", .{}, false);
+        const uid = tl.uid;
         if (std.mem.eql(u8, uid, self.store.self_id)) return self.setNotice("o seu volume é o ganho do microfone (F3)", .{}, false);
         const cur = self.userVolume(uid);
         const next: u16 = switch (op) {
@@ -3458,6 +3555,7 @@ pub const App = struct {
             .settings_row => |i| settings_view.click(self, i, clicks >= 2),
             .command => |cmd| self.runCommand(cmd),
             .open_palette => self.openOverlay(.palette),
+            .panel => |p| self.togglePanel(p),
             .insert_slash => {
                 self.focusInput();
                 if (self.input.isEmpty()) self.input.insert("/");
@@ -3470,18 +3568,19 @@ pub const App = struct {
             .voice_tile => |i| {
                 self.openStage();
                 self.voice_sel = i;
-                if (right or clicks >= 2) {
-                    const ch = self.sel_channel orelse return;
-                    const ps = self.store.voice.get(ch) orelse return;
-                    if (i < ps.len) callview.open(self, ps.*[i].id, cell.x, cell.y + 1);
+                const tl = callview.selected(self) orelse return;
+                // direito: menu da pessoa; duplo clique: maximiza / restaura
+                if (right) return callview.open(self, tl.uid, cell.x, cell.y + 1);
+                if (clicks >= 2) {
+                    if (self.call_focus) self.restoreStage() else self.maximizeTile(tl.uid, tl.screen);
                 }
             },
             .participant => |uid| {
                 if (right) return callview.open(self, uid, cell.x, cell.y + 1);
                 // esquerdo: abre a tela da call com a pessoa escolhida
-                for (self.voiceParticipants(), 0..) |p, i| if (std.mem.eql(u8, p.id, uid)) {
+                for (self.voiceParticipants()) |p| if (std.mem.eql(u8, p.id, uid)) {
                     self.openStage();
-                    self.voice_sel = i;
+                    callview.selectTile(self, uid, false);
                     return;
                 };
                 const dup = self.gpa.dupe(u8, uid) catch return;
@@ -3606,14 +3705,10 @@ pub const App = struct {
             c.SDLK_c => return self.toggleCamera(),
             c.SDLK_l => return self.leaveVoice(),
             c.SDLK_j => return self.joinVoiceHere(),
-            c.SDLK_s => {
-                self.theme.layout.show_servers = !self.theme.layout.show_servers;
-                return;
-            },
-            c.SDLK_b => {
-                self.theme.layout.show_members = !self.theme.layout.show_members;
-                return;
-            },
+            c.SDLK_s => return self.togglePanel(.servers),
+            c.SDLK_h => return self.togglePanel(.channels),
+            c.SDLK_b => return self.togglePanel(.members),
+            c.SDLK_z => return self.toggleZen(),
             else => {},
         };
         switch (key) {
@@ -3644,10 +3739,7 @@ pub const App = struct {
         switch (key) {
             c.SDLK_ESCAPE => {
                 if (self.tsel.active) return self.tsel.clear();
-                if (self.focus == .voice_panel and self.video_full) {
-                    self.video_full = false;
-                    return;
-                }
+                if (self.focus == .voice_panel and self.call_focus) return self.restoreStage();
                 if (self.focus == .voice_panel) return self.focusInput();
                 if (self.reply_to != null or self.editing != null) {
                     self.cancelReplyEdit();
@@ -3728,8 +3820,9 @@ pub const App = struct {
         // comandos do modo normal (por caractere, respeita o layout do teclado)
         if (txt.len != 1) return;
         if (self.focus == .voice_panel) switch (txt[0]) {
-            'f', 'F' => return self.toggleVideoFull(),
-            'x', 'X' => return self.stopWatching(),
+            'f', 'F' => return callview.press(self, .focus),
+            'm', 'M' => return callview.press(self, .maximize),
+            'x', 'X' => return self.restoreStage(),
             'p', 'P' => if (self.myVideoKind() != null) return self.toggleScreenPreview(),
             '+', '=' => return self.voicePanelVolume(.up),
             '-' => return self.voicePanelVolume(.down),
@@ -3983,8 +4076,10 @@ pub const App = struct {
                 if (self.library.find(arg)) |i| self.applyTheme(self.library.entries.items[i].theme, true) else self.setNotice("tema \"{s}\" não existe (F2 lista os temas)", .{arg}, true);
             } else editor.open(self),
             .audio_settings => audio_settings.open(self),
-            .toggle_members => self.theme.layout.show_members = !self.theme.layout.show_members,
-            .toggle_servers => self.theme.layout.show_servers = !self.theme.layout.show_servers,
+            .toggle_members => self.togglePanel(.members),
+            .toggle_servers => self.togglePanel(.servers),
+            .toggle_channels => self.togglePanel(.channels),
+            .zen => self.toggleZen(),
             .density => self.theme.layout.density = if (self.theme.layout.density == .cozy) .compact else .cozy,
             .status_online => self.setStatus("Online", null),
             .status_idle => self.setStatus("Idle", null),

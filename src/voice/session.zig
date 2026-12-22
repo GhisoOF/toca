@@ -36,7 +36,7 @@ pub const Options = struct {
 pub const UserVolume = struct { id: []const u8, pct: u16 };
 
 /// transmissões assistidas ao mesmo tempo
-pub const max_watch = 4;
+pub const max_watch = 8;
 
 const Participant = struct { sid: []u8, identity: []u8 };
 
@@ -731,6 +731,15 @@ pub const Session = struct {
         self.enqueue(try msg.subscription(a, &one, true));
         self.enqueue(try msg.trackSetting(a, sid, 2, w, h));
         log.debug("assistindo {s} ({d}×{d})", .{ sid, w, h });
+    }
+
+    /// Muda o tamanho pedido de uma trilha já assistida (o cartão cresceu ou
+    /// encolheu): o SFU troca a camada do simulcast, sem reassinar.
+    pub fn setWatchSize(self: *Session, sid: []const u8, w: u32, h: u32) void {
+        if (self.stream(sid) == null) return;
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        if (msg.trackSetting(arena.allocator(), sid, 2, w, h)) |m| self.enqueue(m) else |_| {}
     }
 
     fn putStream(self: *Session, st: *video_mod.Stream) bool {

@@ -41,6 +41,7 @@ test {
     _ = @import("ui/textsel.zig");
     _ = @import("ui/video.zig");
     _ = @import("ui/audio_settings.zig");
+    _ = @import("ui/callview.zig");
     _ = @import("voice/proto.zig");
     _ = @import("voice/rtp.zig");
     _ = @import("voice/audio.zig");

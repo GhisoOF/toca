@@ -276,13 +276,13 @@ fn drawMain(app: *App) void {
     const gap: i32 = L.gap;
     const wide_enough = area.w >= 90;
     // tela cheia do vídeo: só a área da call
-    if (app.video_full and app.focus == .voice_panel and app.watchingAny()) return drawChat(app, area);
+    if (app.call_focus and app.focus == .voice_panel) return drawChat(app, area);
     if (L.show_servers) {
         const r = area.takeLeft(L.server_width);
         drawServers(app, r);
         _ = area.takeLeft(gap);
     }
-    if (area.w > 60) {
+    if (L.show_channels and area.w > 60) {
         const r = area.takeLeft(L.channel_width);
         drawChannels(app, r);
         _ = area.takeLeft(gap);
@@ -369,7 +369,6 @@ fn drawServers(app: *App, r: Rect) void {
             },
         }
     }
-    drawActions(app, inner, y);
 }
 
 /// Não lidas e menções de um servidor (silenciado não conta, como no for-web).
@@ -446,42 +445,6 @@ fn drawFolderRow(app: *App, inner: Rect, y: i32, idx: usize, f: *const folders_m
         if (mentions > 0) badge(app, inner.x + inner.w - 1, y, mentions) else if (unread) g.put(inner.x + inner.w - 1, y, width.firstCp(t.glyph(.unread)) orelse '*', t.tuiColor(.unread), null, .{});
     }
     app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .folder = idx });
-}
-
-/// Ações clicáveis no espaço vazio embaixo da lista de servidores, cada uma
-/// com o atalho que faz o mesmo. Ficam presas embaixo; entram as que couberem
-/// (em ordem de prioridade) sem cobrir a lista.
-fn drawActions(app: *App, inner: Rect, list_end: i32) void {
-    const g = &app.grid;
-    const t = &app.theme;
-    const Act = struct { txt: []const u8, key: []const u8, act: appm.HitAction };
-    const acts = [_]Act{
-        .{ .txt = "comandos", .key = "/", .act = .{ .insert_slash = {} } },
-        .{ .txt = "ir para", .key = "^K", .act = .{ .command = .switcher } },
-        .{ .txt = "buscar", .key = "^F", .act = .{ .command = .search } },
-        .{ .txt = "anexar", .key = "^O", .act = .{ .command = .attach } },
-        .{ .txt = "fixadas", .key = "", .act = .{ .command = .pinned } },
-        .{ .txt = "notificações", .key = "", .act = .{ .command = .notif_channel } },
-        .{ .txt = "amigos", .key = "", .act = .{ .command = .friends } },
-        .{ .txt = "conta", .key = "", .act = .{ .command = .account } },
-        .{ .txt = "config", .key = "F4", .act = .{ .command = .settings } },
-        .{ .txt = "tema", .key = "F2", .act = .{ .command = .theme_editor } },
-        .{ .txt = "todos", .key = "^P", .act = .{ .open_palette = {} } },
-        .{ .txt = "ajuda", .key = "F1", .act = .{ .command = .help } },
-    };
-    // título + separador + itens; precisa de folga para não colar na lista
-    const free = inner.y + inner.h - list_end - 3;
-    if (free < 3 or inner.w < 10) return;
-    const n: usize = @intCast(@min(free, @as(i32, acts.len)));
-    var y = inner.y + inner.h - @as(i32, @intCast(n));
-    g.hline(inner.x, y - 2, inner.w, t.border.chars().h, t.tuiColor(.border));
-    _ = g.text(inner.x + 1, y - 1, "ações", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
-    for (acts[0..n]) |a| {
-        _ = g.text(inner.x + 1, y, a.txt, .{ .fg = t.get(.secondary_foreground), .max = inner.w - @as(i32, if (a.key.len > 0) 5 else 1) });
-        if (a.key.len > 0) _ = g.textRight(inner.x + inner.w - 1, y, a.key, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
-        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, a.act);
-        y += 1;
-    }
 }
 
 fn badge(app: *App, right: i32, y: i32, n: u32) void {
@@ -1461,7 +1424,7 @@ fn drawChat(app: *App, r: Rect) void {
     g.fill(bottom, in_bg);
     _ = g.text(bottom.x, bottom.y, t.glyph(.prompt), .{ .fg = if (insert) t.tuiColor(.mode_insert) else t.get(.tertiary_foreground), .style = .{ .bold = true }, .bg = in_bg, .max = 2 });
     var place_buf: [96]u8 = undefined;
-    const placeholder = std.fmt.bufPrint(&place_buf, "mensagem para {s} · / comandos", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
+    const placeholder = std.fmt.bufPrint(&place_buf, "mensagem para {s}", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
     app.input.render(g, .{ .x = bottom.x + 2, .y = bottom.y, .w = in_w, .h = in_rows }, .{
         .fg = t.get(.foreground),
         .bg = in_bg,
@@ -1728,7 +1691,7 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
         if (i > 0) cx += @intCast(chips.gap);
         const speaking = app.voice_speaking.contains(p.id);
         // escolhido com ←→ no painel: +/- ajusta o volume, 0 silencia
-        const chosen = focused and app.voice_sel != null and app.voice_sel.? == i;
+        const chosen = focused and if (@import("callview.zig").selected(app)) |tl| std.mem.eql(u8, tl.uid, p.id) else false;
         const silenced = app.userVolume(p.id) == 0;
         const gl = if (silenced) "×" else if (speaking) t.glyph(.voice_speaking) else "·";
         const bg: ?Color = if (chosen) t.tuiColor(.selection_bg) else null;
@@ -2097,30 +2060,42 @@ fn drawStatus(app: *App, r: Rect) void {
         const s = std.fmt.allocPrint(a, " ✗ voz: {s} ", .{ve}) catch "";
         x += g.text(x, r.y, s, .{ .fg = t.get(.@"error").contrasting(), .bg = t.get(.@"error"), .style = .{ .bold = true }, .max = @divTrunc(r.x + r.w - x, 2) }) + 1;
     };
-    // atalhos à direita só se couberem (janela estreita: lado a lado); o
-    // aviso tem prioridade sobre eles
-    // atalhos clicáveis: cada um roda o mesmo comando da tecla
-    const Hint = struct { txt: []const u8, cmd: commands.Command };
-    const hint_list = [_]Hint{
-        .{ .txt = "^K canais", .cmd = .switcher },
-        .{ .txt = "^P comandos", .cmd = .help },
-        .{ .txt = "F4 config", .cmd = .settings },
-        .{ .txt = "F2 tema", .cmd = .theme_editor },
-        .{ .txt = "F1 ajuda", .cmd = .help },
+    // À direita, o único lugar dos atalhos gerais (o resto está no menu, ^P):
+    // chaves dos painéis (clique ou Alt+S/H/B; Alt+Z recolhe todos) e três
+    // atalhos. Somem se não couberem; o aviso tem prioridade sobre eles.
+    const L = &t.layout;
+    const Chip = struct { txt: []const u8, on: bool, act: appm.HitAction };
+    const chip_list = [_]Chip{
+        .{ .txt = "servidores", .on = L.show_servers, .act = .{ .panel = .servers } },
+        .{ .txt = "canais", .on = L.show_channels, .act = .{ .panel = .channels } },
+        .{ .txt = "membros", .on = L.show_members, .act = .{ .panel = .members } },
     };
-    const hints = "^K canais  ^P comandos  F4 config  F2 tema  F1 ajuda";
-    const hw: i32 = @intCast(width.strWidth(hints));
+    const Hint = struct { txt: []const u8, act: appm.HitAction };
+    const hint_list = [_]Hint{
+        .{ .txt = "^K ir para", .act = .{ .command = .switcher } },
+        .{ .txt = "^P menu", .act = .{ .open_palette = {} } },
+        .{ .txt = "F1 ajuda", .act = .{ .command = .help } },
+    };
+    var hw: i32 = 0;
+    for (chip_list) |ch| hw += @as(i32, @intCast(width.strWidth(ch.txt))) + 4;
+    for (hint_list) |h| hw += @as(i32, @intCast(width.strWidth(h.txt))) + 2;
     if (app.noticeText()) |n| {
         const room = r.x + r.w - x;
         const reserve: i32 = if (room > hw + 30) hw + 2 else 0;
         x += g.text(x, r.y, n, .{ .fg = if (app.notice.err) t.get(.@"error") else t.get(.accent), .bg = bg, .max = room - reserve - 1 });
     }
     if (x + hw + 1 < r.x + r.w) {
-        var hx = r.x + r.w - 1 - hw;
-        for (hint_list, 0..) |h, i| {
+        var hx = r.x + r.w - hw;
+        for (chip_list) |ch| {
+            const x0 = hx;
+            hx += g.text(hx, r.y, if (ch.on) "▣ " else "□ ", .{ .fg = if (ch.on) t.get(.accent) else t.get(.tertiary_foreground), .bg = bg });
+            hx += g.text(hx, r.y, ch.txt, .{ .fg = if (ch.on) fg else t.get(.tertiary_foreground), .bg = bg });
+            app.addHit(.{ .x = x0, .y = r.y, .w = hx - x0, .h = 1 }, ch.act);
+            hx += 2;
+        }
+        for (hint_list) |h| {
             const hwid = g.text(hx, r.y, h.txt, .{ .fg = t.get(.tertiary_foreground), .bg = bg });
-            // ^P abre a paleta (não é um comando do registro)
-            app.addHit(.{ .x = hx, .y = r.y, .w = hwid, .h = 1 }, if (i == 1) .{ .open_palette = {} } else .{ .command = h.cmd });
+            app.addHit(.{ .x = hx, .y = r.y, .w = hwid, .h = 1 }, h.act);
             hx += hwid + 2;
         }
     }
@@ -2693,7 +2668,7 @@ fn drawHelp(app: *App) void {
     g.cursor = null;
     const rows = [_][2][]const u8{
         .{ "Ctrl+K", "ir para canal/DM/servidor" },
-        .{ "Ctrl+P", "paleta de comandos" },
+        .{ "Ctrl+P", "menu: todos os comandos (também clicável)" },
         .{ "Alt+A", "contas: trocar, adicionar, abrir noutra janela" },
         .{ "F2 / Ctrl+T", "editor de temas" },
         .{ "F3 / F4", "áudio / configurações (/audio, /config)" },
@@ -2726,9 +2701,11 @@ fn drawHelp(app: *App) void {
         .{ "Alt+D", "ensurdecer" },
         .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
         .{ "←→↑↓ +/- 0 (tela da call)", "escolher alguém / volume / silenciar" },
-        .{ "F  X (tela da call)", "tela cheia do vídeo / parar de assistir" },
-        .{ "P (transmitindo)", "liga/desliga a prévia da sua tela" },
-        .{ "Alt+S  Alt+B", "mostrar servidores / membros" },
+        .{ "M  F  X (tela da call)", "maximizar o cartão / foco nele / voltar à grade" },
+        .{ "duplo clique (cartão)", "maximizar / restaurar" },
+        .{ "P (transmitindo)", "liga/desliga a prévia do que você transmite" },
+        .{ "Alt+S  Alt+H  Alt+B", "recolher/mostrar servidores / canais / membros" },
+        .{ "Alt+Z", "só o chat (recolhe ou traz de volta todos os painéis)" },
         .{ "Ctrl+Q", "sair" },
     };
     const inner = overlayBox(app, 64, rows.len + 4, "atalhos");

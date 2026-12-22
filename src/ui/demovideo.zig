@@ -9,18 +9,21 @@ const vp8 = @import("../media/vp8.zig");
 const Stream = @import("../voice/video.zig").Stream;
 
 pub const enabled = builtin.mode == .debug;
-pub const sid = "TR_demo";
+/// três trilhas falsas: tela e câmera da 1ª pessoa, câmera da 2ª
+pub const sids = [_][]const u8{ "TR_demo_tela", "TR_demo_cam1", "TR_demo_cam2" };
 
 pub const Demo = struct {
     stream: *Stream,
     thread: std.Thread,
     stop: std.atomic.Value(bool) = .init(false),
+    /// desloca o padrão de teste: cada trilha falsa fica diferente
+    phase: u32 = 0,
 
-    pub fn create(gpa: std.mem.Allocator, notify: @import("../voice/video.zig").Notify) !*Demo {
+    pub fn create(gpa: std.mem.Allocator, sid: []const u8, notify: @import("../voice/video.zig").Notify) !*Demo {
         const d = try gpa.create(Demo);
         errdefer gpa.destroy(d);
         const st = try Stream.create(gpa, sid, notify);
-        d.* = .{ .stream = st, .thread = undefined };
+        d.* = .{ .stream = st, .thread = undefined, .phase = @as(u32, sid[sid.len - 1]) * 37 };
         d.thread = std.Thread.spawn(.{}, run, .{ d, gpa }) catch |e| {
             st.destroy();
             return e;
@@ -43,7 +46,7 @@ pub const Demo = struct {
         defer buf.deinit(gpa);
         var i: u32 = 0;
         while (!d.stop.load(.acquire)) : (i += 1) {
-            e.testPattern(i);
+            e.testPattern(i + d.phase);
             e.encode(i % 90 == 0, &buf, gpa) catch return;
             if (buf.items.len > 0) d.stream.push(buf.items);
             var ts: std.c.timespec = .{ .sec = 0, .nsec = 33 * std.time.ns_per_ms };
