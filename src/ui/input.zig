@@ -235,3 +235,19 @@ test "input edição" {
     try std.testing.expectEqualStrings("lá lino", in.slice());
     try std.testing.expectEqual(@as(usize, 2), in.rows(4));
 }
+
+/// Tecla morta ' + c: fora de locale pt_* a tabela Compose do X dá "ć";
+/// quem escreve em português quer "ç" (o GTK faz a mesma troca). Vale só
+/// para o que foi digitado, não para texto colado.
+pub fn cedilha(txt: []const u8) []const u8 {
+    if (std.mem.eql(u8, txt, "ć")) return "ç";
+    if (std.mem.eql(u8, txt, "Ć")) return "Ç";
+    return txt;
+}
+
+test "cedilha: ' + c vira ç, o resto passa" {
+    try std.testing.expectEqualStrings("ç", cedilha("ć"));
+    try std.testing.expectEqualStrings("Ç", cedilha("Ć"));
+    try std.testing.expectEqualStrings("c", cedilha("c"));
+    try std.testing.expectEqualStrings("ção", cedilha("ção"));
+}

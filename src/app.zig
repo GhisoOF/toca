@@ -3214,9 +3214,12 @@ pub const App = struct {
                 self.pttEvent(e.key.keysym.sym, true, e.key.repeat != 0);
                 self.blink_on = true;
                 self.last_blink = sys.monoMs();
-                // Alt+tecla pode gerar um TEXTINPUT no mesmo instante; Ctrl não gera
-                if ((e.key.keysym.mod & c.KMOD_ALT) != 0) self.swallow_ts = @max(1, e.key.timestamp);
-                self.onKey(e.key.keysym.sym, e.key.keysym.mod);
+                // Alt+tecla pode gerar um TEXTINPUT no mesmo instante; Ctrl não gera.
+                // Só o Alt ESQUERDO é atalho: o direito é o AltGr nos layouts
+                // us-intl/abnt2 (AltGr+, = ç) e o texto dele tem que passar.
+                const mod = altOnlyLeft(e.key.keysym.mod);
+                if ((mod & c.KMOD_ALT) != 0) self.swallow_ts = @max(1, e.key.timestamp);
+                self.onKey(e.key.keysym.sym, mod);
                 self.dirty = true;
             },
             c.SDL_TEXTINPUT => {
@@ -3225,7 +3228,7 @@ pub const App = struct {
                     return;
                 }
                 const txt = std.mem.sliceTo(&e.text.text, 0);
-                self.onText(txt);
+                self.onText(if (self.cfg.cedilha) @import("ui/input.zig").cedilha(txt) else txt);
                 self.dirty = true;
             },
             c.SDL_MOUSEBUTTONDOWN => {
@@ -3521,6 +3524,25 @@ pub const App = struct {
                 if (!cm.list.items[0].pending) self.requestHistory(ch, oldest);
             };
         }
+    }
+
+    /// Ícone da janela (barra de tarefas/alt-tab): o mesmo "T" do toca.svg,
+    /// desenhado com retângulos — sem arquivo nem decodificador de imagem.
+    fn setWindowIcon(window: *c.SDL_Window) void {
+        const s = c.SDL_CreateRGBSurfaceWithFormat(0, 64, 64, 32, c.SDL_PIXELFORMAT_ARGB8888) orelse return;
+        defer c.SDL_FreeSurface(s);
+        const bg = c.SDL_MapRGBA(s.*.format, 0x0d, 0x0d, 0x0d, 0xff);
+        const fg = c.SDL_MapRGBA(s.*.format, 0xff, 0xb0, 0x88, 0xff);
+        _ = c.SDL_FillRect(s, null, fg);
+        _ = c.SDL_FillRect(s, &c.SDL_Rect{ .x = 2, .y = 2, .w = 60, .h = 60 }, bg);
+        _ = c.SDL_FillRect(s, &c.SDL_Rect{ .x = 14, .y = 16, .w = 36, .h = 9 }, fg);
+        _ = c.SDL_FillRect(s, &c.SDL_Rect{ .x = 27, .y = 16, .w = 10, .h = 34 }, fg);
+        c.SDL_SetWindowIcon(window, s);
+    }
+
+    /// Tira o Alt direito (AltGr) dos modificadores; ver SDL_KEYDOWN.
+    pub fn altOnlyLeft(mod: u16) u16 {
+        return mod & ~@as(u16, c.KMOD_RALT);
     }
 
     const KMOD_CTRL = c.KMOD_CTRL;

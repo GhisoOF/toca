@@ -20,6 +20,8 @@ pub const Config = struct {
     /// som na notificação (o servidor de notificações toca "message-new-instant")
     notify_sound: bool = true,
     send_typing: bool = true,
+    /// tecla morta ' + c escreve "ç" em vez de "ć" (layout us-intl)
+    cedilha: bool = true,
     last_server: ?[]const u8 = null,
     last_channel: ?[]const u8 = null,
     email: ?[]const u8 = null,
