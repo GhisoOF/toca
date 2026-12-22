@@ -116,6 +116,12 @@ pub const Kind = union(enum) {
     notify_open: []const u8,
     /// GET /servers/{id}/emojis (aba Emojis das configurações)
     emojis_data: struct { server: []const u8, list: []const model.Emoji },
+    /// webhooks de um canal (sem os tokens) e URL pronta para a área de
+    /// transferência (segredo: zerada em `destroy`)
+    webhooks_data: struct { channel: []const u8, list: []const model.WebhookInfo },
+    webhook_url: []u8,
+    /// uma página do registro de auditoria (`before` = página seguinte de outra)
+    audit_data: struct { server: []const u8, data: model.AuditLogs, more: bool, append: bool },
     /// sobreposições de um canal (aba Canais → permissões)
     channel_perms: struct { channel: []const u8, default: model.Override, roles: []const model.RolePerm },
     /// GET /auth/session/all
@@ -184,6 +190,7 @@ pub const Event = struct {
     pub fn destroy(e: *Event, gpa: std.mem.Allocator) void {
         // segredo: tokens de bot não ficam na memória liberada
         if (e.kind == .bots_data) for (e.kind.bots_data.bots) |b| std.crypto.secureZero(u8, b.token);
+        if (e.kind == .webhook_url) std.crypto.secureZero(u8, e.kind.webhook_url);
         e.arena.deinit();
         gpa.destroy(e);
     }

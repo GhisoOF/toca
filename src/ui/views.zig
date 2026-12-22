@@ -779,7 +779,7 @@ const RowBuilder = struct {
     }
 };
 
-fn fmtTime(app: *App, buf: []u8, id: []const u8) []const u8 {
+pub fn fmtTime(app: *App, buf: []u8, id: []const u8) []const u8 {
     const L = &app.theme.layout;
     if (L.timestamp == .off) return "";
     const ms = model.ulidTimestamp(id) orelse return "";

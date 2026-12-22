@@ -159,7 +159,7 @@ pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
 /// Gestão do servidor (aba Canais/Cargos/Emojis/Visão geral). `target`: id do
 /// canal/cargo/membro/emoji; `body`: JSON pronto; `path`: arquivo local (ícone, emoji).
 pub const SecretOp = enum { delete_server, transfer_owner };
-pub const ManageOp = enum { edit_server, server_icon, server_banner, role_ranks, channel_perms_fetch, channel_perms_set, create_invite, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
+pub const ManageOp = enum { webhooks_fetch, webhook_create, webhook_copy, webhook_rename, webhook_delete, audit_fetch, edit_server, server_icon, server_banner, role_ranks, channel_perms_fetch, channel_perms_set, create_invite, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
 
 /// Executa uma ação de gestão. Devolve o evento a postar (aviso ou lista de
 /// emojis) ou null (já avisou o erro).
@@ -186,6 +186,52 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
             const b = try std.json.Stringify.valueAlloc(a, .{ .icon = id }, .{});
             _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail("ícone", err);
             break :blk "ícone trocado";
+        },
+        .audit_fetch => {
+            // `target`: id da última entrada já mostrada (página seguinte)
+            var ub: [1024]u8 = undefined;
+            const u = (if (target.len > 0)
+                std.fmt.bufPrint(&ub, "{s}/servers/{s}/audit_logs?limit=100&before={s}", .{ api.base, sid, target })
+            else
+                std.fmt.bufPrint(&ub, "{s}/servers/{s}/audit_logs?limit=100", .{ api.base, sid })) catch return null;
+            const data = api.json(model.AuditLogs, a, .GET, u, null) catch |err| return self.manageFail("registro de auditoria", err);
+            return .{ .audit_data = .{ .server = try a.dupe(u8, sid), .data = data, .more = data.audit_logs.len >= 100, .append = target.len > 0 } };
+        },
+        .webhooks_fetch, .webhook_create, .webhook_copy, .webhook_rename, .webhook_delete => {
+            // respostas com token: o corpo é zerado e nada disto vai para aviso/log
+            switch (op) {
+                .webhook_create => {
+                    var ub: [1024]u8 = undefined;
+                    const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}/webhooks", .{ api.base, target }) catch return null;
+                    api.wipe_body = true;
+                    defer api.wipe_body = false;
+                    const wh = api.json(model.ChannelWebhook, a, .POST, u, body) catch |err| return self.manageFail("criar webhook", err);
+                    if (wh.token) |tok| {
+                        defer std.crypto.secureZero(u8, tok);
+                        self.postWebhookUrl(wh.id, tok);
+                    }
+                },
+                .webhook_rename => api.callQuiet(a, .PATCH, p(&pb, "/webhooks/{s}", .{path}), body, null) catch |err| return self.manageFail("webhook", err),
+                .webhook_delete => api.callQuiet(a, .DELETE, p(&pb, "/webhooks/{s}", .{path}), null, null) catch |err| return self.manageFail("apagar webhook", err),
+                else => {},
+            }
+            var ub: [1024]u8 = undefined;
+            const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}/webhooks", .{ api.base, target }) catch return null;
+            api.wipe_body = true;
+            defer api.wipe_body = false;
+            const list = api.json([]const model.ChannelWebhook, a, .GET, u, null) catch |err| return self.manageFail("webhooks", err);
+            defer for (list) |wh| if (wh.token) |tok| std.crypto.secureZero(u8, tok);
+            if (op == .webhook_copy) {
+                for (list) |wh| if (std.mem.eql(u8, wh.id, path)) {
+                    if (wh.token) |tok| self.postWebhookUrl(wh.id, tok);
+                };
+                return null;
+            }
+            if (op == .webhook_rename) self.notice("webhook renomeado", "", false);
+            if (op == .webhook_delete) self.notice("webhook apagado", "", false);
+            const out = try a.alloc(model.WebhookInfo, list.len);
+            for (list, 0..) |wh, i| out[i] = .{ .id = wh.id, .name = wh.name, .creator = wh.creator_id };
+            return .{ .webhooks_data = .{ .channel = try a.dupe(u8, target), .list = out } };
         },
         .server_banner => blk: {
             if (self.autumn.len == 0) return error.UploadUnavailable;
@@ -300,6 +346,7 @@ fn manageError(err: anyerror) []const u8 {
     if (eq(u8, t, "CannotRemoveOwnChannelView")) return "isso tiraria o seu próprio acesso";
     if (eq(u8, t, "InvalidCredentials")) return "senha ou código errado";
     if (eq(u8, t, "NotOwner")) return "só o dono pode fazer isso";
+    if (eq(u8, t, "HTTP 404") or eq(u8, t, "HTTP 405")) return "esta instância não oferece esse recurso";
     return modError(err);
 }
 
@@ -395,6 +442,14 @@ pub const Worker = struct {
 
     fn manage(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8, target: []const u8, body: []const u8, path: []const u8) !?ev.Kind {
         return manageImpl(self, a, op, sid, target, body, path);
+    }
+
+    /// URL de execução do webhook, direto para a thread principal copiar.
+    fn postWebhookUrl(self: *Worker, id: []const u8, token: []const u8) void {
+        const e = ev.Event.create(self.gpa) catch return;
+        const url = std.fmt.allocPrint(e.alloc(), "{s}/webhooks/{s}/{s}", .{ self.api.base, id, token }) catch return e.destroy(self.gpa);
+        e.kind = .{ .webhook_url = url };
+        self.sink.post(e);
     }
 
     fn botFail(self: *Worker, what: []const u8, err: anyerror) ?ev.Kind {

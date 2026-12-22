@@ -138,6 +138,26 @@ pub const ChannelPerms = struct {
     default_permissions: ?Override = null,
     role_permissions: ?std.json.ArrayHashMap(Override) = null,
 };
+/// Webhook de um canal. O `token` é segredo (quem tem a URL publica no canal).
+pub const ChannelWebhook = struct { id: []const u8 = "", name: []const u8 = "", creator_id: []const u8 = "", token: ?[]u8 = null };
+pub const WebhookInfo = struct { id: []const u8, name: []const u8, creator: []const u8 };
+
+/// Registro de auditoria (`GET /servers/{id}/audit_logs`). A ação vem com
+/// campos diferentes por tipo; aqui ficam os que a tela mostra.
+pub const AuditAction = struct {
+    type: []const u8 = "",
+    author: ?[]const u8 = null,
+    channel: ?[]const u8 = null,
+    user: ?[]const u8 = null,
+    role: ?[]const u8 = null,
+    name: ?[]const u8 = null,
+    invite: ?[]const u8 = null,
+    emoji: ?[]const u8 = null,
+    count: ?u64 = null,
+};
+pub const AuditEntry = struct { _id: []const u8 = "", user: []const u8 = "", reason: ?[]const u8 = null, action: AuditAction = .{} };
+pub const AuditLogs = struct { audit_logs: []const AuditEntry = &.{}, users: []const User = &.{} };
+
 pub const RolePerm = struct { id: []const u8, a: u64 = 0, d: u64 = 0 };
 
 pub const Server = struct {

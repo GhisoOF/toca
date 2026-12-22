@@ -42,7 +42,8 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   **canais** (criar texto/voz, renomear, descrição, apagar; **categorias** com `c`;
   `J`/`K` movem o canal ou a categoria da linha, gravando na hora; `m` marca como
   maduro, `t` modo lento; `p` abre as **regras do canal por cargo**, mostrando quem tem
-  regra), **cargos** (criar, renomear, cor — inclusive gradiente —, destaque, apagar;
+  regra; `w` abre os **webhooks do canal** — `n` cria e já copia a URL, `c` copia a URL,
+  Enter renomeia, `x` apaga; a URL nunca aparece na tela), **cargos** (criar, renomear, cor — inclusive gradiente —, destaque, apagar;
   `J`/`K` mudam a ordem; `p` edita as permissões num **rascunho**: Espaço passa por
   herda → permite → nega, `s` salva tudo de uma vez e Esc avisa antes de descartar;
   cargos iguais ou acima do seu e permissões que você não tem aparecem travados),
@@ -117,8 +118,10 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - **configurações do servidor**: visão geral (nome, dono, membros, descrição e o que você
   pode fazer), **convites** (quem criou, canal, usos e validade; `n` cria um com validade
   e limite de usos, ex. `7d 10`; `Enter` duas vezes revoga, `c` copia o link — precisa de
-  "Gerenciar servidor") e **banimentos** (com o motivo; `/` busca por nome ou motivo;
-  `Enter` duas vezes desbane — precisa de "Banir membros")
+  "Gerenciar servidor"), **banimentos** (com o motivo; `/` busca por nome ou motivo;
+  `Enter` duas vezes desbane — precisa de "Banir membros") e **auditoria** (quem fez o
+  quê e quando, com o motivo; `/` busca, `m` carrega mais antigas, `r` recarrega — precisa
+  de "Ver registro de auditoria"; o servidor guarda 30 dias)
 - **vídeo na call**: a tela da call é uma grade de cartões — um por pessoa (com a
   **câmera dela dentro do cartão**) e um **separado para cada tela transmitida** —, e
   todos os vídeos aparecem ao mesmo tempo (até 8). `M` ou duplo clique **maximiza** um
@@ -469,8 +472,9 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   janela, `j` no `Alt+A`, cada conta pode ficar numa call)
 - GIFs e imagens animadas não são exibidos (o Autumn só faz preview estático de
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
-- gestão de servidor sem webhooks, registro de auditoria, canais de mensagens de
-  sistema e ícone de cargo/canal (use o cliente web para isso)
+- gestão de servidor sem canais de mensagens de sistema e ícone de cargo/canal (use o
+  cliente web para isso); renomear/apagar webhook só funciona em instâncias com
+  webhooks ativados
 - CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
 
 ## Licença

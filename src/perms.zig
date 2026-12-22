@@ -27,6 +27,7 @@ pub const Perm = enum(u6) {
     manage_messages = 23,
     manage_webhooks = 24,
     invite_others = 25,
+    view_audit_logs = 40,
 };
 
 pub fn bit(p: Perm) u64 {

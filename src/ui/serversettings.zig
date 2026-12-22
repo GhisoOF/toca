@@ -25,11 +25,11 @@ const Style = @import("grid.zig").Style;
 const Color = @import("../theme/color.zig").Color;
 const ManageOp = @import("../worker.zig").ManageOp;
 
-pub const Tab = enum(u8) { overview, channels, roles, members, emojis, invites, bans };
-const tab_count = 7;
+pub const Tab = enum(u8) { overview, channels, roles, members, emojis, invites, bans, audit };
+const tab_count = 8;
 
 /// Campos editados por prompt (o alvo é o item escolhido na aba).
-pub const Field = enum { server_name, server_desc, server_icon, server_banner, server_delete, channel_new_text, channel_new_voice, channel_name, channel_desc, channel_slow, category_new, category_name, role_new, role_name, role_colour, emoji_path, emoji_name, filter, member_nick, invite_new };
+pub const Field = enum { server_name, server_desc, server_icon, server_banner, server_delete, channel_new_text, channel_new_voice, channel_name, channel_desc, channel_slow, category_new, category_name, role_new, role_name, role_colour, emoji_path, emoji_name, filter, member_nick, invite_new, webhook_new, webhook_name };
 
 /// Permissões (bits de crates/core/permissions, channel.rs). `chan`: também
 /// vale como regra de um canal.
@@ -75,6 +75,9 @@ pub const EmojiItem = struct { id: []const u8, name: []const u8 };
 pub const Ban = struct { user: []const u8, name: []const u8, reason: []const u8 };
 pub const Invite = struct { code: []const u8, creator: []const u8, channel: []const u8, uses: u64, max_uses: u64, expires: []const u8 };
 
+/// Linha do registro de auditoria, já em português (montada quando chega).
+pub const AuditItem = struct { id: []const u8, actor: []const u8, text: []const u8, reason: []const u8 };
+
 const SecretOp = @import("../worker.zig").SecretOp;
 
 pub const State = struct {
@@ -104,6 +107,14 @@ pub const State = struct {
     chan_arena: ?std.heap.ArenaAllocator = null,
     chan_default: model.Override = .{},
     chan_roles: []const model.RolePerm = &.{},
+    /// aba Canais → webhooks do canal `chan` (os tokens não ficam aqui)
+    hook_mode: bool = false,
+    hook_sel: usize = 0,
+    hooks: []const model.WebhookInfo = &.{},
+    /// registro de auditoria: páginas acumuladas no arena próprio
+    audit_arena: ?std.heap.ArenaAllocator = null,
+    audit: std.ArrayList(AuditItem) = .empty,
+    audit_more: bool = false,
     /// aba Cargos aberta para um membro: Espaço dá/tira o cargo
     member_buf: [32]u8 = undefined,
     member_len: u8 = 0,
@@ -143,6 +154,10 @@ pub const State = struct {
     pub fn deinit(s: *State) void {
         if (s.arena) |*a| a.deinit();
         if (s.chan_arena) |*a| a.deinit();
+        if (s.audit_arena) |*a| a.deinit();
+        s.audit_arena = null;
+        s.audit = .empty;
+        s.hooks = &.{};
         s.arena = null;
         s.chan_arena = null;
         s.bans = &.{};
@@ -195,6 +210,7 @@ fn allowed(app: *App, tab: Tab) bool {
         .emojis => perms.has(p, .manage_customisation),
         .invites => perms.has(p, .manage_server),
         .bans => perms.has(p, .ban_members),
+        .audit => perms.has(p, .view_audit_logs),
     };
 }
 
@@ -224,6 +240,7 @@ fn setTab(app: *App, tab: Tab) void {
     s.armed = false;
     s.perms_mode = false;
     s.chan_mode = false;
+    s.hook_mode = false;
     s.dirty = false;
     s.follow_len = 0;
     s.filter_len = 0;
@@ -234,6 +251,14 @@ fn setTab(app: *App, tab: Tab) void {
         .emojis => manage(app, .fetch_emojis, "", "", ""),
         .invites => request(app, .fetch_invites, ""),
         .bans => request(app, .fetch_bans, ""),
+        .audit => {
+            if (s.audit_arena) |*ar| ar.deinit();
+            s.audit_arena = null;
+            s.audit = .empty;
+            s.audit_more = false;
+            s.loading = true;
+            manage(app, .audit_fetch, "", "", "");
+        },
     }
 }
 
@@ -270,11 +295,111 @@ pub fn onChannelPerms(app: *App, channel: []const u8, default: model.Override, r
     s.chan_arena = std.heap.ArenaAllocator.init(app.gpa);
     const a = s.chan_arena.?.allocator();
     s.chan_roles = &.{};
+    s.hooks = &.{};
     s.chan_default = default;
     const out = a.alloc(model.RolePerm, roles.len) catch return;
     for (roles, 0..) |r, i| out[i] = .{ .id = a.dupe(u8, r.id) catch "", .a = r.a, .d = r.d };
     s.chan_roles = out;
     s.chan_loading = false;
+}
+
+pub fn onWebhooks(app: *App, channel: []const u8, list: []const model.WebhookInfo) void {
+    const s = &app.sset;
+    if (!std.mem.eql(u8, channel, s.chan())) return;
+    if (s.chan_arena) |*ar| ar.deinit();
+    s.chan_arena = std.heap.ArenaAllocator.init(app.gpa);
+    const a = s.chan_arena.?.allocator();
+    s.chan_roles = &.{};
+    s.hooks = &.{};
+    const out = a.alloc(model.WebhookInfo, list.len) catch return;
+    for (list, 0..) |w, i| out[i] = .{ .id = a.dupe(u8, w.id) catch "", .name = a.dupe(u8, w.name) catch "", .creator = a.dupe(u8, w.creator) catch "" };
+    s.hooks = out;
+    s.chan_loading = false;
+    if (s.hook_sel >= out.len) s.hook_sel = out.len -| 1;
+}
+
+/// Frase em português para uma ação do registro. Nomes vêm do store quando
+/// dá (a pessoa/canal/cargo pode já não existir: aí fica o id ou o nome gravado).
+fn auditText(app: *App, a: std.mem.Allocator, sid: []const u8, users: []const model.User, act: model.AuditAction) []const u8 {
+    const eq = std.mem.eql;
+    const t = act.type;
+    const who = struct {
+        fn f(ap: *App, s2: []const u8, us: []const model.User, id: ?[]const u8) []const u8 {
+            const x = id orelse return "alguém";
+            if (ap.store.users.get(x) != null) return ap.store.displayName(x, s2);
+            for (us) |u| if (std.mem.eql(u8, u._id, x)) return u.username;
+            return x;
+        }
+    }.f;
+    const user = who(app, sid, users, act.user);
+    const author = who(app, sid, users, act.author);
+    const chan_ = if (act.channel) |cid| (if (app.store.channels.get(cid)) |ch| app.store.channelName(ch) else act.name orelse cid) else "?";
+    const role = blk: {
+        const rid = act.role orelse break :blk act.name orelse "?";
+        if (app.store.server(sid)) |sv| for (sv.roles) |r| if (eq(u8, r.id, rid)) break :blk r.name;
+        break :blk act.name orelse rid;
+    };
+    const name = act.name orelse "?";
+    const P = std.fmt.allocPrint;
+    return (if (eq(u8, t, "MessageDelete")) P(a, "apagou uma mensagem de {s} em #{s}", .{ author, chan_ }) //
+        else if (eq(u8, t, "MessageBulkDelete")) P(a, "apagou {d} mensagens em #{s}", .{ act.count orelse 0, chan_ }) //
+        else if (eq(u8, t, "MessagePin")) P(a, "fixou uma mensagem de {s} em #{s}", .{ author, chan_ }) //
+        else if (eq(u8, t, "MessageUnpin")) P(a, "desafixou uma mensagem de {s} em #{s}", .{ author, chan_ }) //
+        else if (eq(u8, t, "BanCreate")) P(a, "baniu {s}", .{user}) //
+        else if (eq(u8, t, "BanDelete")) P(a, "desbaniu {s}", .{user}) //
+        else if (eq(u8, t, "ChannelCreate")) P(a, "criou o canal #{s}", .{name}) //
+        else if (eq(u8, t, "ChannelEdit")) P(a, "editou o canal #{s}", .{chan_}) //
+        else if (eq(u8, t, "ChannelRolePermissionsEdit")) P(a, "mudou as regras de {s} em #{s}", .{ if (act.role != null and eq(u8, act.role.?, "default")) "@everyone" else role, chan_ }) //
+        else if (eq(u8, t, "ChannelDelete")) P(a, "apagou o canal #{s}", .{name}) //
+        else if (eq(u8, t, "MemberEdit")) P(a, "editou o membro {s} (apelido, cargos ou castigo)", .{user}) //
+        else if (eq(u8, t, "MemberKick")) P(a, "expulsou {s}", .{user}) //
+        else if (eq(u8, t, "ServerEdit")) P(a, "editou o servidor", .{}) //
+        else if (eq(u8, t, "RoleEdit")) P(a, "editou o cargo {s}", .{role}) //
+        else if (eq(u8, t, "RoleCreate")) P(a, "criou o cargo {s}", .{name}) //
+        else if (eq(u8, t, "RoleDelete")) P(a, "apagou o cargo {s}", .{name}) //
+        else if (eq(u8, t, "RolesReorder")) P(a, "mudou a ordem dos cargos", .{}) //
+        else if (eq(u8, t, "InviteCreate")) P(a, "criou o convite {s} para #{s}", .{ act.invite orelse "?", chan_ }) //
+        else if (eq(u8, t, "InviteDelete")) P(a, "revogou o convite {s}", .{act.invite orelse "?"}) //
+        else if (eq(u8, t, "WebhookCreate")) P(a, "criou o webhook {s} em #{s}", .{ name, chan_ }) //
+        else if (eq(u8, t, "WebhookDelete")) P(a, "apagou o webhook {s} em #{s}", .{ name, chan_ }) //
+        else if (eq(u8, t, "EmojiCreate")) P(a, "criou o emoji :{s}:", .{name}) //
+        else if (eq(u8, t, "EmojiUpdate")) P(a, "renomeou um emoji", .{}) //
+        else if (eq(u8, t, "EmojiDelete")) P(a, "apagou o emoji :{s}:", .{name}) //
+        else P(a, "{s}", .{t})) catch "?";
+}
+
+/// Página do registro chegou: vira frases e entra no fim da lista.
+pub fn onAudit(app: *App, server_id: []const u8, data: model.AuditLogs, more: bool, append: bool) void {
+    const s = &app.sset;
+    if (!std.mem.eql(u8, server_id, s.server()) or s.tab != .audit) return;
+    if (!append or s.audit_arena == null) {
+        if (s.audit_arena) |*ar| ar.deinit();
+        s.audit_arena = std.heap.ArenaAllocator.init(app.gpa);
+        s.audit = .empty;
+    }
+    const a = s.audit_arena.?.allocator();
+    for (data.audit_logs) |e| {
+        const actor = if (app.store.users.get(e.user) != null) app.store.displayName(e.user, server_id) else blk: {
+            for (data.users) |u| if (std.mem.eql(u8, u._id, e.user)) break :blk u.username;
+            break :blk e.user;
+        };
+        s.audit.append(a, .{
+            .id = a.dupe(u8, e._id) catch continue,
+            .actor = a.dupe(u8, actor) catch continue,
+            .text = auditText(app, a, server_id, data.users, e.action),
+            .reason = a.dupe(u8, e.reason orelse "") catch "",
+        }) catch break;
+    }
+    s.audit_more = more;
+    s.loading = false;
+}
+
+/// Entradas que passam pela busca: índices em `audit`.
+fn auditRows(app: *App, a: std.mem.Allocator) []const usize {
+    const s = &app.sset;
+    var out: std.ArrayList(usize) = .empty;
+    for (s.audit.items, 0..) |it, i| if (containsFold(it.text, s.filter()) or containsFold(it.actor, s.filter()) or containsFold(it.reason, s.filter())) out.append(a, i) catch break;
+    return out.items;
 }
 
 // ------------------------------------------------------------ canais e categorias
@@ -634,8 +759,10 @@ fn freshArenaImpl(s: *State, app: *App) ?std.mem.Allocator {
 fn rows(app: *App) usize {
     const s = &app.sset;
     if (s.perms_mode) return permRows(app).len;
+    if (s.hook_mode) return s.hooks.len;
     if (s.chan_mode) return roleList(app, app.fa()).len + 1;
     return switch (s.tab) {
+        .audit => auditRows(app, app.fa()).len,
         .overview => 0,
         .channels => chanRows(app, app.fa()).len,
         // cargo padrão + os outros (no modo membro, só os outros)
@@ -784,6 +911,8 @@ pub fn onPrompt(app: *App, f: Field, txt: []const u8) void {
             s.sel = 0;
         },
         .member_nick => manage(app, .edit_member, s.target(), if (txt.len == 0) "{\"remove\":[\"Nickname\"]}" else J.valueAlloc(a, .{ .nickname = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
+        .webhook_new => if (txt.len > 0) manage(app, .webhook_create, s.chan(), J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
+        .webhook_name => if (txt.len > 0) manage(app, .webhook_rename, s.chan(), J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, s.target()),
         .invite_new => {
             const spec = parseInviteSpec(txt) orelse return app.setNotice("não entendi — exemplos: \"7d 10\" (7 dias, 10 usos), \"1h\", \"nunca\"; até 30d e 100 usos", .{}, true);
             const cid = inviteChannel(app) orelse return app.setNotice("o servidor não tem canal de texto para o convite", .{}, true);
@@ -885,6 +1014,7 @@ pub fn draw(app: *App) void {
             .emojis => " Emojis ",
             .invites => " Convites ",
             .bans => " Banimentos ",
+            .audit => " Auditoria ",
         };
         const on = tab == s.tab;
         x += g.text(x, inner.y, name, .{ .fg = if (on) t.get(.background) else t.get(.secondary_foreground), .bg = if (on) t.get(.accent) else t.get(.block), .style = .{ .bold = on } }) + 1;
@@ -901,14 +1031,20 @@ pub fn draw(app: *App) void {
             const where = if (s.chan_mode) std.fmt.allocPrint(a, " no canal #{s}", .{chanName(app, s.chan())}) catch "" else "";
             _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Permissões de {s}{s}{s}", .{ cx.name, where, if (s.dirty) "  — não salvo" else "" }) catch "", .{ .fg = if (s.dirty) t.get(.warning) else t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
             head_rows = 1;
+        } else if (s.hook_mode) {
+            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Webhooks do canal #{s}{s}", .{ chanName(app, s.chan()), if (s.chan_loading) "  (carregando…)" else "" }) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
+            head_rows = 1;
         } else if (s.chan_mode) {
             _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Regras do canal #{s} por cargo{s}", .{ chanName(app, s.chan()), if (s.chan_loading) "  (carregando…)" else "" }) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
             head_rows = 1;
-        } else if (s.tab == .members or s.tab == .bans) {
+        } else if (s.tab == .members or s.tab == .bans or s.tab == .audit) {
             const count = if (s.tab == .members) blk: {
                 const ml = memberList(app, a);
                 break :blk std.fmt.allocPrint(a, "{d} / {d}", .{ ml.rows.len, ml.total }) catch "";
-            } else std.fmt.allocPrint(a, "{d} / {d}", .{ n, s.bans.len }) catch "";
+            } else if (s.tab == .audit)
+                std.fmt.allocPrint(a, "{d} / {d}{s}", .{ n, s.audit.items.len, if (s.audit_more) "+ (m carrega mais antigas)" else "" }) catch ""
+            else
+                std.fmt.allocPrint(a, "{d} / {d}", .{ n, s.bans.len }) catch "";
             var hx = inner.x + g.text(inner.x, y, count, .{ .fg = t.get(.accent), .style = .{ .bold = true } }) + 2;
             if (s.filter_len > 0) hx += g.text(hx, y, std.fmt.allocPrint(a, "busca: {s}", .{s.filter()}) catch "", .{ .fg = t.get(.foreground), .max = 40 }) + 2;
             if (s.role_filter_len > 0) for (sv.roles) |r| if (std.mem.eql(u8, r.id, s.roleFilter())) {
@@ -919,8 +1055,11 @@ pub fn draw(app: *App) void {
         y += head_rows;
         if (s.loading and n == 0) {
             _ = g.text(inner.x, y, "carregando…", .{ .fg = dim, .style = .{ .italic = true } });
+        } else if (n == 0 and s.hook_mode) {
+            if (!s.chan_loading) _ = g.text(inner.x, y, "nenhum webhook neste canal — n cria um", .{ .fg = dim, .style = .{ .italic = true } });
         } else if (n == 0) {
             _ = g.text(inner.x, y, switch (s.tab) {
+                .audit => "nada no registro (ele guarda 30 dias)",
                 .bans => if (s.filter_len > 0) "nenhum banimento com essa busca" else "ninguém banido",
                 .invites => "nenhum convite — n cria um",
                 .emojis => "nenhum emoji — n envia um (PNG/GIF até 500 KB)",
@@ -928,7 +1067,7 @@ pub fn draw(app: *App) void {
                 else => "vazio",
             }, .{ .fg = dim, .style = .{ .italic = true } });
         }
-        const cur_sel = if (s.perms_mode) s.perm_sel else if (s.chan_mode) s.chan_sel else s.sel;
+        const cur_sel = if (s.perms_mode) s.perm_sel else if (s.hook_mode) s.hook_sel else if (s.chan_mode) s.chan_sel else s.sel;
         const vis: usize = @intCast(@max(1, body_h - 1 - head_rows));
         const first = if (cur_sel >= vis) cur_sel - vis + 1 else 0;
         var i = first;
@@ -947,18 +1086,21 @@ pub fn draw(app: *App) void {
         .invites => "Enter de novo REVOGA o convite · Esc cancela",
         .bans => "Enter de novo DESBANE · Esc cancela",
         else => "x de novo APAGA · Esc cancela",
-    } else if (s.chan_mode)
+    } else if (s.hook_mode)
+        "↑↓ · n novo (a URL já vai copiada) · c copia a URL · Enter renomeia · x apaga · Esc volta"
+    else if (s.chan_mode)
         "↑↓ · Enter edita as regras desse cargo neste canal · Esc volta"
     else if (s.member() != null)
         "↑↓ · Espaço dá/tira o cargo · Esc fecha"
     else switch (s.tab) {
         .overview => if (isOwner(app)) "←→ aba · n nome · d descrição · i ícone · b banner · X apaga o servidor · Esc" else if (perms.has(myPerms(app), .manage_server)) "←→ aba · n nome · d descrição · i ícone · b banner · Esc fecha" else "←→ aba · Esc fecha",
-        .channels => "Enter renomeia · d descr. · J/K move · p permissões · m maduro · t lento · n/v novo · c categoria · x apaga",
+        .channels => "Enter nome · d descr. · J/K move · p regras · w webhooks · m maduro · t lento · n/v novo · c categoria · x apaga",
         .roles => "Enter renomeia · c cor · h destaque · p permissões · J/K move · n novo · x apaga",
         .members => if (isOwner(app)) "Enter cargos · / busca · f cargo · a apelido · k expulsa · b bane · t castigo · o passa a posse" else "Enter cargos · / busca · f filtra por cargo · a apelido · k expulsa · b bane · t castigo",
         .emojis => "←→ · ↑↓ · Enter renomeia · n envia (arquivo) · x apaga",
         .invites => "←→ aba · ↑↓ · n novo · Enter revoga · c copia o link · Esc",
         .bans => "←→ aba · ↑↓ · / busca (nome ou motivo) · Enter desbane · Esc",
+        .audit => "←→ aba · ↑↓ · / busca (quem, o quê ou motivo) · m mais antigas · r recarrega · Esc",
     };
     _ = g.text(inner.x, inner.y + inner.h - 1, hint, .{ .fg = if (s.armed) t.get(.@"error") else dim, .max = inner.w });
 }
@@ -1038,6 +1180,13 @@ fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, se
         _ = g.text(inner.x + 1, y, mark, .{ .fg = col, .bg = rbg });
         _ = g.text(inner.x + 12, y, pm.name, .{ .fg = if (locked) dim else fg, .bg = rbg, .style = st, .max = inner.w - 24 });
         if (locked) _ = g.textRight(inner.x + inner.w - 1, y, "travada", .{ .fg = dim, .bg = rbg, .style = .{ .italic = true } });
+        return;
+    }
+    if (s.hook_mode) {
+        if (i >= s.hooks.len) return;
+        const h = s.hooks[i];
+        _ = g.text(inner.x + 1, y, h.name, .{ .fg = fg, .bg = rbg, .style = st, .max = 40 });
+        _ = g.textRight(inner.x + inner.w - 1, y, std.fmt.allocPrint(a, "criado por {s}", .{app.store.displayName(h.creator, sv._id)}) catch "", .{ .fg = dim, .bg = rbg, .max = 44 });
         return;
     }
     if (s.chan_mode) {
@@ -1130,6 +1279,18 @@ fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, se
             const exp = if (iv.expires.len >= 16) std.fmt.allocPrint(a, " · expira {s} {s} UTC", .{ iv.expires[0..10], iv.expires[11..16] }) catch "" else " · não expira";
             _ = g.text(inner.x + 1, y, std.fmt.allocPrint(a, "{s}  por {s} · #{s} · {s}{s}", .{ iv.code, who, chanName(app, iv.channel), uses, exp }) catch "", .{ .fg = fg, .bg = rbg, .style = st, .max = inner.w - 1 });
         },
+        .audit => {
+            const idx = auditRows(app, a);
+            if (i >= idx.len) return;
+            const it = s.audit.items[idx[i]];
+            var tb: [24]u8 = undefined;
+            var x = inner.x + 1;
+            x += g.text(x, y, views.fmtTime(app, &tb, it.id), .{ .fg = dim, .bg = rbg, .max = 12 }) + 1;
+            x = @max(x, inner.x + 13);
+            x += g.text(x, y, it.actor, .{ .fg = t.get(.accent), .bg = rbg, .style = st, .max = 20 }) + 1;
+            x += g.text(x, y, it.text, .{ .fg = fg, .bg = rbg, .max = inner.x + inner.w - 1 - x });
+            if (it.reason.len > 0 and x + 6 < inner.x + inner.w) _ = g.text(x, y, std.fmt.allocPrint(a, " — {s}", .{it.reason}) catch "", .{ .fg = dim, .bg = rbg, .style = .{ .italic = true }, .max = inner.x + inner.w - 1 - x });
+        },
         .bans => {
             const idx = banRows(app, a);
             if (i >= idx.len) return;
@@ -1154,6 +1315,10 @@ pub fn back(app: *App) bool {
     }
     if (s.armed) {
         s.armed = false;
+        return true;
+    }
+    if (s.hook_mode) {
+        s.hook_mode = false;
         return true;
     }
     if (s.chan_mode) {
@@ -1181,6 +1346,23 @@ pub fn onKey(app: *App, key: c.SDL_Keycode) void {
             },
             c.SDLK_SPACE => changePerm(app, false),
             else => if (enter) changePerm(app, false),
+        }
+        return;
+    }
+    if (s.hook_mode) {
+        switch (key) {
+            c.SDLK_UP => {
+                s.hook_sel -|= 1;
+                s.armed = false;
+            },
+            c.SDLK_DOWN => {
+                if (s.hook_sel + 1 < n) s.hook_sel += 1;
+                s.armed = false;
+            },
+            else => if (enter and s.hook_sel < s.hooks.len) {
+                setTarget(s, s.hooks[s.hook_sel].id);
+                ask(app, .webhook_name, "Nome do webhook", s.hooks[s.hook_sel].name);
+            },
         }
         return;
     }
@@ -1260,7 +1442,7 @@ pub fn onKey(app: *App, key: c.SDL_Keycode) void {
                         if (s.sel < idx.len) request(app, .unban, s.bans[idx[s.sel]].user);
                     } else request(app, .revoke_invite, s.invites[s.sel].code);
                 },
-                .overview => {},
+                .overview, .audit => {},
             }
         },
         else => {},
@@ -1339,6 +1521,15 @@ pub fn onText(app: *App, txt: []const u8) void {
         }
         return;
     }
+    if (s.hook_mode) {
+        switch (ch) {
+            'n' => ask(app, .webhook_new, "Nome do novo webhook (a URL vai para a área de transferência)", ""),
+            'c' => if (s.hook_sel < s.hooks.len) manage(app, .webhook_copy, s.chan(), "", s.hooks[s.hook_sel].id),
+            'x' => if (s.hook_sel < s.hooks.len and confirmed(s)) manage(app, .webhook_delete, s.chan(), "", s.hooks[s.hook_sel].id),
+            else => {},
+        }
+        return;
+    }
     if (s.chan_mode or s.member() != null) return;
     const n = rows(app);
     const p = myPerms(app);
@@ -1367,6 +1558,16 @@ pub fn onText(app: *App, txt: []const u8) void {
                     s.chan_default = .{};
                     s.chan_roles = &.{};
                     manage(app, .channel_perms_fetch, id, "", "");
+                },
+                'w' => if (cid) |id| {
+                    if (!perms.has(p, .manage_webhooks)) return app.setNotice("precisa de \"Gerenciar webhooks\"", .{}, true);
+                    put(&s.chan_buf, &s.chan_len, id);
+                    s.hook_mode = true;
+                    s.hook_sel = 0;
+                    s.chan_loading = true;
+                    s.hooks = &.{};
+                    s.chan_roles = &.{};
+                    manage(app, .webhooks_fetch, id, "", "");
                 },
                 else => if (can) switch (ch) {
                     'n' => ask(app, .channel_new_text, "Nome do novo canal de texto", ""),
@@ -1448,6 +1649,15 @@ pub fn onText(app: *App, txt: []const u8) void {
             else => {},
         },
         .bans => if (ch == '/') ask(app, .filter, "Buscar banimento (nome ou motivo; vazio limpa)", s.filter()),
+        .audit => switch (ch) {
+            '/' => ask(app, .filter, "Buscar no registro (quem, o quê ou motivo; vazio limpa)", s.filter()),
+            'r' => setTab(app, .audit),
+            'm' => if (s.audit_more and !s.loading and s.audit.items.len > 0) {
+                s.loading = true;
+                manage(app, .audit_fetch, s.audit.items[s.audit.items.len - 1].id, "", "");
+            },
+            else => {},
+        },
     }
 }
 
@@ -1455,6 +1665,11 @@ pub fn click(app: *App, i: usize) void {
     const s = &app.sset;
     if (s.perms_mode) {
         s.perm_sel = i;
+        return;
+    }
+    if (s.hook_mode) {
+        s.hook_sel = i;
+        s.armed = false;
         return;
     }
     if (s.chan_mode) {

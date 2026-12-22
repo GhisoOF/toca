@@ -1346,6 +1346,16 @@ pub const App = struct {
             },
             .bans_data => |d| serversettings.onBans(self, d.server, d.data),
             .invites_data => |d| serversettings.onInvites(self, d.server, d.data),
+            .webhooks_data => |d| serversettings.onWebhooks(self, d.channel, d.list),
+            .audit_data => |d| serversettings.onAudit(self, d.server, d.data, d.more, d.append),
+            .webhook_url => |u| {
+                // segredo: vai só para a área de transferência (o evento zera a URL)
+                if (self.fa().dupeSentinel(u8, u, 0)) |z| {
+                    _ = c.SDL_SetClipboardText(z.ptr);
+                    std.crypto.secureZero(u8, z);
+                    self.setNotice("URL do webhook copiada — quem tiver essa URL publica no canal", .{}, false);
+                } else |_| {}
+            },
             .emojis_data => |d| serversettings.onEmojis(self, d.server, d.list),
             .channel_perms => |d| serversettings.onChannelPerms(self, d.channel, d.default, d.roles),
             .bots_failed => bots_view.onFailed(self),
