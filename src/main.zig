@@ -30,6 +30,8 @@ const usage =
     \\  --camera-check           captura a webcam (V4L2) e codifica 720p30 por 5 s
     \\  --foreground, -f         fica preso ao terminal, com o log no stderr (o padrão
     \\                           é soltar o terminal; log em ~/.local/share/toca/toca.log)
+    \\  --install-desktop        grava a entrada do menu de aplicativos apontando para
+    \\                           este binário (para menus sem ~/.local/bin no PATH)
     \\  --conta N                abre a janela já na conta N (0 = principal; Alt+A lista)
     \\  --voice-check [CANAL] [--mic] [--watch]
     \\                            diagnóstico de voz no Stoat real (sem canal: lista)
@@ -77,6 +79,7 @@ pub fn main(init: std.process.Init) !void {
     try paths.ensureDir(io, p.config);
     try paths.ensureDir(io, p.data);
     try paths.ensureDir(io, p.themes);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--install-desktop")) return installDesktop(init.arena.allocator(), io, &p, init.environ_map);
     if (args.len > 2 and std.mem.eql(u8, args[1], "--decode-file")) return decodeFile(gpa, io, args[2]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--media-check")) return @import("mediacheck.zig").run(gpa, io, &p, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--discover-check")) return discoverCheck(gpa, io, &p);
@@ -113,6 +116,40 @@ pub fn main(init: std.process.Init) !void {
     defer app.destroy();
     if (start_slot) |slot| app.startOnAccount(slot);
     app.run();
+}
+
+/// `toca --install-desktop`: grava ~/.local/share/applications/toca.desktop
+/// com o caminho completo deste binário no Exec. O menu do gerenciador de
+/// janelas costuma rodar com um PATH sem ~/.local/bin, e aí "Exec=toca" não
+/// abre nada.
+fn installDesktop(a: std.mem.Allocator, io: std.Io, p: *const paths.Paths, env: *const std.process.Environ.Map) !void {
+    var buf: [4096]u8 = undefined;
+    const n = std.c.readlink("/proc/self/exe", &buf, buf.len);
+    if (n <= 0) die("não achei o caminho do próprio binário", .{});
+    const exe = buf[0..@intCast(n)];
+    // o Exec vai entre aspas: nada que precise de escape dentro delas
+    for (exe) |ch| if (ch < 0x20 or ch == '"' or ch == '\\' or ch == '$' or ch == '`' or ch == '%') die("caminho do binário com caractere que o .desktop não aceita: {s}", .{exe});
+    const base = if (env.get("XDG_DATA_HOME")) |x| (if (x.len > 0 and x[0] == '/') x else null) else null;
+    const dir = if (base) |b| try std.fs.path.join(a, &.{ b, "applications" }) else try std.fs.path.join(a, &.{ p.home, ".local", "share", "applications" });
+    _ = try std.Io.Dir.cwd().createDirPathStatus(io, dir, .default_dir);
+    const text = try std.fmt.allocPrint(a,
+        \\[Desktop Entry]
+        \\Type=Application
+        \\Name=toca
+        \\GenericName=Cliente Stoat
+        \\Comment=Cliente nativo do Stoat com visual de TUI
+        \\Exec="{s}"
+        \\TryExec={s}
+        \\Icon=toca
+        \\Terminal=false
+        \\Categories=Network;InstantMessaging;Chat;
+        \\Keywords=stoat;revolt;chat;tui;
+        \\StartupWMClass=toca
+        \\
+    , .{ exe, exe });
+    const out = try std.fs.path.join(a, &.{ dir, "toca.desktop" });
+    try paths.writeUserFile(io, out, text);
+    std.debug.print("entrada do menu gravada: {s}\n  Exec: {s}\n", .{ out, exe });
 }
 
 /// `toca --decode-file ARQ`: confere o helper isolado com um arquivo local.

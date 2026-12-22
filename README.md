@@ -211,11 +211,14 @@ emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
 # opcional, para colar imagens: gui-apps/wl-clipboard (Wayland) ou x11-misc/xclip (X11)
 # Zig 0.17: tarball oficial em https://ziglang.org/download/
 zig build -Drelease=true --prefix ~/.local
+~/.local/bin/toca --install-desktop   # uma vez: entrada no menu de aplicativos
 toca
 ```
 
-O `--prefix ~/.local` instala o binário em `~/.local/bin`, a entrada do menu de
-aplicativos (`share/applications/toca.desktop`) e o ícone. Aberto de um terminal, o toca
+O `--prefix ~/.local` instala o binário em `~/.local/bin` e o ícone. O
+`--install-desktop` grava `~/.local/share/applications/toca.desktop` com o caminho
+completo do binário (o menu do gerenciador de janelas costuma não ter `~/.local/bin` no
+`PATH`; só precisa repetir se o binário mudar de lugar). Aberto de um terminal, o toca
 **solta o terminal** (o prompt volta na hora e fechar o terminal não fecha a janela); o
 log vai para `~/.local/share/toca/toca.log`. `toca --foreground` (ou `-f`) mantém o
 comportamento antigo, preso ao terminal com o log no stderr.

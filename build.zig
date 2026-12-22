@@ -39,9 +39,10 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{ .name = "toca", .root_module = exe_mod });
     b.installArtifact(exe);
-    // entrada no menu de aplicativos + ícone (com --prefix ~/.local caem em
-    // ~/.local/share/applications e ~/.local/share/icons, que o menu já lê)
-    b.installFile("packaging/toca.desktop", "share/applications/toca.desktop");
+    // ícone do menu de aplicativos. A entrada (.desktop) quem grava é o
+    // `toca --install-desktop`, com o caminho completo do binário: o build
+    // não sabe o prefixo na configuração e o menu pode não ter ~/.local/bin
+    // no PATH. (O ebuild instala o packaging/toca.desktop, que em /usr/bin acha.)
     b.installFile("packaging/toca.svg", "share/icons/hicolor/scalable/apps/toca.svg");
 
     const run = b.addRunArtifact(exe);
