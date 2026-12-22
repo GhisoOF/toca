@@ -215,12 +215,16 @@ pub fn draw(app: *App) void {
         }
     }
     y += 1;
-    const hint = if (st.capturing)
-        "aperte a tecla do push-to-talk… (Esc cancela)"
+    if (st.capturing) {
+        _ = g.text(inner.x + 1, y, "aperte a tecla do push-to-talk agora", .{ .fg = t.get(.warning), .max = inner.w - 2 });
+        y += 1;
+    }
+    const acts: []const views.Act = if (st.capturing)
+        &.{views.act_esc_cancel}
     else
-        "↑↓ escolher · ←→ ajustar · Enter muda a tecla · Esc fecha";
-    _ = g.text(inner.x + 1, y, hint, .{ .fg = if (st.capturing) t.get(.warning) else t.get(.tertiary_foreground), .max = inner.w - 2 });
-    y += 1;
+        &.{ views.act_nav, views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", "ajusta"), views.actKey(c.SDLK_RETURN, "Enter", "muda a tecla do push-to-talk"), views.act_esc_close };
+    const ar = views.actRows(inner.w - 2, acts);
+    y += views.drawActs(app, .{ .x = inner.x + 1, .y = y, .w = inner.w - 2, .h = ar }, acts);
     const where = if (app.voice != null) "vale na hora, também nesta call" else "fora de call: o medidor usa o microfone escolhido";
     _ = g.text(inner.x + 1, y, where, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = inner.w - 2 });
 }

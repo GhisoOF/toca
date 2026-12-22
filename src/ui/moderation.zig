@@ -131,8 +131,16 @@ pub fn draw(app: *App) void {
     }
     if (!typing(app)) g.cursor = null;
     const danger = s.kind == .kick or s.kind == .ban or s.kind == .leave;
-    const hint = if (s.kind == .ban) "Enter confirma · Esc cancela · ↑↓ campo · ←→ opção" else if (s.kind == .timeout) "Enter confirma · Esc cancela · ←→ duração" else "Enter confirma · Esc cancela";
-    _ = g.text(inner.x, inner.y + inner.h - 1, hint, .{ .fg = if (danger) t.get(.@"error") else dim, .max = inner.w });
+    const K = views.actKey;
+    const ok: views.Act = .{ .k = "Enter", .label = "confirma", .press = .{ .code = c.SDLK_RETURN }, .danger = danger };
+    const acts: []const views.Act = switch (s.kind) {
+        .ban => &.{ ok, views.act_esc_cancel, K(c.SDLK_TAB, "Tab", "motivo ↔ apagar mensagens"), K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", "opção") },
+        .timeout => &.{ ok, views.act_esc_cancel, K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", "duração") },
+        .leave => &.{ ok, views.act_esc_cancel, .{ .k = "Espaço", .label = "avisar ou não", .press = .{ .char = ' ' } } },
+        else => &.{ ok, views.act_esc_cancel },
+    };
+    const ar = views.actRows(inner.w, acts);
+    _ = views.drawActs(app, .{ .x = inner.x, .y = inner.y + inner.h - ar, .w = inner.w, .h = ar }, acts);
 }
 
 fn option(app: *App, x: i32, y: i32, w: i32, lbl: []const u8, val: []const u8, sel: bool) void {

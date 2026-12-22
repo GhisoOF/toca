@@ -79,8 +79,11 @@ pub fn draw(app: *App) void {
         }
     }
     const foot_y = inner.y + inner.h - 2;
-    _ = g.text(inner.x, foot_y, "Enter troca nesta janela · j abre noutra janela (lado a lado)", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
-    _ = g.text(inner.x, foot_y + 1, "a adiciona · x remove · Esc fecha · trocar sai da call", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
+    _ = views.drawActsBg(app, .{ .x = inner.x, .y = foot_y, .w = inner.w, .h = 2 }, &.{
+        views.actKey(c.SDLK_RETURN, "Enter", "troca nesta janela (sai da call)"), views.actCh('j', "abre noutra janela"),
+        views.actCh('a', "adiciona conta"),                                       views.actCh('x', "remove"),
+        views.act_esc_close,
+    }, bg);
 }
 
 fn selected(app: *App) ?Row {

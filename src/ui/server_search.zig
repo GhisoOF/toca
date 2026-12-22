@@ -334,5 +334,5 @@ pub fn draw(app: *App) void {
             y += @intCast(per);
         }
     }
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, std.fmt.allocPrint(a, "{d} resultado(s) · ↑↓ · Enter vai até a mensagem · Esc fecha", .{list.len}) catch "", .{ .fg = t.get(.tertiary_foreground), .max = inner.w - 2 });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ .{ .k = std.fmt.allocPrint(a, "{d}", .{list.len}) catch "", .label = "resultado(s)" }, views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "vai até a mensagem"), views.act_esc_close });
 }

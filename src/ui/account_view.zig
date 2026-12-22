@@ -201,5 +201,5 @@ pub fn draw(app: *App) void {
         y += 1;
     }
     if (st.loading) _ = g.text(inner.x + 2, y + 1, "carregando sessões…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "↑↓ · Enter edita/renomeia · x encerra a sessão · Esc fecha", .{ .fg = t.get(.tertiary_foreground), .max = inner.w - 2 });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "edita/renomeia"), views.actCh('x', "encerra a sessão"), views.act_esc_close });
 }

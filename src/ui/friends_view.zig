@@ -232,10 +232,14 @@ pub fn draw(app: *App) void {
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .list_item = i });
         y += 1;
     }
-    const hint = switch (st.tab) {
-        .friends => "←→ abas · Enter DM · Espaço marca · g grupo · x desfaz · b bloqueia · n pedido",
-        .pending => "←→ abas · Enter aceita · x recusa/cancela · b bloqueia · n pedido",
-        .blocked => "←→ abas · x desbloqueia · n pedido",
+    const K = views.actKey;
+    const C = views.actCh;
+    const tabs = [_]views.Act{ K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", "abas") };
+    const acts: []const views.Act = switch (st.tab) {
+        .friends => &(tabs ++ [_]views.Act{ K(c.SDLK_RETURN, "Enter", "DM"), views.Act{ .k = "Espaço", .label = "marca", .press = .{ .char = ' ' } }, C('g', "grupo com os marcados"), C('x', "desfaz a amizade"), C('b', "bloqueia"), C('n', "novo pedido"), views.act_esc_close }),
+        .pending => &(tabs ++ [_]views.Act{ K(c.SDLK_RETURN, "Enter", "aceita"), C('x', "recusa/cancela"), C('b', "bloqueia"), C('n', "novo pedido"), views.act_esc_close }),
+        .blocked => &(tabs ++ [_]views.Act{ C('x', "desbloqueia"), C('n', "novo pedido"), views.act_esc_close }),
     };
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, hint, .{ .fg = t.get(.tertiary_foreground), .max = inner.w - 2 });
+    const ar = views.actRows(inner.w - 2, acts);
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - ar, .w = inner.w - 2, .h = ar }, acts);
 }

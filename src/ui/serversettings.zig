@@ -16,6 +16,7 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const views = @import("views.zig");
+const width = @import("width.zig");
 const model = @import("../net/model.zig");
 const perms = @import("../perms.zig");
 const sys = @import("../util/sys.zig");
@@ -1004,6 +1005,7 @@ pub fn draw(app: *App) void {
     g.cursor = null;
     // abas (só as permitidas)
     var x = inner.x;
+    var tab_y = inner.y;
     for (std.enums.values(Tab)) |tab| {
         if (!allowed(app, tab)) continue;
         const name = switch (tab) {
@@ -1017,10 +1019,19 @@ pub fn draw(app: *App) void {
             .audit => " Auditoria ",
         };
         const on = tab == s.tab;
-        x += g.text(x, inner.y, name, .{ .fg = if (on) t.get(.background) else t.get(.secondary_foreground), .bg = if (on) t.get(.accent) else t.get(.block), .style = .{ .bold = on } }) + 1;
+        // janela estreita: as abas continuam na linha de baixo (nenhuma cortada)
+        if (x > inner.x and x + @as(i32, @intCast(width.strWidth(name))) > inner.x + inner.w) {
+            x = inner.x;
+            tab_y += 1;
+        }
+        const tw = g.text(x, tab_y, name, .{ .fg = if (on) t.get(.background) else t.get(.secondary_foreground), .bg = if (on) t.get(.accent) else t.get(.block), .style = .{ .bold = on } });
+        app.addHit(.{ .x = x, .y = tab_y, .w = tw, .h = 1 }, .{ .server_tab = @backingInt(tab) });
+        x += tw + 1;
     }
-    var y = inner.y + 2;
-    const body_h = inner.h - 4;
+    var y = tab_y + 2;
+    const acts = actions(app);
+    const act_rows = views.actRows(inner.w, acts);
+    const body_h = inner.h - 3 - act_rows - (tab_y - inner.y);
     if (s.tab == .overview) {
         drawOverview(app, inner, sv, &y);
     } else {
@@ -1080,29 +1091,105 @@ pub fn draw(app: *App) void {
             y += 1;
         }
     }
-    const hint: []const u8 = if (s.perms_mode)
-        (if (s.armed) "Esc de novo DESCARTA as mudanças · s salva" else if (permCtx(app).tri) "↑↓ · Espaço herda→permite→nega · - nega · s salva · Esc volta" else "↑↓ · Espaço liga/desliga · s salva · Esc volta")
-    else if (s.armed) switch (s.tab) {
-        .invites => "Enter de novo REVOGA o convite · Esc cancela",
-        .bans => "Enter de novo DESBANE · Esc cancela",
-        else => "x de novo APAGA · Esc cancela",
-    } else if (s.hook_mode)
-        "↑↓ · n novo (a URL já vai copiada) · c copia a URL · Enter renomeia · x apaga · Esc volta"
-    else if (s.chan_mode)
-        "↑↓ · Enter edita as regras desse cargo neste canal · Esc volta"
-    else if (s.member() != null)
-        "↑↓ · Espaço dá/tira o cargo · Esc fecha"
-    else switch (s.tab) {
-        .overview => if (isOwner(app)) "←→ aba · n nome · d descrição · i ícone · b banner · X apaga o servidor · Esc" else if (perms.has(myPerms(app), .manage_server)) "←→ aba · n nome · d descrição · i ícone · b banner · Esc fecha" else "←→ aba · Esc fecha",
-        .channels => "Enter nome · d descr. · J/K move · p regras · w webhooks · m maduro · t lento · n/v novo · c categoria · x apaga",
-        .roles => "Enter renomeia · c cor · h destaque · p permissões · J/K move · n novo · x apaga",
-        .members => if (isOwner(app)) "Enter cargos · / busca · f cargo · a apelido · k expulsa · b bane · t castigo · o passa a posse" else "Enter cargos · / busca · f filtra por cargo · a apelido · k expulsa · b bane · t castigo",
-        .emojis => "←→ · ↑↓ · Enter renomeia · n envia (arquivo) · x apaga",
-        .invites => "←→ aba · ↑↓ · n novo · Enter revoga · c copia o link · Esc",
-        .bans => "←→ aba · ↑↓ · / busca (nome ou motivo) · Enter desbane · Esc",
-        .audit => "←→ aba · ↑↓ · / busca (quem, o quê ou motivo) · m mais antigas · r recarrega · Esc",
-    };
-    _ = g.text(inner.x, inner.y + inner.h - 1, hint, .{ .fg = if (s.armed) t.get(.@"error") else dim, .max = inner.w });
+    _ = views.drawActs(app, .{ .x = inner.x, .y = inner.y + inner.h - act_rows, .w = inner.w, .h = act_rows }, acts);
+}
+
+/// Clique numa aba.
+pub fn clickTab(app: *App, t: u8) void {
+    const s = &app.sset;
+    if (t >= tab_count or s.member() != null) return;
+    const tab: Tab = @fromBackingInt(t);
+    if (!allowed(app, tab)) return;
+    if (s.perms_mode and s.dirty) return app.setNotice("salve (s) ou descarte (Esc) as permissões antes de trocar de aba", .{}, true);
+    setTab(app, tab);
+}
+
+/// Botões do rodapé: tudo que dá para fazer agora, e só o que eu posso fazer.
+/// Cada um vale a tecla que mostra (clicar = apertar).
+fn actions(app: *App) []const views.Act {
+    const s = &app.sset;
+    const p = myPerms(app);
+    const A = views.Act;
+    const ch = views.actCh;
+    const key = views.actKey;
+    var l: std.ArrayList(A) = .empty;
+    const a = app.fa();
+    const add = struct {
+        fn f(list: *std.ArrayList(A), al: std.mem.Allocator, items: []const A) void {
+            list.appendSlice(al, items) catch {};
+        }
+    }.f;
+    const enter = c.SDLK_RETURN;
+    if (s.perms_mode) {
+        if (s.armed) {
+            add(&l, a, &.{ .{ .k = "Esc", .label = "de novo: DESCARTA as mudanças", .press = .{ .code = c.SDLK_ESCAPE }, .danger = true }, ch('s', "salva") });
+            return l.items;
+        }
+        add(&l, a, &.{ views.act_nav, key(c.SDLK_SPACE, "Espaço", if (permCtx(app).tri) "herda → permite → nega" else "liga/desliga") });
+        if (permCtx(app).tri) add(&l, a, &.{ch('-', "nega")});
+        add(&l, a, &.{ ch('s', "salva"), views.act_esc_back });
+        return l.items;
+    }
+    if (s.armed) {
+        const again: A = if (!s.hook_mode and s.tab == .invites)
+            .{ .k = "Enter", .label = "de novo: REVOGA o convite", .press = .{ .code = enter }, .danger = true }
+        else if (!s.hook_mode and s.tab == .bans)
+            .{ .k = "Enter", .label = "de novo: DESBANE", .press = .{ .code = enter }, .danger = true }
+        else
+            .{ .k = "x", .label = "de novo: APAGA", .press = .{ .char = 'x' }, .danger = true };
+        add(&l, a, &.{ again, views.act_esc_cancel });
+        return l.items;
+    }
+    if (s.hook_mode) {
+        add(&l, a, &.{ views.act_nav, ch('n', "novo (copia a URL)"), ch('c', "copia a URL"), key(enter, "Enter", "renomeia"), ch('x', "apaga"), views.act_esc_back });
+        return l.items;
+    }
+    if (s.chan_mode) {
+        add(&l, a, &.{ views.act_nav, key(enter, "Enter", "edita as regras desse cargo no canal"), views.act_esc_back });
+        return l.items;
+    }
+    if (s.member() != null) {
+        add(&l, a, &.{ views.act_nav, key(c.SDLK_SPACE, "Espaço", "dá/tira o cargo"), views.act_esc_close });
+        return l.items;
+    }
+    add(&l, a, &.{ key(c.SDLK_LEFT, "←", ""), key(c.SDLK_RIGHT, "→", "aba") });
+    if (s.tab != .overview) add(&l, a, &.{views.act_nav});
+    switch (s.tab) {
+        .overview => {
+            if (perms.has(p, .manage_server)) add(&l, a, &.{ ch('n', "nome"), ch('d', "descrição"), ch('i', "ícone"), ch('b', "banner") });
+            if (isOwner(app)) add(&l, a, &.{.{ .k = "X", .label = "apaga o servidor", .press = .{ .char = 'X' }, .danger = true }});
+        },
+        .channels => {
+            const can = perms.has(p, .manage_channel);
+            if (can) add(&l, a, &.{ key(enter, "Enter", "renomeia"), ch('d', "descrição"), ch('K', "sobe"), ch('J', "desce") });
+            if (perms.has(p, .manage_permissions)) add(&l, a, &.{ch('p', "regras por cargo")});
+            if (perms.has(p, .manage_webhooks)) add(&l, a, &.{ch('w', "webhooks")});
+            if (can) add(&l, a, &.{ ch('m', "maduro"), ch('t', "modo lento"), ch('n', "novo canal de texto"), ch('v', "novo canal de voz"), ch('c', "nova categoria"), ch('x', "apaga") });
+        },
+        .roles => {
+            const can = perms.has(p, .manage_role);
+            if (can) add(&l, a, &.{ key(enter, "Enter", "renomeia"), ch('c', "cor"), ch('h', "destaque na lista") });
+            if (perms.has(p, .manage_permissions)) add(&l, a, &.{ch('p', "permissões")});
+            if (can) add(&l, a, &.{ ch('K', "sobe"), ch('J', "desce"), ch('n', "novo cargo"), ch('x', "apaga") });
+        },
+        .members => {
+            if (perms.has(p, .assign_roles)) add(&l, a, &.{key(enter, "Enter", "cargos")});
+            add(&l, a, &.{ ch('/', "busca"), ch('f', "filtra por cargo"), ch('a', "apelido") });
+            if (perms.has(p, .kick_members)) add(&l, a, &.{ch('k', "expulsa")});
+            if (perms.has(p, .ban_members)) add(&l, a, &.{ch('b', "bane")});
+            if (perms.has(p, .timeout_members)) add(&l, a, &.{ch('t', "castigo")});
+            if (isOwner(app)) add(&l, a, &.{.{ .k = "o", .label = "passa a posse", .press = .{ .char = 'o' }, .danger = true }});
+        },
+        .emojis => add(&l, a, &.{ key(enter, "Enter", "renomeia"), ch('n', "envia um arquivo"), ch('x', "apaga") }),
+        .invites => add(&l, a, &.{ ch('n', "novo convite"), key(enter, "Enter", "revoga"), ch('c', "copia o link") }),
+        .bans => add(&l, a, &.{ ch('/', "busca"), key(enter, "Enter", "desbane") }),
+        .audit => {
+            add(&l, a, &.{ ch('/', "busca"), ch('r', "recarrega") });
+            if (s.audit_more) add(&l, a, &.{ch('m', "mais antigas")});
+        },
+    }
+    add(&l, a, &.{if (s.filter_len > 0 or s.role_filter_len > 0) A{ .k = "Esc", .label = "limpa o filtro", .press = .{ .code = c.SDLK_ESCAPE } } else views.act_esc_close});
+    return l.items;
 }
 
 fn chanName(app: *App, id: []const u8) []const u8 {

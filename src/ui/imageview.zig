@@ -165,7 +165,10 @@ pub fn draw(app: *App) void {
         lt.min,
     }) catch "";
     _ = g.text(area.x + 1, area.y, head, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = area.w - 2 });
-    _ = g.text(area.x + 1, area.y + area.h - 1, "←/→ outras imagens do canal · o/Enter abre o original no navegador · Esc fecha", .{ .fg = t.get(.tertiary_foreground), .max = area.w - 2 });
+    const views = @import("views.zig");
+    const acts = [_]views.Act{ views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", "outras imagens do canal"), views.actKey(c.SDLK_RETURN, "o / Enter", "abre o original no navegador"), views.act_esc_close };
+    const ar = views.actRows(area.w - 2, &acts);
+    _ = views.drawActsBg(app, .{ .x = area.x + 1, .y = area.y + area.h - ar, .w = area.w - 2, .h = ar }, &acts, app.theme.get(.background));
 
     const box: Rect = .{ .x = area.x + 1, .y = area.y + 2, .w = area.w - 2, .h = area.h - 4 };
     const cells = fitCells(sz.w, sz.h, app.font.cell_w, app.font.cell_h, box.w, box.h);

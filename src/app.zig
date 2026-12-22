@@ -91,7 +91,15 @@ pub const Screen = enum { boot, login, main };
 pub const Focus = enum { servers, channels, messages, input, members, voice_panel };
 pub const Mode = enum { normal, insert };
 
+/// Tecla que um botão da interface "aperta" ao ser clicado: assim tudo que o
+/// teclado faz o mouse também faz, pelo mesmo caminho de código.
+pub const Press = union(enum) { code: c.SDL_Keycode, char: u8 };
+
 pub const HitAction = union(enum) {
+    /// botão de ação (views.drawActs): vale o mesmo que a tecla
+    key: Press,
+    /// aba das configurações do servidor
+    server_tab: u8,
     server: ?usize,
     channel: []const u8,
     message: usize,
@@ -184,6 +192,8 @@ pub const PromptAction = union(enum) {
     /// senha/código para apagar um bot (mascarado, como session_password)
     bot_password: void,
     server_field: serversettings.Field,
+    /// "/membro" sem argumento: de quem é o menu
+    member_menu: void,
     /// senha/código para apagar o servidor ou passar a posse (mascarado)
     server_password: void,
     react: void,
@@ -3245,6 +3255,7 @@ pub const App = struct {
             .session_password, .bot_password, .server_password => {},
             .bot_field => |f| bots_view.onPrompt(self, f, txt),
             .server_field => |f| serversettings.onPrompt(self, f, txt),
+            .member_menu => if (txt.len > 0) self.openMemberMenu(txt),
             .group_name => if (txt.len > 0) {
                 const j = self.worker.newJob() catch return;
                 const a = j.alloc();
@@ -3490,6 +3501,12 @@ pub const App = struct {
         const right = button == c.SDL_BUTTON_RIGHT;
         // clique esquerdo desfaz a seleção de texto anterior
         if (button == c.SDL_BUTTON_LEFT) self.tsel.clear();
+        // botões de ação e abas: antes das regras de "clicar fora fecha"
+        if (button == c.SDL_BUTTON_LEFT) if (self.hitAt(cell.x, cell.y)) |h| switch (h) {
+            .key => |p| return self.press(p),
+            .server_tab => |t| return serversettings.clickTab(self, t),
+            else => {},
+        };
         // clique fora do menu do participante só fecha o menu
         if (self.overlay == .user_menu) {
             const h = self.hitAt(cell.x, cell.y);
@@ -3524,7 +3541,11 @@ pub const App = struct {
         if (self.overlay == .image_view) return imageview.click(self, cell.x, cell.y);
         if (self.overlay == .server_settings) {
             const h = self.hitAt(cell.x, cell.y) orelse return;
-            if (h == .list_item) serversettings.click(self, h.list_item);
+            if (h == .list_item) {
+                serversettings.click(self, h.list_item);
+                // duplo clique = Enter na linha
+                if (clicks >= 2) self.overlayKey(c.SDLK_RETURN, false, false, false);
+            }
             return;
         }
         const hit = self.hitAt(cell.x, cell.y) orelse return;
@@ -3532,6 +3553,7 @@ pub const App = struct {
         if (self.overlay == .bots and hit == .list_item) return bots_view.click(self, hit.list_item, clicks >= 2);
         if (self.overlay == .account and hit == .list_item) return account_view.click(self, hit.list_item, clicks >= 2);
         switch (hit) {
+            .key, .server_tab => {}, // tratados no começo (só botão esquerdo)
             .server => |s| {
                 // botão direito no ícone: menu do servidor (como no for-web)
                 if (right) if (s) |i| if (i < self.store.servers.items.len) {
@@ -3635,6 +3657,26 @@ pub const App = struct {
         }
     }
 
+    /// Menu de um membro pelo teclado ("/membro @nome"): o mesmo do botão direito.
+    fn openMemberMenu(self: *App, who: []const u8) void {
+        const sv = self.currentServer() orelse return self.setNotice("abra um servidor primeiro", .{}, true);
+        const uid = server_search.resolveMember(self, sv._id, who) orelse
+            return self.setNotice("não achei o membro \"{s}\" neste servidor (use @ e Tab para completar)", .{who}, true);
+        var ub: [32]u8 = undefined;
+        if (uid.len > ub.len) return;
+        @memcpy(ub[0..uid.len], uid);
+        callview.open(self, ub[0..uid.len], 30, 6);
+    }
+
+    /// Clique num botão de ação: segue o caminho da tecla.
+    pub fn press(self: *App, p: Press) void {
+        switch (p) {
+            .code => |k| if (self.overlay != .none) self.overlayKey(k, false, false, false) else self.onKey(k, 0),
+            .char => |ch| self.onText(&[1]u8{ch}),
+        }
+        self.dirty = true;
+    }
+
     fn onWheel(self: *App, wx: c_int, wy: c_int, dy: i32) void {
         if (self.overlay == .editor) {
             editor.scroll(self, -dy * 3);
@@ -3642,6 +3684,13 @@ pub const App = struct {
         }
         if (self.overlay == .user_menu) return callview.onWheel(self, dy);
         if (self.overlay == .image_view) return imageview.wheel(self, dy);
+        // listas em janelas (configurações, bots, amigos…): a roda anda na
+        // seleção, em vez de rolar o chat que está atrás
+        if (self.overlay != .none and self.overlay != .help) {
+            var n: i32 = @intCast(@min(@abs(dy), 5));
+            while (n > 0) : (n -= 1) self.overlayKey(if (dy > 0) c.SDLK_UP else c.SDLK_DOWN, false, false, false);
+            return;
+        }
         const cell = self.cellAt(wx, wy);
         if (self.hitAt(cell.x, cell.y)) |h| switch (h) {
             .server, .channel => {
@@ -4172,6 +4221,11 @@ pub const App = struct {
             .friends => friends_view.open(self),
             .account => account_view.open(self),
             .bots => bots_view.open(self),
+            .server_menu => if (self.currentServer()) |sv| servermenu.open(self, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
+            .member_menu => if (arg.len > 0) self.openMemberMenu(arg) else self.openPrompt(.member_menu, "Menu de qual membro? (@membro)", "@"),
+            .folder_menu => if (self.currentServer()) |sv| {
+                if (self.store.sidebar.folderOf(sv._id)) |fi| foldermenu.open(self, fi, 30, 6) else self.setNotice("este servidor não está numa pasta (/pasta nome põe numa)", .{}, true);
+            } else self.setNotice("abra um servidor primeiro", .{}, true),
             .server_settings => if (self.currentServer()) |sv| serversettings.open(self, sv._id) else self.setNotice("abra um servidor primeiro", .{}, true),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),

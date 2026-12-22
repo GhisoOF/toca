@@ -2132,6 +2132,97 @@ fn drawOtherAccounts(app: *App, x0: i32, y: i32, bg: Color) i32 {
 
 // ================================================================ overlays
 
+/// Botão de ação: a tecla (como aparece) e o que ela faz. Clicável quando
+/// tem `press`. As dicas das janelas são listas disto: quebram em linhas (nada
+/// de "…") e o mouse faz o mesmo que o teclado.
+pub const Act = struct { k: []const u8, label: []const u8, press: ?appm.Press = null, danger: bool = false };
+
+/// Botão de uma letra (a tecla mostrada é a própria letra).
+pub fn actCh(comptime ch: u8, label: []const u8) Act {
+    return .{ .k = &[1]u8{ch}, .label = label, .press = .{ .char = ch } };
+}
+pub fn actKey(code: c.SDL_Keycode, k: []const u8, label: []const u8) Act {
+    return .{ .k = k, .label = label, .press = .{ .code = code } };
+}
+pub const act_esc_close: Act = .{ .k = "Esc", .label = "fecha", .press = .{ .code = c.SDLK_ESCAPE } };
+pub const act_esc_back: Act = .{ .k = "Esc", .label = "volta", .press = .{ .code = c.SDLK_ESCAPE } };
+pub const act_esc_cancel: Act = .{ .k = "Esc", .label = "cancela", .press = .{ .code = c.SDLK_ESCAPE } };
+pub const act_enter_again: Act = .{ .k = "Enter", .label = "confirma", .press = .{ .code = c.SDLK_RETURN }, .danger = true };
+pub const act_nav: Act = .{ .k = "↑↓", .label = "escolhe" };
+
+const act_gap = 2;
+pub const ActPos = struct { x: i32, row: i32 };
+
+fn actWidth(a: Act) i32 {
+    return @intCast(width.strWidth(a.k) + 2 + (if (a.label.len > 0) width.strWidth(a.label) + 1 else 0));
+}
+
+/// Onde cada botão cai numa área de `w` colunas (linha e coluna, a partir de 0).
+/// Devolve quantas linhas foram usadas. `out` pode ser null (só medir).
+pub fn layoutActs(w: i32, acts: []const Act, out: ?[]ActPos) i32 {
+    var x: i32 = 0;
+    var row: i32 = 0;
+    for (acts, 0..) |a, i| {
+        const aw = actWidth(a);
+        if (x > 0 and x + aw > w) {
+            x = 0;
+            row += 1;
+        }
+        if (out) |o| o[i] = .{ .x = x, .row = row };
+        x += aw + act_gap;
+    }
+    return if (acts.len == 0) 0 else row + 1;
+}
+
+pub fn actRows(w: i32, acts: []const Act) i32 {
+    return layoutActs(w, acts, null);
+}
+
+/// Desenha os botões nas últimas linhas de `area` (de baixo para cima cabem
+/// `actRows`) e registra o clique de cada um. Devolve as linhas usadas.
+pub fn drawActs(app: *App, area: Rect, acts: []const Act) i32 {
+    return drawActsBg(app, area, acts, app.theme.get(.secondary_background));
+}
+
+/// Como `drawActs`, sobre um fundo `bg` (limpa as linhas que usa: numa janela
+/// estreita os botões sobem uma linha em vez de sumir).
+pub fn drawActsBg(app: *App, area: Rect, acts: []const Act, bg: Color) i32 {
+    const g = &app.grid;
+    const t = &app.theme;
+    var pos_buf: [40]ActPos = undefined;
+    const list = acts[0..@min(acts.len, pos_buf.len)];
+    const pos = pos_buf[0..list.len];
+    const rows = layoutActs(area.w, list, pos);
+    const y0 = area.y + area.h - rows;
+    g.fill(.{ .x = area.x, .y = y0, .w = area.w, .h = rows }, bg);
+    for (list, pos) |a, p| {
+        const x = area.x + p.x;
+        const y = y0 + p.row;
+        if (y < area.y) continue;
+        const clickable = a.press != null;
+        const kfg = if (a.danger) t.get(.background) else if (clickable) t.get(.foreground) else t.get(.tertiary_foreground);
+        const kbg: ?Color = if (a.danger) t.get(.@"error") else if (clickable) t.get(.block) else null;
+        var cx = x;
+        cx += g.text(cx, y, std.fmt.allocPrint(app.fa(), " {s} ", .{a.k}) catch a.k, .{ .fg = kfg, .bg = kbg, .style = .{ .bold = clickable } });
+        if (a.label.len > 0) cx += 1 + g.text(cx + 1, y, a.label, .{ .fg = if (a.danger) t.get(.@"error") else t.get(.tertiary_foreground), .bg = bg });
+        if (a.press) |pr| app.addHit(.{ .x = x, .y = y, .w = cx - x, .h = 1 }, .{ .key = pr });
+    }
+    return rows;
+}
+
+test "botões de ação quebram em linhas, sem cortar" {
+    const acts = [_]Act{ .{ .k = "Enter", .label = "abre" }, .{ .k = "n", .label = "novo" }, .{ .k = "Esc", .label = "fecha" } };
+    // " Enter " + " abre" = 12; " n " + " novo" = 8; " Esc " + " fecha" = 11
+    var pos: [3]ActPos = undefined;
+    try std.testing.expectEqual(@as(i32, 1), layoutActs(40, &acts, &pos));
+    try std.testing.expectEqual(@as(i32, 14), pos[1].x);
+    try std.testing.expectEqual(@as(i32, 2), layoutActs(24, &acts, &pos));
+    try std.testing.expectEqual(@as(i32, 1), pos[2].row);
+    try std.testing.expectEqual(@as(i32, 0), pos[2].x);
+    try std.testing.expectEqual(@as(i32, 3), layoutActs(5, &acts, &pos));
+    try std.testing.expectEqual(@as(i32, 0), actRows(40, &.{}));
+}
+
 pub fn overlayBox(app: *App, w: i32, h: i32, title: []const u8) Rect {
     const g = &app.grid;
     const t = &app.theme;
@@ -2282,7 +2373,7 @@ fn drawConfirm(app: *App) void {
     const lines = grid_mod.wrap(app.fa(), txt, 60) catch &.{};
     const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5, "confirmar");
     for (lines, 0..) |ln, i| _ = g.text(inner.x + 1, inner.y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.foreground), .max = inner.w - 2 });
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "[Enter/s] sim    [Esc/n] não", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+    _ = drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ actKey(c.SDLK_RETURN, "Enter / s", "sim"), actKey(c.SDLK_ESCAPE, "Esc / n", "não") });
 }
 
 fn drawPrompt(app: *App) void {
@@ -2295,7 +2386,7 @@ fn drawPrompt(app: *App) void {
         .bg = t.tuiColor(.input_bg),
         .placeholder_fg = t.get(.tertiary_foreground),
     });
-    _ = g.text(inner.x, inner.y + 2, "Enter confirma · Esc cancela · Ctrl+V cola", .{ .fg = t.get(.tertiary_foreground) });
+    _ = drawActs(app, .{ .x = inner.x, .y = inner.y + 2, .w = inner.w, .h = 1 }, &.{ actKey(c.SDLK_RETURN, "Enter", "confirma"), act_esc_cancel, .{ .k = "Ctrl+V", .label = "cola" } });
 }
 
 fn drawProfile(app: *App) void {
@@ -2409,7 +2500,8 @@ fn drawProfile(app: *App) void {
         }
     }
     const own = std.mem.eql(u8, uid, app.store.self_id);
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, if (own) "[Esc] fechar" else "[Enter] enviar DM    [Esc] fechar", .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+    const pacts = [_]Act{ actKey(c.SDLK_RETURN, "Enter", "enviar DM"), act_esc_close };
+    _ = drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, if (own) pacts[1..] else &pacts);
 }
 
 // ================================================================ Discover

@@ -498,7 +498,7 @@ fn drawList(app: *App) void {
     const csel = st.sel == n;
     selRow(app, inner, y, csel, n);
     _ = g.text(inner.x + 2, y, "+ Criar bot…", .{ .fg = if (csel) t.get(.foreground) else t.get(.accent), .style = .{ .bold = csel } });
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "↑↓ · Enter abre o bot · n cria · Esc fecha", .{ .fg = dim, .max = inner.w - 2 });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "abre o bot"), views.actCh('n', "cria um bot"), views.act_esc_close });
 }
 
 fn section(r: Row) ?[]const u8 {
@@ -525,8 +525,21 @@ fn drawDetail(app: *App) void {
     };
     const name = botName(x);
     const title = std.fmt.allocPrint(a, "bot · {s}", .{name[0..@min(name.len, 40)]}) catch "bot";
-    const inner = views.overlayBox(app, @min(96, b.w - 4), @min(b.h - 4, 27), title);
-    const compact = inner.h < 25; // sem espaço: tira as linhas em branco entre seções
+    const acts: []const views.Act = if (st.armed) &.{
+        .{ .k = "Enter", .label = "de novo: GERA UM TOKEN NOVO (o bot em execução cai)", .press = .{ .code = c.SDLK_RETURN }, .danger = true },
+        views.act_esc_cancel,
+    } else &.{
+        views.act_nav,                                                              views.actKey(c.SDLK_RETURN, "Enter", "edita/executa a linha"),
+        views.actCh('c', "copia o token"),                                          views.actCh('r', "mostra/esconde o token"),
+        views.actCh('l', "copia o convite"),                                        views.actCh('i', "copia o ID"),
+        views.actCh('a', "adiciona a servidor/grupo"),
+        views.actCh('p', "público/privado"),
+        .{ .k = "x", .label = "apaga", .press = .{ .char = 'x' }, .danger = true }, views.act_esc_back,
+    };
+    const box_w = @min(96, b.w - 4);
+    const act_rows = views.actRows(box_w - 6, acts);
+    const inner = views.overlayBox(app, box_w, @min(b.h - 4, 26 + act_rows), title);
+    const compact = inner.h < 24 + act_rows; // sem espaço: tira as linhas em branco entre seções
     const label_w = 24;
     var y = inner.y;
     for (all_rows, 0..) |r, i| {
@@ -539,7 +552,7 @@ fn drawDetail(app: *App) void {
             } else _ = g.text(inner.x + 1, y, sname, .{ .fg = if (r == .delete) t.get(.@"error") else t.get(.accent), .style = .{ .bold = true } });
             y += 1;
         }
-        if (y >= inner.y + inner.h - 1) break;
+        if (y >= inner.y + inner.h - act_rows) break;
         const sel = i == st.row;
         selRow(app, inner, y, sel, i);
         const lbl: []const u8 = switch (r) {
@@ -579,11 +592,7 @@ fn drawDetail(app: *App) void {
         _ = g.text(vx, y, val, .{ .fg = if (r == .token and st.reveal) t.get(.foreground) else if (r == .token or r == .reset_token or wide) dim else t.get(.foreground), .max = inner.x + inner.w - 1 - vx });
         y += 1;
     }
-    const hint: []const u8 = if (st.armed)
-        "Enter de novo GERA UM TOKEN NOVO (o bot em execução cai) · Esc cancela"
-    else
-        "↑↓ · Enter edita/executa · c copia o token · r mostra/esconde · Esc volta";
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, hint, .{ .fg = if (st.armed) t.get(.@"error") else dim, .max = inner.w - 2 });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - act_rows, .w = inner.w - 2, .h = act_rows }, acts);
 }
 
 fn firstLine(s: []const u8) []const u8 {
@@ -623,8 +632,11 @@ fn drawAdd(app: *App) void {
         if (tg.has) _ = g.textRight(inner.x + inner.w - 1, y, "já está", .{ .fg = dim, .style = .{ .italic = true } });
         y += 1;
     }
-    const hint: []const u8 = if (st.armed) "Enter de novo ADICIONA o bot · Esc cancela" else "↑↓ · Enter adiciona · Esc volta";
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, hint, .{ .fg = if (st.armed) t.get(.@"error") else dim, .max = inner.w - 2 });
+    const acts: []const views.Act = if (st.armed)
+        &.{ .{ .k = "Enter", .label = "de novo: ADICIONA o bot", .press = .{ .code = c.SDLK_RETURN }, .danger = true }, views.act_esc_cancel }
+    else
+        &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "adiciona"), views.act_esc_back };
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, acts);
 }
 
 test "validName segue a regra do backend" {

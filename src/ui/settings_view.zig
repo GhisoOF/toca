@@ -224,35 +224,60 @@ pub fn draw(app: *App) void {
     for (rows) |r| {
         if (section(r) != null) n_sections += 1;
     }
-    const h: i32 = @as(i32, @intCast(rows.len)) + n_sections * 2 + 4;
-    const inner = views.overlayBox(app, 72, h, "configurações");
+    const acts = [_]views.Act{ views.act_nav, views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", "muda"), views.actKey(c.SDLK_RETURN, "Enter", "muda/abre"), views.act_esc_close, .{ .k = "✓", .label = "salva sozinho no config.json" } };
+    const box_w: i32 = @min(76, g.bounds().w - 4);
+    const ar = views.actRows(box_w - 6, &acts);
+    // linhas do conteúdo: instância + cada linha + 2 por seção
+    const total: i32 = 1 + @as(i32, @intCast(rows.len)) + n_sections * 2;
+    const inner = views.overlayBox(app, box_w, @min(g.bounds().h - 2, total + 3 + ar), "configurações");
     const label_w = 28;
     const val_x = inner.x + 1 + label_w;
-    var y = inner.y;
+    const avail = inner.h - 1 - ar;
+    // janela baixa: rola para a linha escolhida ficar à vista (nada fica escondido)
+    var sel_line: i32 = 1;
+    for (rows[0..@min(st.sel + 1, rows.len)], 0..) |r, i| {
+        if (section(r) != null) sel_line += 2;
+        if (i < st.sel) sel_line += 1;
+    }
+    const skip: i32 = if (total <= avail) 0 else std.math.clamp(sel_line - avail + 2, 0, total - avail);
+    var line: i32 = 0;
+    const top = inner.y;
     // instância (só leitura: outra instância é outra conta)
-    _ = g.text(inner.x + 1, y, "Instância", .{ .fg = t.get(.tertiary_foreground) });
-    _ = g.text(val_x + 2, y, app.cur.instance, .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - val_x - 3 });
-    y += 1;
+    if (skip == 0) {
+        _ = g.text(inner.x + 1, top, "Instância", .{ .fg = t.get(.tertiary_foreground) });
+        _ = g.text(val_x + 2, top, app.cur.instance, .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - val_x - 3 });
+    }
+    line += 1;
     for (rows, 0..) |row, i| {
-        if (section(row)) |s| {
-            y += 1;
-            _ = g.text(inner.x + 1, y, s, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
-            y += 1;
+        if (section(row)) |sname| {
+            line += 1;
+            const sy = top + line - skip;
+            if (sy >= top and sy < top + avail) _ = g.text(inner.x + 1, sy, sname, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
+            line += 1;
         }
-        if (y >= inner.y + inner.h - 1) break;
+        const y = top + line - skip;
+        line += 1;
+        if (y < top or y >= top + avail) continue;
         const sel = i == st.sel;
         if (sel) g.fill(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, t.tuiColor(.selection_bg));
         if (sel) g.put(inner.x, y, width.firstCp(t.glyph(.selected)) orelse '>', t.get(.accent), null, .{});
-        _ = g.text(inner.x + 2, y, label(row), .{ .fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel }, .max = label_w - 1 });
+        // atalhos para outras telas usam a largura toda (nome inteiro, sem "…")
+        _ = g.text(inner.x + 2, y, label(row), .{ .fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel }, .max = if (isLink(row)) inner.w - 3 else label_w - 1 });
+        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .settings_row = @intCast(i) });
         if (!isLink(row)) {
             const fg = if (sel) t.get(.accent) else t.get(.foreground);
             var x = val_x;
+            // as setas da linha escolhida são clicáveis (voltar / avançar o valor)
+            if (sel) app.addHit(.{ .x = x, .y = y, .w = 2, .h = 1 }, .{ .key = .{ .code = c.SDLK_LEFT } });
             x += g.text(x, y, if (sel) "◂ " else "  ", .{ .fg = t.get(.accent) });
             x += g.text(x, y, value(app, a, row), .{ .fg = fg, .max = inner.x + inner.w - x - 3 });
-            if (sel) _ = g.text(x, y, " ▸", .{ .fg = t.get(.accent) });
+            if (sel) {
+                _ = g.text(x, y, " ▸", .{ .fg = t.get(.accent) });
+                app.addHit(.{ .x = x, .y = y, .w = 2, .h = 1 }, .{ .key = .{ .code = c.SDLK_RIGHT } });
+            }
         }
-        app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .settings_row = @intCast(i) });
-        y += 1;
     }
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "↑↓ escolher · ←→/Enter mudar · Esc fecha · salva no config.json", .{ .fg = t.get(.tertiary_foreground), .max = inner.w - 2 });
+    if (skip > 0) _ = g.textRight(inner.x + inner.w - 1, top, "▲ mais acima", .{ .fg = t.get(.tertiary_foreground) });
+    if (skip + avail < total) _ = g.textRight(inner.x + inner.w - 1, top + avail - 1, "▼ mais abaixo", .{ .fg = t.get(.tertiary_foreground) });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - ar, .w = inner.w - 2, .h = ar }, &acts);
 }
