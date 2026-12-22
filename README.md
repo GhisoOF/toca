@@ -42,10 +42,12 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   **canais** (criar texto/voz, renomear, descrição, apagar; **categorias** com `c`;
   `J`/`K` movem o canal ou a categoria da linha, gravando na hora; `g` num canal abre
   a lista de categorias e o põe direto na escolhida; um canal novo nasce na categoria
-  da linha selecionada; `p` numa **categoria** abre a configuração dela — regras por
-  cargo (começam pelas do primeiro canal), maduro e modo lento — e `A` (duas vezes)
-  **grava essa configuração em todos os canais da categoria**, só o que estiver
-  diferente; `m` marca como
+  da linha selecionada; `p` numa **categoria** abre a **configuração própria dela** —
+  regras por cargo, maduro e modo lento —, que começa vazia e fica guardada no toca
+  (`~/.config/toca/categorias.json`); `a` pergunta e **grava essa configuração em
+  todos os canais da categoria** (só o que estiver diferente; cargo sem regra na
+  categoria fica sem regra no canal), e um canal que entra na categoria (`g`, `J`/`K`
+  ou criado nela) a recebe sozinho; `m` marca como
   maduro, `t` modo lento; `p` abre as **regras do canal por cargo**, mostrando quem tem
   regra; `w` abre os **webhooks do canal** — `n` cria e já copia a URL, `c` copia a URL,
   Enter renomeia, `x` apaga; a URL nunca aparece na tela), **cargos** (criar, renomear, cor — inclusive gradiente —, destaque, apagar;

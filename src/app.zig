@@ -152,6 +152,8 @@ pub const ConfirmAction = union(enum) {
     delete_preset: usize,
     join_invite: []u8,
     add_bot: struct { bot: []u8, server: []u8 },
+    /// gravar a configuração da categoria aberta em todos os canais dela
+    category_apply: void,
     /// tema do Discover (índice na lista da aba Temas)
     install_theme: usize,
     /// tirar uma conta extra deste toca (slot em accounts.zig)
@@ -3317,6 +3319,14 @@ pub const App = struct {
                 self.worker.submit(j);
             },
             .install_theme => |i| self.installDiscoverTheme(i),
+            .category_apply => {
+                // volta para as configurações do servidor, que seguem abertas
+                self.freeConfirm();
+                self.overlay = .server_settings;
+                serversettings.applyCategory(self);
+                self.dirty = true;
+                return;
+            },
         }
         self.closeOverlay();
     }
@@ -3888,7 +3898,12 @@ pub const App = struct {
                 .editor => editor.onText(self, txt),
                 .confirm => {
                     if (std.mem.eql(u8, txt, "s") or std.mem.eql(u8, txt, "y")) self.runConfirm();
-                    if (std.mem.eql(u8, txt, "n")) self.closeOverlay();
+                    if (std.mem.eql(u8, txt, "n")) {
+                        if (self.confirm != null and self.confirm.? == .category_apply) {
+                            self.freeConfirm();
+                            self.overlay = .server_settings;
+                        } else self.closeOverlay();
+                    }
                 },
                 .help => self.closeOverlay(),
                 .user_menu => callview.onText(self, txt),
@@ -4087,6 +4102,12 @@ pub const App = struct {
         if (self.overlay == .audio and self.asettings.capturing) return audio_settings.onKey(self, key);
         // configurações do servidor: Esc sai das permissões / desarma antes de fechar
         if (key == c.SDLK_ESCAPE and self.overlay == .server_settings and serversettings.back(self)) return;
+        // "não" na confirmação de aplicar a categoria: volta para a tela dela
+        if (key == c.SDLK_ESCAPE and self.overlay == .confirm and self.confirm != null and self.confirm.? == .category_apply) {
+            self.freeConfirm();
+            self.overlay = .server_settings;
+            return;
+        }
         // Esc num prompt aberto pelas configurações do servidor volta para elas
         if (key == c.SDLK_ESCAPE and self.overlay == .prompt) if (self.prompt) |p| if (p == .server_field or p == .server_password) {
             self.overlay_input.wipe();
