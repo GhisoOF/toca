@@ -1357,6 +1357,7 @@ pub const App = struct {
             .bans_data => |d| serversettings.onBans(self, d.server, d.data),
             .invites_data => |d| serversettings.onInvites(self, d.server, d.data),
             .webhooks_data => |d| serversettings.onWebhooks(self, d.channel, d.list),
+            .channel_placed => |d| serversettings.onChannelPlaced(self, d.server, d.channel, d.category),
             .audit_data => |d| serversettings.onAudit(self, d.server, d.data, d.more, d.append),
             .webhook_url => |u| {
                 // segredo: vai só para a área de transferência (o evento zera a URL)

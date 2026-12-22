@@ -159,7 +159,7 @@ pub const AdminOp = enum { fetch_bans, fetch_invites, unban, revoke_invite };
 /// Gestão do servidor (aba Canais/Cargos/Emojis/Visão geral). `target`: id do
 /// canal/cargo/membro/emoji; `body`: JSON pronto; `path`: arquivo local (ícone, emoji).
 pub const SecretOp = enum { delete_server, transfer_owner };
-pub const ManageOp = enum { webhooks_fetch, webhook_create, webhook_copy, webhook_rename, webhook_delete, audit_fetch, edit_server, server_icon, server_banner, role_ranks, channel_perms_fetch, channel_perms_set, create_invite, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
+pub const ManageOp = enum { category_apply, webhooks_fetch, webhook_create, webhook_copy, webhook_rename, webhook_delete, audit_fetch, edit_server, server_icon, server_banner, role_ranks, channel_perms_fetch, channel_perms_set, create_invite, create_channel, edit_channel, delete_channel, create_role, edit_role, delete_role, role_perms, edit_member, fetch_emojis, create_emoji, rename_emoji, delete_emoji };
 
 /// Executa uma ação de gestão. Devolve o evento a postar (aviso ou lista de
 /// emojis) ou null (já avisou o erro).
@@ -270,8 +270,61 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
             return .{ .invites_data = .{ .server = try a.dupe(u8, sid), .data = list } };
         },
         .create_channel => blk: {
-            _ = api.call(a, .POST, p(&pb, "/servers/{s}/channels", .{sid}), body) catch |err| return self.manageFail("criar canal", err);
+            const v = api.call(a, .POST, p(&pb, "/servers/{s}/channels", .{sid}), body) catch |err| return self.manageFail("criar canal", err);
+            // `path`: categoria onde o canal novo deve entrar (a tela regrava a lista)
+            if (path.len > 0 and v == .object) if (v.object.get("_id")) |idv| if (idv == .string) {
+                self.notice("canal criado", "", false);
+                return .{ .channel_placed = .{ .server = try a.dupe(u8, sid), .channel = try a.dupe(u8, idv.string), .category = try a.dupe(u8, path) } };
+            };
             break :blk "canal criado";
+        },
+        .category_apply => {
+            // `target`: ids dos canais separados por vírgula; `body`: regras
+            // [{role, allow, deny}]; `path`: PATCH extra do canal (maduro, modo lento)
+            const Rule = struct { role: []const u8, allow: u64 = 0, deny: u64 = 0 };
+            const rules = std.json.parseFromSliceLeaky([]const Rule, a, body, .{ .ignore_unknown_fields = true }) catch return self.manageFail("configuração da categoria", error.BadJson);
+            var ok_n: u32 = 0;
+            var total: u32 = 0;
+            var writes: u32 = 0;
+            var why: []const u8 = "";
+            var it = std.mem.tokenizeScalar(u8, target, ',');
+            while (it.next()) |cid| {
+                total += 1;
+                var ub: [1024]u8 = undefined;
+                const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}", .{ api.base, cid }) catch continue;
+                // só grava o que está diferente (menos pedidos = menos limite de taxa)
+                const cur = self.retry(model.ChannelPerms, a, .GET, u, null) catch |err| {
+                    why = try a.dupe(u8, manageError(err));
+                    continue;
+                };
+                var failed = false;
+                for (rules) |r| {
+                    const now: model.Override = if (std.mem.eql(u8, r.role, "default"))
+                        cur.default_permissions orelse .{}
+                    else if (cur.role_permissions) |rp| (rp.map.get(r.role) orelse model.Override{}) else .{};
+                    if (now.a == r.allow and now.d == r.deny) continue;
+                    var ub2: [1024]u8 = undefined;
+                    const pu = std.fmt.bufPrint(&ub2, "{s}/channels/{s}/permissions/{s}", .{ api.base, cid, r.role }) catch continue;
+                    const pbody = try std.json.Stringify.valueAlloc(a, .{ .permissions = .{ .allow = r.allow, .deny = r.deny } }, .{});
+                    _ = self.retry(std.json.Value, a, .PUT, pu, pbody) catch |err| {
+                        why = try a.dupe(u8, manageError(err));
+                        failed = true;
+                        continue;
+                    };
+                    writes += 1;
+                }
+                if (path.len > 0) {
+                    _ = self.retry(std.json.Value, a, .PATCH, u, path) catch |err| {
+                        why = try a.dupe(u8, manageError(err));
+                        failed = true;
+                    };
+                }
+                if (!failed) ok_n += 1;
+            }
+            if (ok_n == total) {
+                self.notice(try std.fmt.allocPrint(a, "configuração aplicada a {d} canal(is) ({d} regra(s) gravada(s))", .{ total, writes }), "", false);
+            } else self.notice(try std.fmt.allocPrint(a, "configuração aplicada a {d} de {d} canais", .{ ok_n, total }), why, true);
+            return null;
         },
         .edit_channel => blk: {
             _ = api.call(a, .PATCH, p(&pb, "/channels/{s}", .{target}), body) catch |err| return self.manageFail("canal", err);
@@ -450,6 +503,20 @@ pub const Worker = struct {
         const url = std.fmt.allocPrint(e.alloc(), "{s}/webhooks/{s}/{s}", .{ self.api.base, id, token }) catch return e.destroy(self.gpa);
         e.kind = .{ .webhook_url = url };
         self.sink.post(e);
+    }
+
+    /// Chamada que insiste quando o servidor pede calma (muitas em sequência,
+    /// como aplicar uma configuração a vários canais).
+    fn retry(self: *Worker, comptime T: type, a: std.mem.Allocator, method: std.http.Method, full_url: []const u8, body: ?[]const u8) !T {
+        var tries: u8 = 0;
+        while (true) : (tries += 1) {
+            return self.api.json(T, a, method, full_url, body) catch |err| {
+                if (err != error.RateLimited or tries >= 4) return err;
+                const ts: std.c.timespec = .{ .sec = 4, .nsec = 0 };
+                _ = std.c.nanosleep(&ts, null);
+                continue;
+            };
+        }
     }
 
     fn botFail(self: *Worker, what: []const u8, err: anyerror) ?ev.Kind {

@@ -30,7 +30,7 @@ pub const Tab = enum(u8) { overview, channels, roles, members, emojis, invites, 
 const tab_count = 8;
 
 /// Campos editados por prompt (o alvo é o item escolhido na aba).
-pub const Field = enum { server_name, server_desc, server_icon, server_banner, server_delete, channel_new_text, channel_new_voice, channel_name, channel_desc, channel_slow, category_new, category_name, role_new, role_name, role_colour, emoji_path, emoji_name, filter, member_nick, invite_new, webhook_new, webhook_name };
+pub const Field = enum { server_name, server_desc, server_icon, server_banner, server_delete, channel_new_text, channel_new_voice, channel_name, channel_desc, channel_slow, category_new, category_name, role_new, role_name, role_colour, emoji_path, emoji_name, filter, member_nick, invite_new, webhook_new, webhook_name, cat_slow };
 
 /// Permissões (bits de crates/core/permissions, channel.rs). `chan`: também
 /// vale como regra de um canal.
@@ -107,7 +107,23 @@ pub const State = struct {
     chan_loading: bool = false,
     chan_arena: ?std.heap.ArenaAllocator = null,
     chan_default: model.Override = .{},
-    chan_roles: []const model.RolePerm = &.{},
+    chan_roles: []model.RolePerm = &.{},
+    /// "mover para a categoria…": lista de categorias para o canal `chan`
+    move_mode: bool = false,
+    move_sel: usize = 0,
+    /// configuração da categoria `cat`: as regras editadas aqui (a partir das
+    /// do primeiro canal) são gravadas em todos os canais dela ao aplicar
+    cat_mode: bool = false,
+    cat_buf: [32]u8 = undefined,
+    cat_len: u8 = 0,
+    cat_dirty: bool = false,
+    cat_nsfw: ?bool = null,
+    cat_slow: ?u32 = null,
+    /// Esc com a configuração da categoria alterada: o 2º Esc descarta
+    esc_armed: bool = false,
+    /// categoria onde o canal novo vai entrar
+    new_cat_buf: [32]u8 = undefined,
+    new_cat_len: u8 = 0,
     /// aba Canais → webhooks do canal `chan` (os tokens não ficam aqui)
     hook_mode: bool = false,
     hook_sel: usize = 0,
@@ -144,6 +160,9 @@ pub const State = struct {
     }
     pub fn chan(s: *const State) []const u8 {
         return s.chan_buf[0..s.chan_len];
+    }
+    pub fn cat(s: *const State) []const u8 {
+        return s.cat_buf[0..s.cat_len];
     }
     pub fn filter(s: *const State) []const u8 {
         return s.filter_buf[0..s.filter_len];
@@ -241,6 +260,9 @@ fn setTab(app: *App, tab: Tab) void {
     s.armed = false;
     s.perms_mode = false;
     s.chan_mode = false;
+    s.cat_mode = false;
+    s.move_mode = false;
+    s.esc_armed = false;
     s.hook_mode = false;
     s.dirty = false;
     s.follow_len = 0;
@@ -298,10 +320,102 @@ pub fn onChannelPerms(app: *App, channel: []const u8, default: model.Override, r
     s.chan_roles = &.{};
     s.hooks = &.{};
     s.chan_default = default;
-    const out = a.alloc(model.RolePerm, roles.len) catch return;
-    for (roles, 0..) |r, i| out[i] = .{ .id = a.dupe(u8, r.id) catch "", .a = r.a, .d = r.d };
+    // uma entrada por cargo do servidor (com ou sem regra): a configuração da
+    // categoria escreve nelas antes de aplicar
+    const sv = app.store.server(s.server()) orelse return;
+    const out = a.alloc(model.RolePerm, sv.roles.len) catch return;
+    for (sv.roles, 0..) |sr, i| {
+        out[i] = .{ .id = a.dupe(u8, sr.id) catch "" };
+        for (roles) |r| if (std.mem.eql(u8, r.id, sr.id)) {
+            out[i].a = r.a;
+            out[i].d = r.d;
+        };
+    }
     s.chan_roles = out;
     s.chan_loading = false;
+}
+
+/// Canal criado com uma categoria escolhida: entra no fim dela.
+pub fn onChannelPlaced(app: *App, server_id: []const u8, channel: []const u8, category: []const u8) void {
+    const s = &app.sset;
+    if (!std.mem.eql(u8, server_id, s.server())) return;
+    const a = app.fa();
+    const cats = catsDraft(app, a);
+    for (cats) |*ct| if (std.mem.eql(u8, ct.id, category)) {
+        ct.channels.append(a, a.dupe(u8, channel) catch return) catch return;
+        follow(s, channel);
+        saveCats(app, cats);
+        return;
+    };
+}
+
+/// Categoria (índice) em que o canal está; null = sem categoria.
+fn catOfChannel(app: *App, cid: []const u8) ?usize {
+    const sv = app.store.server(app.sset.server()) orelse return null;
+    for (sv.categories, 0..) |ct, ci| for (ct.channels) |x| if (std.mem.eql(u8, x, cid)) return ci;
+    return null;
+}
+
+/// Põe o canal `chan` na categoria da linha escolhida (0 = sem categoria).
+fn moveToCategory(app: *App) void {
+    const s = &app.sset;
+    const a = app.fa();
+    const cats = catsDraft(app, a);
+    const cid = a.dupe(u8, s.chan()) catch return;
+    for (cats) |*ct| {
+        var i: usize = 0;
+        while (i < ct.channels.items.len) {
+            if (std.mem.eql(u8, ct.channels.items[i], cid)) _ = ct.channels.orderedRemove(i) else i += 1;
+        }
+    }
+    if (s.move_sel > 0 and s.move_sel - 1 < cats.len) cats[s.move_sel - 1].channels.append(a, cid) catch return;
+    s.move_mode = false;
+    follow(s, cid);
+    saveCats(app, cats);
+}
+
+/// Canais (existentes) da categoria em configuração.
+fn catChannels(app: *App, a: std.mem.Allocator) []const []const u8 {
+    const sv = app.store.server(app.sset.server()) orelse return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (sv.categories) |ct| if (std.mem.eql(u8, ct.id, app.sset.cat())) {
+        for (ct.channels) |cid| if (app.store.channels.get(cid) != null) out.append(a, cid) catch break;
+    };
+    return out.items;
+}
+
+fn catTitle(app: *App) []const u8 {
+    const sv = app.store.server(app.sset.server()) orelse return "?";
+    for (sv.categories) |ct| if (std.mem.eql(u8, ct.id, app.sset.cat())) return ct.title;
+    return "?";
+}
+
+/// Grava a configuração da categoria em todos os canais dela (um job só).
+fn applyCategory(app: *App) void {
+    const s = &app.sset;
+    const a = app.fa();
+    const chans = catChannels(app, a);
+    if (chans.len == 0) return app.setNotice("a categoria não tem canais", .{}, true);
+    const Rule = struct { role: []const u8, allow: u64, deny: u64 };
+    var rules: std.ArrayList(Rule) = .empty;
+    rules.append(a, .{ .role = "default", .allow = s.chan_default.a, .deny = s.chan_default.d }) catch return;
+    // cargos iguais/acima do meu o servidor recusaria: ficam como estão
+    for (roleList(app, a)) |r| if (canEditRole(app, r)) {
+        const o = chanOverride(app, r.id);
+        rules.append(a, .{ .role = r.id, .allow = o.a, .deny = o.d }) catch return;
+    };
+    const body = std.json.Stringify.valueAlloc(a, rules.items, .{}) catch return;
+    const extra: []const u8 = if (s.cat_nsfw != null and s.cat_slow != null)
+        std.fmt.allocPrint(a, "{{\"nsfw\":{},\"slowmode\":{d}}}", .{ s.cat_nsfw.?, s.cat_slow.? }) catch return
+    else if (s.cat_nsfw) |n|
+        std.fmt.allocPrint(a, "{{\"nsfw\":{}}}", .{n}) catch return
+    else if (s.cat_slow) |n|
+        std.fmt.allocPrint(a, "{{\"slowmode\":{d}}}", .{n}) catch return
+    else
+        "";
+    manage(app, .category_apply, std.mem.join(a, ",", chans) catch return, body, extra);
+    app.setNotice("aplicando a configuração a {d} canal(is)…", .{chans.len}, false);
+    s.cat_dirty = false;
 }
 
 pub fn onWebhooks(app: *App, channel: []const u8, list: []const model.WebhookInfo) void {
@@ -641,7 +755,16 @@ fn savePerms(app: *App) void {
         J.valueAlloc(a, .{ .permissions = .{ .allow = s.draft_a, .deny = s.draft_d } }, .{}) catch return
     else
         J.valueAlloc(a, .{ .permissions = s.draft_a }, .{}) catch return;
-    if (s.chan_mode) manage(app, .channel_perms_set, s.chan(), body, cx.role_id) else manage(app, .role_perms, cx.role_id, body, "");
+    if (s.cat_mode) {
+        // categoria: a regra fica na configuração; só "aplicar" grava nos canais
+        if (std.mem.eql(u8, cx.role_id, "default")) {
+            s.chan_default = .{ .a = s.draft_a, .d = s.draft_d };
+        } else for (s.chan_roles) |*r| if (std.mem.eql(u8, r.id, cx.role_id)) {
+            r.a = s.draft_a;
+            r.d = s.draft_d;
+        };
+        s.cat_dirty = true;
+    } else if (s.chan_mode) manage(app, .channel_perms_set, s.chan(), body, cx.role_id) else manage(app, .role_perms, cx.role_id, body, "");
     s.dirty = false;
     s.armed = false;
     s.perms_mode = false;
@@ -761,6 +884,7 @@ fn rows(app: *App) usize {
     const s = &app.sset;
     if (s.perms_mode) return permRows(app).len;
     if (s.hook_mode) return s.hooks.len;
+    if (s.move_mode) return (if (app.store.server(s.server())) |sv| sv.categories.len else 0) + 1;
     if (s.chan_mode) return roleList(app, app.fa()).len + 1;
     return switch (s.tab) {
         .audit => auditRows(app, app.fa()).len,
@@ -855,7 +979,17 @@ pub fn onPrompt(app: *App, f: Field, txt: []const u8) void {
             if (!std.mem.eql(u8, txt, sv.name)) return app.setNotice("o nome não confere — nada foi apagado", .{}, true);
             askPassword(app, .delete_server, "APAGAR o servidor (sem volta): senha da conta ou código 2FA", .{});
         },
-        .channel_new_text, .channel_new_voice => if (txt.len > 0) manage(app, .create_channel, "", J.valueAlloc(a, .{ .type = if (f == .channel_new_voice) "Voice" else "Text", .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
+        .channel_new_text, .channel_new_voice => if (txt.len > 0) manage(app, .create_channel, "", J.valueAlloc(a, .{ .type = if (f == .channel_new_voice) "Voice" else "Text", .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, s.new_cat_buf[0..s.new_cat_len]),
+        .cat_slow => {
+            if (txt.len == 0) {
+                s.cat_slow = null;
+            } else {
+                const secs = std.fmt.parseInt(u32, txt, 10) catch return app.setNotice("modo lento: segundos entre mensagens (0 a 21600)", .{}, true);
+                if (secs > 21600) return app.setNotice("modo lento: no máximo 21600 segundos (6 h)", .{}, true);
+                s.cat_slow = secs;
+            }
+            s.cat_dirty = true;
+        },
         .channel_name => if (txt.len > 0) manage(app, .edit_channel, s.target(), J.valueAlloc(a, .{ .name = txt[0..@min(txt.len, 32)] }, .{}) catch return, ""),
         .channel_desc => manage(app, .edit_channel, s.target(), if (txt.len == 0) "{\"remove\":[\"Description\"]}" else J.valueAlloc(a, .{ .description = unescape(a, txt) }, .{}) catch return, ""),
         .channel_slow => {
@@ -1039,12 +1173,26 @@ pub fn draw(app: *App) void {
         var head_rows: i32 = 0;
         if (s.perms_mode) {
             const cx = permCtx(app);
-            const where = if (s.chan_mode) std.fmt.allocPrint(a, " no canal #{s}", .{chanName(app, s.chan())}) catch "" else "";
-            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Permissões de {s}{s}{s}", .{ cx.name, where, if (s.dirty) "  — não salvo" else "" }) catch "", .{ .fg = if (s.dirty) t.get(.warning) else t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
+            const where = if (s.cat_mode) std.fmt.allocPrint(a, " na categoria {s}", .{catTitle(app)}) catch "" else if (s.chan_mode) std.fmt.allocPrint(a, " no canal #{s}", .{chanName(app, s.chan())}) catch "" else "";
+            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Permissões de {s}{s}{s}", .{ cx.name, where, if (!s.dirty) "" else if (s.cat_mode) "  — não guardado" else "  — não salvo" }) catch "", .{ .fg = if (s.dirty) t.get(.warning) else t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
             head_rows = 1;
         } else if (s.hook_mode) {
             _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Webhooks do canal #{s}{s}", .{ chanName(app, s.chan()), if (s.chan_loading) "  (carregando…)" else "" }) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
             head_rows = 1;
+        } else if (s.move_mode) {
+            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Mover #{s} para…", .{chanName(app, s.chan())}) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
+            head_rows = 1;
+        } else if (s.cat_mode) {
+            const nch = catChannels(app, a).len;
+            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Configuração da categoria {s} — vale para os {d} canal(is) dela{s}", .{ catTitle(app), nch, if (s.chan_loading) "  (carregando…)" else if (s.cat_dirty) "  — não aplicada" else "" }) catch "", .{ .fg = if (s.cat_dirty) t.get(.warning) else t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
+            const yes_no = struct {
+                fn f(v: ?bool) []const u8 {
+                    return if (v) |b| (if (b) "marcar todos" else "desmarcar todos") else "não mexer";
+                }
+            }.f;
+            const slow = if (s.cat_slow) |secs| (std.fmt.allocPrint(a, "{d} s em todos", .{secs}) catch "") else "não mexer";
+            _ = g.text(inner.x, y + 1, std.fmt.allocPrint(a, "começa com as regras de #{s} · maduro: {s} · modo lento: {s}", .{ chanName(app, s.chan()), yes_no(s.cat_nsfw), slow }) catch "", .{ .fg = dim, .max = inner.w });
+            head_rows = 2;
         } else if (s.chan_mode) {
             _ = g.text(inner.x, y, std.fmt.allocPrint(a, "Regras do canal #{s} por cargo{s}", .{ chanName(app, s.chan()), if (s.chan_loading) "  (carregando…)" else "" }) catch "", .{ .fg = t.get(.accent), .style = .{ .bold = true }, .max = inner.w });
             head_rows = 1;
@@ -1078,7 +1226,7 @@ pub fn draw(app: *App) void {
                 else => "vazio",
             }, .{ .fg = dim, .style = .{ .italic = true } });
         }
-        const cur_sel = if (s.perms_mode) s.perm_sel else if (s.hook_mode) s.hook_sel else if (s.chan_mode) s.chan_sel else s.sel;
+        const cur_sel = if (s.perms_mode) s.perm_sel else if (s.hook_mode) s.hook_sel else if (s.move_mode) s.move_sel else if (s.chan_mode) s.chan_sel else s.sel;
         const vis: usize = @intCast(@max(1, body_h - 1 - head_rows));
         const first = if (cur_sel >= vis) cur_sel - vis + 1 else 0;
         var i = first;
@@ -1127,7 +1275,20 @@ fn actions(app: *App) []const views.Act {
         }
         add(&l, a, &.{ views.act_nav, key(c.SDLK_SPACE, "Espaço", if (permCtx(app).tri) "herda → permite → nega" else "liga/desliga") });
         if (permCtx(app).tri) add(&l, a, &.{ch('-', "nega")});
-        add(&l, a, &.{ ch('s', "salva"), views.act_esc_back });
+        add(&l, a, &.{ ch('s', if (s.cat_mode) "guarda (só grava ao aplicar)" else "salva"), views.act_esc_back });
+        return l.items;
+    }
+    if (s.cat_mode and s.chan_mode and !s.perms_mode) {
+        const n_ch = catChannels(app, a).len;
+        if (s.esc_armed) {
+            add(&l, a, &.{ .{ .k = "Esc", .label = "de novo: DESCARTA a configuração", .press = .{ .code = c.SDLK_ESCAPE }, .danger = true }, ch('A', "aplica") });
+            return l.items;
+        }
+        if (s.armed) {
+            add(&l, a, &.{ .{ .k = "A", .label = std.fmt.allocPrint(a, "de novo: GRAVA em {d} canal(is)", .{n_ch}) catch "de novo: GRAVA", .press = .{ .char = 'A' }, .danger = true }, views.act_esc_cancel });
+            return l.items;
+        }
+        add(&l, a, &.{ views.act_nav, key(enter, "Enter", "edita a regra desse cargo"), ch('m', "maduro"), ch('t', "modo lento"), .{ .k = "A", .label = std.fmt.allocPrint(a, "aplica a todos os {d} canais", .{n_ch}) catch "aplica", .press = .{ .char = 'A' } }, views.act_esc_back });
         return l.items;
     }
     if (s.armed) {
@@ -1138,6 +1299,10 @@ fn actions(app: *App) []const views.Act {
         else
             .{ .k = "x", .label = "de novo: APAGA", .press = .{ .char = 'x' }, .danger = true };
         add(&l, a, &.{ again, views.act_esc_cancel });
+        return l.items;
+    }
+    if (s.move_mode) {
+        add(&l, a, &.{ views.act_nav, key(enter, "Enter", "move o canal para a categoria escolhida"), views.act_esc_cancel });
         return l.items;
     }
     if (s.hook_mode) {
@@ -1162,7 +1327,8 @@ fn actions(app: *App) []const views.Act {
         .channels => {
             const can = perms.has(p, .manage_channel);
             if (can) add(&l, a, &.{ key(enter, "Enter", "renomeia"), ch('d', "descrição"), ch('K', "sobe"), ch('J', "desce") });
-            if (perms.has(p, .manage_permissions)) add(&l, a, &.{ch('p', "regras por cargo")});
+            if (can) add(&l, a, &.{ch('g', "move para uma categoria")});
+            if (perms.has(p, .manage_permissions)) add(&l, a, &.{ch('p', if (catAt(app, s.sel) != null) "configura a categoria (todos os canais dela)" else "regras por cargo")});
             if (perms.has(p, .manage_webhooks)) add(&l, a, &.{ch('w', "webhooks")});
             if (can) add(&l, a, &.{ ch('m', "maduro"), ch('t', "modo lento"), ch('n', "novo canal de texto"), ch('v', "novo canal de voz"), ch('c', "nova categoria"), ch('x', "apaga") });
         },
@@ -1274,6 +1440,14 @@ fn drawRow(app: *App, inner: Rect, sv: *model.StoredServer, i: usize, y: i32, se
         const h = s.hooks[i];
         _ = g.text(inner.x + 1, y, h.name, .{ .fg = fg, .bg = rbg, .style = st, .max = 40 });
         _ = g.textRight(inner.x + inner.w - 1, y, std.fmt.allocPrint(a, "criado por {s}", .{app.store.displayName(h.creator, sv._id)}) catch "", .{ .fg = dim, .bg = rbg, .max = 44 });
+        return;
+    }
+    if (s.move_mode) {
+        const here = catOfChannel(app, s.chan());
+        const is_cur = if (i == 0) here == null else (here != null and here.? == i - 1);
+        const name = if (i == 0) "(sem categoria)" else if (i - 1 < sv.categories.len) sv.categories[i - 1].title else return;
+        _ = g.text(inner.x + 1, y, name, .{ .fg = if (i == 0) dim else fg, .bg = rbg, .style = st, .max = inner.w - 20 });
+        if (is_cur) _ = g.textRight(inner.x + inner.w - 1, y, "está aqui", .{ .fg = t.get(.success), .bg = rbg });
         return;
     }
     if (s.chan_mode) {
@@ -1408,8 +1582,20 @@ pub fn back(app: *App) bool {
         s.hook_mode = false;
         return true;
     }
+    if (s.move_mode) {
+        s.move_mode = false;
+        return true;
+    }
     if (s.chan_mode) {
+        // configuração da categoria mexida e não aplicada: o 2º Esc descarta
+        if (s.cat_mode and s.cat_dirty and !s.esc_armed) {
+            s.esc_armed = true;
+            return true;
+        }
         s.chan_mode = false;
+        s.cat_mode = false;
+        s.cat_dirty = false;
+        s.esc_armed = false;
         return true;
     }
     if (s.filter_len > 0 or s.role_filter_len > 0) {
@@ -1453,7 +1639,22 @@ pub fn onKey(app: *App, key: c.SDL_Keycode) void {
         }
         return;
     }
+    if (s.move_mode) {
+        switch (key) {
+            c.SDLK_UP => s.move_sel -|= 1,
+            c.SDLK_DOWN => {
+                if (s.move_sel + 1 < n) s.move_sel += 1;
+            },
+            else => if (enter) moveToCategory(app),
+        }
+        return;
+    }
     if (s.chan_mode) {
+        // só a navegação desarma (a tecla A chega aqui antes de virar texto)
+        if (key == c.SDLK_UP or key == c.SDLK_DOWN) {
+            s.armed = false;
+            s.esc_armed = false;
+        }
         switch (key) {
             c.SDLK_UP => s.chan_sel -|= 1,
             c.SDLK_DOWN => {
@@ -1617,7 +1818,22 @@ pub fn onText(app: *App, txt: []const u8) void {
         }
         return;
     }
-    if (s.chan_mode or s.member() != null) return;
+    if (s.cat_mode and s.chan_mode) {
+        if (ch != 'A') s.armed = false;
+        s.esc_armed = false;
+        switch (ch) {
+            // maduro: não mexer → marcar todos → desmarcar todos
+            'm' => {
+                s.cat_nsfw = if (s.cat_nsfw) |v| (if (v) false else null) else true;
+                s.cat_dirty = true;
+            },
+            't' => ask(app, .cat_slow, "Modo lento de todos os canais da categoria (segundos; 0 desliga; vazio = não mexer)", ""),
+            'A' => if (!s.chan_loading and confirmed(s)) applyCategory(app),
+            else => {},
+        }
+        return;
+    }
+    if (s.move_mode or s.chan_mode or s.member() != null) return;
     const n = rows(app);
     const p = myPerms(app);
     switch (s.tab) {
@@ -1637,7 +1853,23 @@ pub fn onText(app: *App, txt: []const u8) void {
             const can = perms.has(p, .manage_channel);
             switch (ch) {
                 'J', 'K' => moveRow(app, ch == 'J'),
-                'p' => if (cid) |id| {
+                'p' => {
+                    // num canal: regras dele; numa categoria: configuração dela,
+                    // começando pelas regras do primeiro canal
+                    var cat_id: []const u8 = "";
+                    const id = cid orelse blk: {
+                        const ci = catAt(app, s.sel) orelse return;
+                        const sv = app.store.server(s.server()) orelse return;
+                        cat_id = sv.categories[ci].id;
+                        for (sv.categories[ci].channels) |x| if (app.store.channels.get(x) != null) break :blk x;
+                        return app.setNotice("a categoria está vazia — mova canais para ela primeiro (g no canal)", .{}, true);
+                    };
+                    if (!perms.has(p, .manage_permissions)) return app.setNotice("precisa de \"Gerenciar permissões\"", .{}, true);
+                    put(&s.cat_buf, &s.cat_len, cat_id);
+                    s.cat_mode = cat_id.len > 0;
+                    s.cat_dirty = false;
+                    s.cat_nsfw = null;
+                    s.cat_slow = null;
                     put(&s.chan_buf, &s.chan_len, id);
                     s.chan_mode = true;
                     s.chan_sel = 0;
@@ -1645,6 +1877,12 @@ pub fn onText(app: *App, txt: []const u8) void {
                     s.chan_default = .{};
                     s.chan_roles = &.{};
                     manage(app, .channel_perms_fetch, id, "", "");
+                },
+                'g' => if (cid) |id| {
+                    if (!can) return;
+                    put(&s.chan_buf, &s.chan_len, id);
+                    s.move_mode = true;
+                    s.move_sel = if (catOfChannel(app, id)) |ci| ci + 1 else 0;
                 },
                 'w' => if (cid) |id| {
                     if (!perms.has(p, .manage_webhooks)) return app.setNotice("precisa de \"Gerenciar webhooks\"", .{}, true);
@@ -1657,8 +1895,17 @@ pub fn onText(app: *App, txt: []const u8) void {
                     manage(app, .webhooks_fetch, id, "", "");
                 },
                 else => if (can) switch (ch) {
-                    'n' => ask(app, .channel_new_text, "Nome do novo canal de texto", ""),
-                    'v' => ask(app, .channel_new_voice, "Nome do novo canal de voz", ""),
+                    'n', 'v' => {
+                        // nasce na categoria da linha escolhida (ou na do canal escolhido)
+                        const sv = app.store.server(s.server()) orelse return;
+                        const ci = catAt(app, s.sel) orelse (if (cid) |id| catOfChannel(app, id) else null);
+                        s.new_cat_len = 0;
+                        if (ci) |k| put(&s.new_cat_buf, &s.new_cat_len, sv.categories[k].id);
+                        const where = if (ci) |k| sv.categories[k].title else "sem categoria";
+                        var tb: [96]u8 = undefined;
+                        const title = std.fmt.bufPrint(&tb, "Nome do novo canal de {s} (em: {s})", .{ if (ch == 'v') "voz" else "texto", where[0..@min(where.len, 32)] }) catch "Nome do novo canal";
+                        ask(app, if (ch == 'v') .channel_new_voice else .channel_new_text, title, "");
+                    },
                     'c' => ask(app, .category_new, "Nome da nova categoria", ""),
                     'd' => if (cid) |id| {
                         setTarget(s, id);
@@ -1757,6 +2004,10 @@ pub fn click(app: *App, i: usize) void {
     if (s.hook_mode) {
         s.hook_sel = i;
         s.armed = false;
+        return;
+    }
+    if (s.move_mode) {
+        s.move_sel = i;
         return;
     }
     if (s.chan_mode) {

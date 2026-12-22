@@ -40,7 +40,12 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   visão geral editável (`n` nome, `d` descrição, `i` ícone, `b` banner; o dono pode
   apagar o servidor com `X` — digita o nome e depois a senha da conta ou o código 2FA),
   **canais** (criar texto/voz, renomear, descrição, apagar; **categorias** com `c`;
-  `J`/`K` movem o canal ou a categoria da linha, gravando na hora; `m` marca como
+  `J`/`K` movem o canal ou a categoria da linha, gravando na hora; `g` num canal abre
+  a lista de categorias e o põe direto na escolhida; um canal novo nasce na categoria
+  da linha selecionada; `p` numa **categoria** abre a configuração dela — regras por
+  cargo (começam pelas do primeiro canal), maduro e modo lento — e `A` (duas vezes)
+  **grava essa configuração em todos os canais da categoria**, só o que estiver
+  diferente; `m` marca como
   maduro, `t` modo lento; `p` abre as **regras do canal por cargo**, mostrando quem tem
   regra; `w` abre os **webhooks do canal** — `n` cria e já copia a URL, `c` copia a URL,
   Enter renomeia, `x` apaga; a URL nunca aparece na tela), **cargos** (criar, renomear, cor — inclusive gradiente —, destaque, apagar;

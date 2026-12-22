@@ -116,6 +116,8 @@ pub const Kind = union(enum) {
     notify_open: []const u8,
     /// GET /servers/{id}/emojis (aba Emojis das configurações)
     emojis_data: struct { server: []const u8, list: []const model.Emoji },
+    /// canal recém-criado que deve entrar numa categoria (aba Canais)
+    channel_placed: struct { server: []const u8, channel: []const u8, category: []const u8 },
     /// webhooks de um canal (sem os tokens) e URL pronta para a área de
     /// transferência (segredo: zerada em `destroy`)
     webhooks_data: struct { channel: []const u8, list: []const model.WebhookInfo },
