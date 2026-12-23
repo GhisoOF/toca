@@ -1,5 +1,7 @@
 # toca
 
+**Português** · [English](README.en.md) · [Español](README.es.md)
+
 Cliente **nativo** do [Stoat](https://stoat.chat) para Linux: conversa, voz, câmera e
 transmissão de tela numa janela desenhada como uma grade de terminal.
 
@@ -8,7 +10,7 @@ botão mostra a tecla que faz a mesma coisa. A aparência é sua — cores, bord
 fonte e layout mudam **dentro** do app, com pré-visualização ao vivo. E o que vem da rede é
 tratado como hostil: mídia só é decodificada em processos isolados.
 
-São cerca de 34 mil linhas de Zig, num binário de 3,5 MB que usa uns 45 MB de RAM.
+A interface fala português, inglês e espanhol. São cerca de 36 mil linhas de Zig, num binário de 4 MB que usa uns 45 MB de RAM.
 
 ```
 ╭─ servidores ─╮╭─ Café com Código ─╮╭─ # geral ─────────── conversa geral ─╮╭─ membros ─╮
@@ -47,6 +49,7 @@ Cada evento carrega a própria memória; a thread principal copia o que interess
 | `src/store.zig` | cache do que veio do servidor; aplica os eventos |
 | `src/worker.zig`, `src/net/` | REST, WebSocket, eventos e tipos do protocolo |
 | `src/ui/` | grade, desenho, fonte, markdown e todas as telas |
+| `src/i18n.zig`, `src/i18n/` | idiomas: o texto em português é a chave da tradução |
 | `src/theme/` | cores, modelo de tema, presets, importar e exportar |
 | `src/voice/` | sinalização, áudio, vídeo e medidor de nível |
 | `src/media/` | cache e decodificação isolada de imagem e vídeo |
@@ -181,8 +184,7 @@ Cada evento carrega a própria memória; a thread principal copia o que interess
   sem aumentar telas menores. No Wayland pelo portal
   ScreenCast + PipeWire (o compositor mostra o seletor), no X11 com MIT-SHM. `Alt+T` de
   novo para; se o compositor parar de compartilhar, o toca percebe e avisa. A prévia do
-  que os outros veem abre sozinha na tela da call (ou "Ver a minha transmissão" no seu
-  cartão); X fecha só a prévia, a transmissão continua; `P` (ou o botão "Prévia") desliga
+  que os outros veem abre sozinha na tela da call; X fecha só a prévia, a transmissão continua; `P` (ou o botão "Prévia") desliga
   a prévia de vez (`"screen_preview": false` no `config.json`)
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
   outros participantes te veem falando
@@ -199,7 +201,7 @@ Cada evento carrega a própria memória; a thread principal copia o que interess
 - **editor embutido** (F2) com pré-visualização ao vivo, sliders H/S/L/A, desfazer
 - presets: salvar, renomear, apagar, importar (arquivo ou área de transferência) e
   exportar, no formato do toca ou no JSON de temas do Revite
-- 9 presets embutidos: Revite Dark/Light, Opencode, Tokyo Night,
+- 9 presets embutidos: Toca Dark/Light, Opencode, Tokyo Night,
   Catppuccin Mocha, Gruvbox, Nord, Arasaka, Phosphor
 - também pela linha de comando (bom para dotfiles):
   `toca --list-themes`, `--theme NOME`, `--import-theme ARQ`,
@@ -296,6 +298,13 @@ Opções de build:
 Na primeira execução aparece o login. A instância padrão é `https://stoat.chat/api`
 (mude o campo "Instância" para um Stoat self-hosted).
 
+### Idioma
+
+Português, inglês ou espanhol, em `F4` → Idioma (vale na hora). Em "automático" segue o
+sistema (`LC_ALL`, `LC_MESSAGES`, `LANG`); o que não for português nem espanhol fica em
+inglês. Os comandos de barra aceitam o nome nos três idiomas (`/buscar`, `/search`), e a
+busca de emoji também.
+
 ### Várias contas
 
 `Alt+A` (ou clique no seu nome na barra de status) abre a lista de contas. Até 4
@@ -317,7 +326,7 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `Ctrl+P` | paleta de comandos (status, densidade, logout…) |
 | `Alt+A` | contas: trocar, adicionar, abrir noutra janela |
 | `F2` / `Ctrl+T` | editor de temas |
-| `F1` / `?` | todos os atalhos |
+| `F1` / `?` | todos os atalhos (`↑↓` rola se não couber) |
 | `Alt+↑/↓`, `J`/`K` | canal anterior/próximo |
 | `Alt+Shift+↑/↓`, `[`/`]`, `Alt+1…9` | servidor anterior/próximo, n-ésimo (na ordem da coluna, contando os de dentro das pastas) |
 | `Alt+0..9` | DMs / servidor N |
@@ -379,6 +388,7 @@ Arquivos:
 
 ```json
 {
+  "language": "auto",
   "instance": "https://stoat.chat/api",
   "ca_file": null,
   "renderer": "software",
@@ -401,6 +411,8 @@ Arquivos:
   "discover_url": "https://stt.gg"
 }
 ```
+
+`language`: `"auto"`, `"pt"`, `"en"` ou `"es"`.
 
 `cedilha`: a tecla morta `'` + `c` escreve "ç" (fora de locale `pt_*` o X entregaria
 "ć"); `false` deixa como o sistema manda.
@@ -528,6 +540,7 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   renomear/apagar webhook só funciona em instâncias com
   webhooks ativados
 - CSS personalizado em temas importados é ignorado (não existe CSS numa grade)
+- o log (`toca.log`) e os comentários do código estão só em português
 
 ## Licença
 
