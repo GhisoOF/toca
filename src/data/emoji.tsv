@@ -1,6 +1,6 @@
 # Nomes curtos de emoji (:nome:) do cliente oficial do Stoat.
 # Origem: stoatchat/for-web packages/client/components/ui/emojiMapping.json
-# (AGPL-3.0, mesma licença do toca), commit 2943bdc. Formato: emoji<TAB>nome[ nome…]
+# (AGPL-3.0, ver LICENSES/; o resto do toca é WTFPL), commit 2943bdc. Formato: emoji<TAB>nome[ nome…]
 😀	smile
 😃	smile-with-big-eyes
 😄	grin

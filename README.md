@@ -500,7 +500,10 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
 
 ## Licença
 
-AGPL-3.0, igual ao resto do ecossistema Stoat.
+[WTFPL 2](LICENSE): faça o que quiser.
 
-A tabela de nomes de emoji (`src/data/emoji.tsv`) vem do `emojiMapping.json` do cliente
-oficial ([stoatchat/for-web](https://github.com/stoatchat/for-web), AGPL-3.0).
+**Exceção:** a tabela de nomes de emoji (`src/data/emoji.tsv`) não é do toca — foi gerada do
+`emojiMapping.json` do cliente oficial
+([stoatchat/for-web](https://github.com/stoatchat/for-web)) e continua em
+[AGPL-3.0](LICENSES/AGPL-3.0.txt). Ela é embutida no executável, então quem distribuir o
+binário do toca precisa cumprir a AGPL; trocando a tabela, sobra só a WTFPL.

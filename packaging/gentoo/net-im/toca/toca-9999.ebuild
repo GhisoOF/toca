@@ -1,5 +1,5 @@
 # Copyright 2026
-# Distributed under the terms of the GNU Affero General Public License v3
+# Distributed under the terms of the WTFPL v2
 
 EAPI=8
 
@@ -16,7 +16,8 @@ else
 	KEYWORDS="~amd64"
 fi
 
-LICENSE="AGPL-3"
+# AGPL-3: src/data/emoji.tsv, embutido no binário
+LICENSE="WTFPL-2 AGPL-3"
 SLOT="0"
 IUSE="+voice"
 
