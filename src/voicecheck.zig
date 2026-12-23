@@ -6,6 +6,7 @@
 //! publicação do microfone, se o servidor está recebendo o seu áudio (ele
 //! te marca como "falando") e se chega áudio dos outros participantes.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const Io = std.Io;
 const paths = @import("util/paths.zig");
 const config = @import("config.zig");
@@ -29,7 +30,9 @@ fn sleepMs(ms: u64) void {
 }
 
 fn die(comptime fmt: []const u8, args: anytype) noreturn {
-    std.debug.print("toca: " ++ fmt ++ "\n", args);
+    std.debug.print("toca: ", .{});
+    i18n.debugPrint(fmt, args);
+    std.debug.print("\n", .{});
     std.process.exit(1);
 }
 
@@ -62,10 +65,10 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
     if (loaded.cfg.ca_file) |ca| api.addCaFile(ca) catch {};
     api.token = stored.session.token;
 
-    std.debug.print("· instância: {s}\n", .{loaded.cfg.instance});
+    i18n.debugPrint("· instância: {s}\n", .{loaded.cfg.instance});
     const rc = api.rootConfig(a) catch |e| die("não consegui ler a configuração da instância: {s}", .{@errorName(e)});
     if (!rc.features.livekit.enabled or rc.features.livekit.nodes.len == 0) die("esta instância não tem voz habilitada", .{});
-    std.debug.print("· nós de voz: ", .{});
+    i18n.debugPrint("· nós de voz: ", .{});
     for (rc.features.livekit.nodes) |n| std.debug.print("{s} ", .{n.name});
     std.debug.print("\n", .{});
 
@@ -112,12 +115,12 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
 
     if (target == null) {
         if (chans.items.len == 0) {
-            std.debug.print("nenhum canal de voz nos seus servidores\n", .{});
+            i18n.debugPrint("nenhum canal de voz nos seus servidores\n", .{});
             return;
         }
-        std.debug.print("\ncanais de voz:\n", .{});
+        i18n.debugPrint("\ncanais de voz:\n", .{});
         for (chans.items) |ch| std.debug.print("  {s}  {s} / {s}\n", .{ ch.id, ch.server, ch.name });
-        std.debug.print("\nuso: toca --voice-check <id ou nome> [--mic]\n", .{});
+        i18n.debugPrint("\nuso: toca --voice-check <id ou nome> [--mic]\n", .{});
         return;
     }
     var chosen: ?VoiceChan = null;
@@ -126,17 +129,17 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
     }
     const ch = chosen orelse die("canal de voz não encontrado: {s} (rode sem argumento para listar)", .{target.?});
 
-    std.debug.print("· entrando em \"{s} / {s}\"\n", .{ ch.server, ch.name });
+    i18n.debugPrint("· entrando em \"{s} / {s}\"\n", .{ ch.server, ch.name });
     if (use_mic) {
-        std.debug.print("  (usando o seu microfone — fale algo durante o teste)\n", .{});
+        i18n.debugPrint("  (usando o seu microfone — fale algo durante o teste)\n", .{});
     } else {
-        std.debug.print("  (sem --mic: o toca envia um tom de 440 Hz por até 25 s — quem estiver no canal vai ouvir)\n", .{});
+        i18n.debugPrint("  (sem --mic: o toca envia um tom de 440 Hz por até 25 s — quem estiver no canal vai ouvir)\n", .{});
     }
     const node = @import("voice/nodes.zig").pickFastest(io, rc.features.livekit.nodes).?;
-    std.debug.print("· nó escolhido: {s}\n", .{node});
+    i18n.debugPrint("· nó escolhido: {s}\n", .{node});
     const vt = api.joinCall(a, ch.id, node) catch |e|
         die("join_call falhou: {s} ({s})", .{ @errorName(e), api_mod.Client.lastError() });
-    std.debug.print("  ✓ token de voz recebido do Stoat ({s})\n", .{vt.url});
+    i18n.debugPrint("  ✓ token de voz recebido do Stoat ({s})\n", .{vt.url});
 
     // TOCA_RTC_LOG=1: log da própria libdatachannel (ICE, DTLS, SRTP) no stderr
     if (env.get("TOCA_RTC_LOG") != null) @import("c").rtcInitLogger(@import("c").RTC_LOG_DEBUG, null);
@@ -173,23 +176,23 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
                     switch (st.state) {
                         .connected => if (!ok_conn) {
                             ok_conn = true;
-                            std.debug.print("  ✓ mídia conectada (ICE + DTLS-SRTP) em {d} ms\n", .{sys.monoMs() - start});
+                            i18n.debugPrint("  ✓ mídia conectada (ICE + DTLS-SRTP) em {d} ms\n", .{sys.monoMs() - start});
                         },
                         .connecting => if (st.info.len > 0) std.debug.print("  · {s}\n", .{st.info}),
                         .failed => std.debug.print("  ✗ {s}\n", .{st.info}),
                     }
                 },
                 .voice_video => |vv| for (vv.tracks) |t| {
-                    std.debug.print("  · {s} tem vídeo: {s} {s} {d}×{d}{s}\n", .{ vv.identity, t.sid, if (t.source == .screen) "tela" else "câmera", t.width, t.height, if (t.vp8) "" else " (codec sem suporte, não dá para assistir)" });
+                    i18n.debugPrint("  · {s} tem vídeo: {s} {s} {d}×{d}{s}\n", .{ vv.identity, t.sid, if (t.source == .screen) i18n.tr("tela") else i18n.tr("câmera"), t.width, t.height, if (t.vp8) "" else i18n.tr(" (codec sem suporte, não dá para assistir)") });
                     if (want_watch and watch_len == 0 and t.vp8 and t.sid.len <= watch_sid.len) {
                         sess.watch(t.sid, t.width, t.height) catch |err| {
-                            std.debug.print("  ✗ não consegui assistir: {s}\n", .{@errorName(err)});
+                            i18n.debugPrint("  ✗ não consegui assistir: {s}\n", .{@errorName(err)});
                             continue;
                         };
                         @memcpy(watch_sid[0..t.sid.len], t.sid);
                         watch_len = t.sid.len;
                         watch_start = sys.monoMs();
-                        std.debug.print("  · assistindo {s}…\n", .{t.sid});
+                        i18n.debugPrint("  · assistindo {s}…\n", .{t.sid});
                     }
                 },
                 .video_frame => if (watch_len > 0) if (sess.stream(watch_sid[0..watch_len])) |st| st.ack(),
@@ -197,11 +200,11 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
                     if (std.mem.eql(u8, sp.identity, self_id)) {
                         if (sp.speaking and !ok_heard) {
                             ok_heard = true;
-                            std.debug.print("  ✓ o servidor está recebendo o seu áudio (te marcou como falando)\n", .{});
+                            i18n.debugPrint("  ✓ o servidor está recebendo o seu áudio (te marcou como falando)\n", .{});
                         }
                     } else if (sp.speaking and !others) {
                         others = true;
-                        std.debug.print("  · outra pessoa está falando no canal\n", .{});
+                        i18n.debugPrint("  · outra pessoa está falando no canal\n", .{});
                     }
                 },
                 else => {},
@@ -209,11 +212,11 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
         }
         if (!ok_pub and sess.published.load(.acquire)) {
             ok_pub = true;
-            std.debug.print("  ✓ microfone publicado no LiveKit\n", .{});
+            i18n.debugPrint("  ✓ microfone publicado no LiveKit\n", .{});
         }
         if (!ok_rx and sess.outLevel() > 0.01) {
             ok_rx = true;
-            std.debug.print("  ✓ chegando áudio dos outros participantes\n", .{});
+            i18n.debugPrint("  ✓ chegando áudio dos outros participantes\n", .{});
         }
         if (watch_len > 0) if (sess.stream(watch_sid[0..watch_len])) |st| {
             const now = sys.monoMs();
@@ -224,7 +227,7 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
                 const pw = pic.w;
                 const ph = pic.h;
                 st.unlockPicture();
-                std.debug.print("  · vídeo: {d} recebidos, {d} decodificados, {d} prontos, {d} descartados, {d} erros, {d} PLI; {d}×{d}\n", .{ v.received, v.decoded, v.shown, v.dropped, v.errors, v.keyframes_asked, pw, ph });
+                i18n.debugPrint("  · vídeo: {d} recebidos, {d} decodificados, {d} prontos, {d} descartados, {d} erros, {d} PLI; {d}×{d}\n", .{ v.received, v.decoded, v.shown, v.dropped, v.errors, v.keyframes_asked, pw, ph });
             }
             if (now - watch_start > 15_000) break;
         };
@@ -238,38 +241,38 @@ pub fn run(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, 
         sleepMs(50);
     }
 
-    std.debug.print("\nestatísticas: {d} quadros Opus enviados, {d} quadros recebidos em {d} trilha(s); pico do microfone {d:.3}\n", .{
+    i18n.debugPrint("\nestatísticas: {d} quadros Opus enviados, {d} quadros recebidos em {d} trilha(s); pico do microfone {d:.3}\n", .{
         sess.tx_frames.load(.monotonic), sess.rx_frames.load(.monotonic), sess.rx_tracks.load(.monotonic), mic_peak,
     });
     const ext = sess.level_ext_id.load(.acquire);
     if (ext == 0) {
-        std.debug.print("  ! o servidor não aceitou a extensão de nível de áudio — ninguém vai te ver falando\n", .{});
+        i18n.debugPrint("  ! o servidor não aceitou a extensão de nível de áudio — ninguém vai te ver falando\n", .{});
     } else {
-        std.debug.print("  · nível de áudio no RTP (extmap {d}) aceito pelo servidor\n", .{ext});
+        i18n.debugPrint("  · nível de áudio no RTP (extmap {d}) aceito pelo servidor\n", .{ext});
     }
-    if (sess.qualityText()) |qt| std.debug.print("  · qualidade da sua conexão segundo o servidor: {s}\n", .{qt});
+    if (sess.qualityText()) |qt| i18n.debugPrint("  · qualidade da sua conexão segundo o servidor: {s}\n", .{qt});
     if (!ok_heard and mic_peak < 0.03 and use_mic)
-        std.debug.print("  ! o microfone captou pouco som (pico {d:.3}) — fale mais perto, aumente o ganho (mic_gain) ou confira o dispositivo padrão\n", .{mic_peak});
-    std.debug.print("\nresultado:\n", .{});
+        i18n.debugPrint("  ! o microfone captou pouco som (pico {d:.3}) — fale mais perto, aumente o ganho (mic_gain) ou confira o dispositivo padrão\n", .{mic_peak});
+    i18n.debugPrint("\nresultado:\n", .{});
     const mark = struct {
         fn m(b: bool) []const u8 {
             return if (b) "✓" else "✗";
         }
     }.m;
     if (want_watch and !use_mic) {
-        std.debug.print("  {s} conexão de mídia\n  {s} publicação do microfone (mudo no --watch)\n", .{ mark(ok_conn), mark(ok_pub) });
-    } else std.debug.print("  {s} conexão de mídia\n  {s} publicação do microfone\n  {s} servidor recebendo seu áudio\n", .{ mark(ok_conn), mark(ok_pub), mark(ok_heard) });
+        i18n.debugPrint("  {s} conexão de mídia\n  {s} publicação do microfone (mudo no --watch)\n", .{ mark(ok_conn), mark(ok_pub) });
+    } else i18n.debugPrint("  {s} conexão de mídia\n  {s} publicação do microfone\n  {s} servidor recebendo seu áudio\n", .{ mark(ok_conn), mark(ok_pub), mark(ok_heard) });
     if (ok_rx) {
-        std.debug.print("  ✓ recebendo áudio\n", .{});
+        i18n.debugPrint("  ✓ recebendo áudio\n", .{});
     } else {
-        std.debug.print("  – recepção não verificada (ninguém falou no canal; peça para alguém falar, ou entre pelo celular)\n", .{});
+        i18n.debugPrint("  – recepção não verificada (ninguém falou no canal; peça para alguém falar, ou entre pelo celular)\n", .{});
     }
     if (want_watch) {
         if (watch_len == 0) {
-            std.debug.print("  – vídeo não verificado (ninguém transmitiu a tela em 60 s)\n", .{});
+            i18n.debugPrint("  – vídeo não verificado (ninguém transmitiu a tela em 60 s)\n", .{});
         } else if (sess.stream(watch_sid[0..watch_len])) |st| {
             const v = st.stats();
-            std.debug.print("  {s} vídeo: {d} quadros prontos para mostrar ({d} recebidos, {d} erros)\n", .{ mark(v.shown > 0), v.shown, v.received, v.errors });
+            i18n.debugPrint("  {s} vídeo: {d} quadros prontos para mostrar ({d} recebidos, {d} erros)\n", .{ mark(v.shown > 0), v.shown, v.received, v.errors });
         }
     }
     if (!(ok_conn and ok_pub and (ok_heard or (want_watch and !use_mic)))) {

@@ -1,16 +1,14 @@
 //! Meus bots (/bots): os bots dos quais eu sou dono. Lista → ficha do bot
 //! (perfil, visibilidade, token, convite) → adicionar a um servidor/grupo.
 //!
-//! O que veio de cada cliente: ficha com token mascarado e "revelar/copiar/
-//! regenerar" (Revite); perfil do bot editado com a sessão do dono em
-//! `PATCH /users/{bot}` (for-web); lista de destinos só com servidores onde
-//! posso gerenciar, com o aviso de que o bot entra sem permissões (Revite,
-//! for-web) — e aqui o erro do servidor aparece, o que nenhum dos dois faz;
-//! apagar pede a senha da conta (mustela).
+//! O perfil do bot é editado com a sessão do dono (`PATCH /users/{bot}`). A
+//! lista de destinos só tem servidores onde posso gerenciar e avisa que o bot
+//! entra sem permissões. Apagar pede a senha da conta.
 //!
 //! O token é segredo: vive só no arena do evento (zerado em `Event.destroy`),
 //! nunca vai para aviso nem log, e só aparece na tela se a pessoa pedir.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const ev = @import("../events.zig");
@@ -165,19 +163,19 @@ fn targets(app: *App, bot_id: []const u8) []Target {
         for (ch.recipients orelse &.{}) |r| if (std.mem.eql(u8, r, bot_id)) {
             has = true;
         };
-        out.append(a, .{ .id = ch._id, .name = ch.name orelse "grupo", .group = true, .has = has }) catch break;
+        out.append(a, .{ .id = ch._id, .name = ch.name orelse i18n.tr("grupo"), .group = true, .has = has }) catch break;
     }
     return out.items;
 }
 
-fn copy(app: *App, s: []const u8, comptime what: []const u8) void {
+fn copy(app: *App, s: []const u8, what: []const u8) void {
     var zb: [2200]u8 = undefined;
     if (s.len == 0 or s.len >= zb.len) return;
     @memcpy(zb[0..s.len], s);
     zb[s.len] = 0;
     _ = c.SDL_SetClipboardText(@ptrCast(&zb));
     std.crypto.secureZero(u8, zb[0..s.len]);
-    app.setNotice(what ++ " na área de transferência", .{}, false);
+    app.setNotice("{s}{s}", .{ what, i18n.tr(" na área de transferência") }, false);
 }
 
 fn inviteLink(app: *App, id: []const u8) []const u8 {
@@ -192,15 +190,15 @@ fn activate(app: *App, r: Row) void {
     const armed = st.armed;
     st.armed = false;
     switch (r) {
-        .username => app.openPrompt(.{ .bot_field = .username }, "Nome de usuário do bot (2 a 32: letras, números, _ . -)", if (x.user) |u| u.username else ""),
-        .display_name => app.openPrompt(.{ .bot_field = .display_name }, "Nome de exibição (2 a 32; vazio volta ao nome de usuário)", if (x.user) |u| u.display_name orelse "" else ""),
-        .bio => app.openPrompt(.{ .bot_field = .bio }, "Bio do bot (até 2000; \\n quebra linha; vazio apaga)", st.bio orelse ""),
-        .avatar => app.openPrompt(.{ .bot_field = .avatar }, "Avatar do bot (caminho da imagem; até 4 MB)", "~/"),
+        .username => app.openPrompt(.{ .bot_field = .username }, i18n.tr("Nome de usuário do bot (2 a 32: letras, números, _ . -)"), if (x.user) |u| u.username else ""),
+        .display_name => app.openPrompt(.{ .bot_field = .display_name }, i18n.tr("Nome de exibição (2 a 32; vazio volta ao nome de usuário)"), if (x.user) |u| u.display_name orelse "" else ""),
+        .bio => app.openPrompt(.{ .bot_field = .bio }, i18n.tr("Bio do bot (até 2000; \\n quebra linha; vazio apaga)"), st.bio orelse ""),
+        .avatar => app.openPrompt(.{ .bot_field = .avatar }, i18n.tr("Avatar do bot (caminho da imagem; até 4 MB)"), "~/"),
         .remove_avatar => submit(app, .edit_user, x.bot._id, "{\"remove\":[\"Avatar\"]}", ""),
         .public => submit(app, .edit, x.bot._id, if (x.bot.public) "{\"public\":false}" else "{\"public\":true}", ""),
         .analytics => submit(app, .edit, x.bot._id, if (x.bot.analytics) "{\"analytics\":false}" else "{\"analytics\":true}", ""),
-        .interactions => app.openPrompt(.{ .bot_field = .interactions }, "URL de interações (https://…; vazio tira)", x.bot.interactions_url orelse ""),
-        .token => copy(app, x.bot.token, "token copiado"),
+        .interactions => app.openPrompt(.{ .bot_field = .interactions }, i18n.tr("URL de interações (https://…; vazio tira)"), x.bot.interactions_url orelse ""),
+        .token => copy(app, x.bot.token, i18n.tr("token copiado")),
         .reset_token => {
             if (!armed) {
                 st.armed = true;
@@ -209,8 +207,8 @@ fn activate(app: *App, r: Row) void {
             st.reveal = false;
             submit(app, .edit, x.bot._id, "{\"remove\":[\"Token\"]}", "");
         },
-        .invite_link => copy(app, inviteLink(app, x.bot._id), "link de convite copiado"),
-        .copy_id => copy(app, x.bot._id, "ID copiado"),
+        .invite_link => copy(app, inviteLink(app, x.bot._id), i18n.tr("link de convite copiado")),
+        .copy_id => copy(app, x.bot._id, i18n.tr("ID copiado")),
         .add => {
             st.mode = .add;
             st.add_sel = 0;
@@ -218,7 +216,7 @@ fn activate(app: *App, r: Row) void {
         .delete => {
             var tb: [120]u8 = undefined;
             const name = botName(x);
-            const title = std.fmt.bufPrint(&tb, "APAGAR \"{s}\" (sem volta): senha da conta ou código 2FA", .{name[0..@min(name.len, 32)]}) catch "APAGAR o bot: senha da conta ou código 2FA";
+            const title = i18n.bufPrint(&tb, "APAGAR \"{s}\" (sem volta): senha da conta ou código 2FA", .{name[0..@min(name.len, 32)]}) catch i18n.tr("APAGAR o bot: senha da conta ou código 2FA");
             app.openPrompt(.bot_password, title, "");
             app.overlay_input.mask = true;
         },
@@ -380,7 +378,7 @@ pub fn onKey(app: *App, key: c.SDL_Keycode) void {
 
 fn create(app: *App) void {
     if (app.bot_limit > 0 and app.bots.bots.len >= app.bot_limit) return app.setNotice("limite de {d} bots por conta nesta instância", .{app.bot_limit}, true);
-    app.openPrompt(.{ .bot_field = .create }, "Nome de usuário do novo bot (2 a 32: letras, números, _ . -)", "");
+    app.openPrompt(.{ .bot_field = .create }, i18n.tr("Nome de usuário do novo bot (2 a 32: letras, números, _ . -)"), "");
 }
 
 fn selectRow(app: *App, r: Row) void {
@@ -466,14 +464,14 @@ fn drawList(app: *App) void {
     const b = g.bounds();
     const dim = t.get(.tertiary_foreground);
     const n = st.bots.len;
-    const inner = views.overlayBox(app, @min(84, b.w - 4), @min(b.h - 4, @as(i32, @intCast(n)) + 9), "meus bots");
+    const inner = views.overlayBox(app, @min(84, b.w - 4), @min(b.h - 4, @as(i32, @intCast(n)) + 9), i18n.tr("meus bots"));
     var y = inner.y;
     const head = if (app.bot_limit > 0)
-        std.fmt.allocPrint(a, "{d} de {d} bots", .{ n, app.bot_limit }) catch ""
+        i18n.allocPrint(a, "{d} de {d} bots", .{ n, app.bot_limit }) catch ""
     else
-        std.fmt.allocPrint(a, "{d} bot(s)", .{n}) catch "";
-    _ = g.text(inner.x + 1, y, if (st.loading and st.data == null) "carregando…" else if (st.failed) "não deu para buscar os bots" else head, .{ .fg = if (st.failed) t.get(.@"error") else t.get(.accent), .style = .{ .bold = true } });
-    if (st.loading and st.data != null) _ = g.textRight(inner.x + inner.w - 1, y, "atualizando…", .{ .fg = dim, .style = .{ .italic = true } });
+        i18n.allocPrint(a, "{d} bot(s)", .{n}) catch "";
+    _ = g.text(inner.x + 1, y, if (st.loading and st.data == null) i18n.tr("carregando…") else if (st.failed) i18n.tr("não deu para buscar os bots") else head, .{ .fg = if (st.failed) t.get(.@"error") else t.get(.accent), .style = .{ .bold = true } });
+    if (st.loading and st.data != null) _ = g.textRight(inner.x + inner.w - 1, y, i18n.tr("atualizando…"), .{ .fg = dim, .style = .{ .italic = true } });
     y += 2;
     const vis: usize = @intCast(@max(1, inner.h - 6));
     const first = if (st.sel < n and st.sel >= vis) st.sel - vis + 1 else if (n > vis and st.sel == n) n - vis else 0;
@@ -487,27 +485,27 @@ fn drawList(app: *App) void {
         if (app.media.mode != .off) views.drawThumb(app, inner.x + 2, y, .avatars, if (u) |x| x.avatar else null, bot._id, name);
         const nx = g.text(inner.x + 5, y, name, .{ .fg = if (sel) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel }, .max = 30 });
         if (u) |x| _ = g.text(inner.x + 6 + nx, y, std.fmt.allocPrint(a, "@{s}#{s}", .{ x.username, x.discriminator }) catch "", .{ .fg = dim, .max = inner.w - 22 - nx });
-        _ = g.textRight(inner.x + inner.w - 1, y, if (bot.public) "público" else "privado", .{ .fg = if (bot.public) t.get(.success) else dim });
+        _ = g.textRight(inner.x + inner.w - 1, y, if (bot.public) i18n.tr("público") else i18n.tr("privado"), .{ .fg = if (bot.public) t.get(.success) else dim });
         y += 1;
     }
     if (n == 0 and !st.loading and !st.failed) {
-        _ = g.text(inner.x + 2, y, "você ainda não tem bots", .{ .fg = dim, .style = .{ .italic = true } });
+        _ = g.text(inner.x + 2, y, i18n.tr("você ainda não tem bots"), .{ .fg = dim, .style = .{ .italic = true } });
         y += 1;
     }
     y += 1;
     const csel = st.sel == n;
     selRow(app, inner, y, csel, n);
-    _ = g.text(inner.x + 2, y, "+ Criar bot…", .{ .fg = if (csel) t.get(.foreground) else t.get(.accent), .style = .{ .bold = csel } });
-    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "abre o bot"), views.actCh('n', "cria um bot"), views.act_esc_close });
+    _ = g.text(inner.x + 2, y, i18n.tr("+ Criar bot…"), .{ .fg = if (csel) t.get(.foreground) else t.get(.accent), .style = .{ .bold = csel } });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("abre o bot")), views.actCh('n', i18n.tr("cria um bot")), views.act_esc_close });
 }
 
 fn section(r: Row) ?[]const u8 {
     return switch (r) {
-        .username => "Perfil",
-        .public => "Comportamento",
-        .token => "Token",
-        .invite_link => "Convite",
-        .delete => "Zona de perigo",
+        .username => i18n.tr("Perfil"),
+        .public => i18n.tr("Comportamento"),
+        .token => i18n.tr("Token"),
+        .invite_link => i18n.tr("Convite"),
+        .delete => i18n.tr("Zona de perigo"),
         else => null,
     };
 }
@@ -524,17 +522,17 @@ fn drawDetail(app: *App) void {
         return drawList(app);
     };
     const name = botName(x);
-    const title = std.fmt.allocPrint(a, "bot · {s}", .{name[0..@min(name.len, 40)]}) catch "bot";
+    const title = i18n.allocPrint(a, "bot · {s}", .{name[0..@min(name.len, 40)]}) catch "bot";
     const acts: []const views.Act = if (st.armed) &.{
-        .{ .k = "Enter", .label = "de novo: GERA UM TOKEN NOVO (o bot em execução cai)", .press = .{ .code = c.SDLK_RETURN }, .danger = true },
+        .{ .k = "Enter", .label = i18n.tr("de novo: GERA UM TOKEN NOVO (o bot em execução cai)"), .press = .{ .code = c.SDLK_RETURN }, .danger = true },
         views.act_esc_cancel,
     } else &.{
-        views.act_nav,                                                              views.actKey(c.SDLK_RETURN, "Enter", "edita/executa a linha"),
-        views.actCh('c', "copia o token"),                                          views.actCh('r', "mostra/esconde o token"),
-        views.actCh('l', "copia o convite"),                                        views.actCh('i', "copia o ID"),
-        views.actCh('a', "adiciona a servidor/grupo"),
-        views.actCh('p', "público/privado"),
-        .{ .k = "x", .label = "apaga", .press = .{ .char = 'x' }, .danger = true }, views.act_esc_back,
+        views.act_nav,                                                                       views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("edita/executa a linha")),
+        views.actCh('c', i18n.tr("copia o token")),                                          views.actCh('r', i18n.tr("mostra/esconde o token")),
+        views.actCh('l', i18n.tr("copia o convite")),                                        views.actCh('i', i18n.tr("copia o ID")),
+        views.actCh('a', i18n.tr("adiciona a servidor/grupo")),
+        views.actCh('p', i18n.tr("público/privado")),
+        .{ .k = "x", .label = i18n.tr("apaga"), .press = .{ .char = 'x' }, .danger = true }, views.act_esc_back,
     };
     const box_w = @min(96, b.w - 4);
     const act_rows = views.actRows(box_w - 6, acts);
@@ -548,7 +546,7 @@ fn drawDetail(app: *App) void {
             if (r == .username) {
                 if (app.media.mode != .off) views.drawThumb(app, inner.x + 1, y, .avatars, if (x.user) |u| u.avatar else null, x.bot._id, name);
                 _ = g.text(inner.x + 4, y, sname, .{ .fg = t.get(.accent), .style = .{ .bold = true } });
-                if (st.loading) _ = g.textRight(inner.x + inner.w - 1, y, "salvando…", .{ .fg = dim, .style = .{ .italic = true } });
+                if (st.loading) _ = g.textRight(inner.x + inner.w - 1, y, i18n.tr("salvando…"), .{ .fg = dim, .style = .{ .italic = true } });
             } else _ = g.text(inner.x + 1, y, sname, .{ .fg = if (r == .delete) t.get(.@"error") else t.get(.accent), .style = .{ .bold = true } });
             y += 1;
         }
@@ -556,36 +554,36 @@ fn drawDetail(app: *App) void {
         const sel = i == st.row;
         selRow(app, inner, y, sel, i);
         const lbl: []const u8 = switch (r) {
-            .username => "Nome de usuário",
-            .display_name => "Nome de exibição",
-            .bio => "Bio",
-            .avatar => "Trocar avatar…",
-            .remove_avatar => "Remover avatar",
-            .public => "Público (p)",
-            .analytics => "Estatísticas de uso",
-            .interactions => "URL de interações",
-            .token => "Token",
-            .reset_token => "Gerar token novo…",
-            .invite_link => "Copiar link de convite (l)",
-            .copy_id => "Copiar ID (i)",
-            .add => "Adicionar a servidor/grupo… (a)",
-            .delete => "Apagar o bot… (x)",
+            .username => i18n.tr("Nome de usuário"),
+            .display_name => i18n.tr("Nome de exibição"),
+            .bio => i18n.tr("Bio"),
+            .avatar => i18n.tr("Trocar avatar…"),
+            .remove_avatar => i18n.tr("Remover avatar"),
+            .public => i18n.tr("Público (p)"),
+            .analytics => i18n.tr("Estatísticas de uso"),
+            .interactions => i18n.tr("URL de interações"),
+            .token => i18n.tr("Token"),
+            .reset_token => i18n.tr("Gerar token novo…"),
+            .invite_link => i18n.tr("Copiar link de convite (l)"),
+            .copy_id => i18n.tr("Copiar ID (i)"),
+            .add => i18n.tr("Adicionar a servidor/grupo… (a)"),
+            .delete => i18n.tr("Apagar o bot… (x)"),
         };
         const wide = r == .invite_link or r == .add or r == .delete or r == .copy_id;
         _ = g.text(inner.x + 2, y, lbl, .{ .fg = if (r == .delete or (r == .reset_token and st.armed and sel)) t.get(.@"error") else if (sel) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel }, .max = if (wide) 34 else label_w });
         const val: []const u8 = switch (r) {
             .username => if (x.user) |u| std.fmt.allocPrint(a, "{s}#{s}", .{ u.username, u.discriminator }) catch "" else "",
-            .display_name => if (x.user) |u| u.display_name orelse "(usa o nome de usuário)" else "",
-            .bio => if (st.bio) |bio| firstLine(bio) else "(vazia)",
-            .public => if (x.bot.public) "sim — qualquer pessoa pode adicionar" else "não — só você pode adicionar",
-            .analytics => if (x.bot.analytics) "sim" else "não",
-            .interactions => x.bot.interactions_url orelse "(nenhuma)",
+            .display_name => if (x.user) |u| u.display_name orelse i18n.tr("(usa o nome de usuário)") else "",
+            .bio => if (st.bio) |bio| firstLine(bio) else i18n.tr("(vazia)"),
+            .public => if (x.bot.public) i18n.tr("sim — qualquer pessoa pode adicionar") else i18n.tr("não — só você pode adicionar"),
+            .analytics => if (x.bot.analytics) i18n.tr("sim") else i18n.tr("não"),
+            .interactions => x.bot.interactions_url orelse i18n.tr("(nenhuma)"),
             .token => if (st.reveal) x.bot.token else "••••••••••••••••••••••••",
-            .reset_token => "o token atual para de valer e o bot em execução cai",
+            .reset_token => i18n.tr("o token atual para de valer e o bot em execução cai"),
             .copy_id => x.bot._id,
             .invite_link => inviteLink(app, x.bot._id),
             .add => "",
-            .delete => "pede a senha da conta",
+            .delete => i18n.tr("pede a senha da conta"),
             .avatar, .remove_avatar => "",
         };
         const vx = inner.x + 2 + @as(i32, if (wide) 35 else label_w + 1);
@@ -614,12 +612,12 @@ fn drawAdd(app: *App) void {
     const ts = targets(app, x.bot._id);
     if (st.add_sel >= ts.len) st.add_sel = ts.len -| 1;
     const name = botName(x);
-    const title = std.fmt.allocPrint(a, "adicionar {s} a…", .{name[0..@min(name.len, 32)]}) catch "adicionar a…";
+    const title = i18n.allocPrint(a, "adicionar {s} a…", .{name[0..@min(name.len, 32)]}) catch i18n.tr("adicionar a…");
     const inner = views.overlayBox(app, @min(78, b.w - 4), @min(b.h - 4, @as(i32, @intCast(ts.len)) + 8), title);
     var y = inner.y;
-    _ = g.text(inner.x + 1, y, "O bot entra sem permissões: depois dê um cargo a ele.", .{ .fg = dim, .max = inner.w - 2 });
+    _ = g.text(inner.x + 1, y, i18n.tr("O bot entra sem permissões: depois dê um cargo a ele."), .{ .fg = dim, .max = inner.w - 2 });
     y += 2;
-    if (ts.len == 0) _ = g.text(inner.x + 2, y, "nenhum servidor onde você pode gerenciar, e nenhum grupo", .{ .fg = dim, .style = .{ .italic = true }, .max = inner.w - 3 });
+    if (ts.len == 0) _ = g.text(inner.x + 2, y, i18n.tr("nenhum servidor onde você pode gerenciar, e nenhum grupo"), .{ .fg = dim, .style = .{ .italic = true }, .max = inner.w - 3 });
     const vis: usize = @intCast(@max(1, inner.h - 4));
     const first = if (st.add_sel >= vis) st.add_sel - vis + 1 else 0;
     var i = first;
@@ -627,19 +625,19 @@ fn drawAdd(app: *App) void {
         const tg = ts[i];
         const sel = i == st.add_sel;
         selRow(app, inner, y, sel, i);
-        _ = g.text(inner.x + 2, y, if (tg.group) "grupo   " else "servidor", .{ .fg = dim });
+        _ = g.text(inner.x + 2, y, if (tg.group) i18n.tr("grupo   ") else i18n.tr("servidor"), .{ .fg = dim });
         _ = g.text(inner.x + 12, y, tg.name, .{ .fg = if (tg.has) dim else if (sel) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel and !tg.has }, .max = inner.w - 26 });
-        if (tg.has) _ = g.textRight(inner.x + inner.w - 1, y, "já está", .{ .fg = dim, .style = .{ .italic = true } });
+        if (tg.has) _ = g.textRight(inner.x + inner.w - 1, y, i18n.tr("já está"), .{ .fg = dim, .style = .{ .italic = true } });
         y += 1;
     }
     const acts: []const views.Act = if (st.armed)
-        &.{ .{ .k = "Enter", .label = "de novo: ADICIONA o bot", .press = .{ .code = c.SDLK_RETURN }, .danger = true }, views.act_esc_cancel }
+        &.{ .{ .k = "Enter", .label = i18n.tr("de novo: ADICIONA o bot"), .press = .{ .code = c.SDLK_RETURN }, .danger = true }, views.act_esc_cancel }
     else
-        &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "adiciona"), views.act_esc_back };
+        &.{ views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("adiciona")), views.act_esc_back };
     _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, acts);
 }
 
-test "validName segue a regra do backend" {
+test "validName segue a regra do servidor" {
     try std.testing.expect(validName("judy_bot"));
     try std.testing.expect(validName("bot.2-x"));
     try std.testing.expect(validName("coração"));

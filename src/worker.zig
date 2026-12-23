@@ -1,6 +1,7 @@
 //! Thread de trabalho HTTP: executa chamadas REST em ordem e devolve
 //! resultados como eventos para a thread principal.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const Io = std.Io;
 const api_mod = @import("net/api.zig");
 const model = @import("net/model.zig");
@@ -84,16 +85,16 @@ pub const BotOp = enum { list, create, edit, edit_user, avatar, delete, invite, 
 fn botError(err: anyerror) []const u8 {
     const t = api_mod.Client.lastError();
     const eq = std.mem.eql;
-    if (eq(u8, t, "ReachedMaximumBots")) return "você chegou ao limite de bots da conta";
-    if (eq(u8, t, "UsernameTaken")) return "esse nome já está em uso";
-    if (eq(u8, t, "InvalidUsername")) return "nome não permitido (só letras, números, _ . -)";
-    if (eq(u8, t, "FailedValidation")) return "valor inválido (tamanho ou formato)";
-    if (eq(u8, t, "InvalidCredentials")) return "senha ou código errado";
-    if (eq(u8, t, "BotIsPrivate")) return "o bot é privado";
-    if (eq(u8, t, "AlreadyInServer")) return "o bot já está nesse servidor";
-    if (eq(u8, t, "AlreadyInGroup")) return "o bot já está nesse grupo";
-    if (eq(u8, t, "Banned")) return "o bot está banido desse servidor";
-    if (eq(u8, t, "GroupTooLarge")) return "o grupo está cheio";
+    if (eq(u8, t, "ReachedMaximumBots")) return i18n.tr("você chegou ao limite de bots da conta");
+    if (eq(u8, t, "UsernameTaken")) return i18n.tr("esse nome já está em uso");
+    if (eq(u8, t, "InvalidUsername")) return i18n.tr("nome não permitido (só letras, números, _ . -)");
+    if (eq(u8, t, "FailedValidation")) return i18n.tr("valor inválido (tamanho ou formato)");
+    if (eq(u8, t, "InvalidCredentials")) return i18n.tr("senha ou código errado");
+    if (eq(u8, t, "BotIsPrivate")) return i18n.tr("o bot é privado");
+    if (eq(u8, t, "AlreadyInServer")) return i18n.tr("o bot já está nesse servidor");
+    if (eq(u8, t, "AlreadyInGroup")) return i18n.tr("o bot já está nesse grupo");
+    if (eq(u8, t, "Banned")) return i18n.tr("o bot está banido desse servidor");
+    if (eq(u8, t, "GroupTooLarge")) return i18n.tr("o grupo está cheio");
     return modError(err);
 }
 
@@ -108,37 +109,37 @@ fn botsImpl(self: *Worker, a: std.mem.Allocator, op: BotOp, id: []const u8, body
     switch (op) {
         .list => {},
         .create => {
-            api.callQuiet(a, .POST, "/bots/create", body, null) catch |err| return self.botFail("criar bot", err);
-            self.notice("bot criado", "", false);
+            api.callQuiet(a, .POST, "/bots/create", body, null) catch |err| return self.botFail(i18n.tr("criar bot"), err);
+            self.notice(i18n.tr("bot criado"), "", false);
         },
         .edit => {
             api.callQuiet(a, .PATCH, p(&pb, "/bots/{s}", .{id}), body, null) catch |err| return self.botFail("bot", err);
-            self.notice(if (std.mem.find(u8, body, "\"Token\"") != null) "token novo gerado (o antigo parou de valer)" else "bot atualizado", "", false);
+            self.notice(if (std.mem.find(u8, body, "\"Token\"") != null) i18n.tr("token novo gerado (o antigo parou de valer)") else i18n.tr("bot atualizado"), "", false);
         },
         .edit_user => {
-            api.callQuiet(a, .PATCH, p(&pb, "/users/{s}", .{id}), body, null) catch |err| return self.botFail("perfil do bot", err);
-            self.notice("perfil do bot atualizado", "", false);
+            api.callQuiet(a, .PATCH, p(&pb, "/users/{s}", .{id}), body, null) catch |err| return self.botFail(i18n.tr("perfil do bot"), err);
+            self.notice(i18n.tr("perfil do bot atualizado"), "", false);
         },
         .avatar => {
             if (self.autumn.len == 0) return error.UploadUnavailable;
             const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(4_000_000)) catch |err| {
-                self.notice("avatar do bot", if (err == error.StreamTooLong) "imagem maior que 4 MB" else @errorName(err), true);
+                self.notice(i18n.tr("avatar do bot"), if (err == error.StreamTooLong) i18n.tr("imagem maior que 4 MB") else @errorName(err), true);
                 return null;
             };
-            const fid = api.uploadTag(a, self.autumn, "avatars", std.fs.path.basename(path), data) catch |err| return self.botFail("envio do avatar", err);
+            const fid = api.uploadTag(a, self.autumn, "avatars", std.fs.path.basename(path), data) catch |err| return self.botFail(i18n.tr("envio do avatar"), err);
             const b = try std.json.Stringify.valueAlloc(a, .{ .avatar = fid }, .{});
-            api.callQuiet(a, .PATCH, p(&pb, "/users/{s}", .{id}), b, null) catch |err| return self.botFail("avatar do bot", err);
-            self.notice("avatar do bot trocado", "", false);
+            api.callQuiet(a, .PATCH, p(&pb, "/users/{s}", .{id}), b, null) catch |err| return self.botFail(i18n.tr("avatar do bot"), err);
+            self.notice(i18n.tr("avatar do bot trocado"), "", false);
         },
         .delete => {
-            const ticket = api.mfaTicketAuto(a, secret) catch |err| return self.botFail("confirmação", err);
+            const ticket = api.mfaTicketAuto(a, secret) catch |err| return self.botFail(i18n.tr("confirmação"), err);
             defer std.crypto.secureZero(u8, ticket);
-            api.callQuiet(a, .DELETE, p(&pb, "/bots/{s}", .{id}), null, ticket) catch |err| return self.botFail("apagar bot", err);
-            self.notice("bot apagado", "", false);
+            api.callQuiet(a, .DELETE, p(&pb, "/bots/{s}", .{id}), null, ticket) catch |err| return self.botFail(i18n.tr("apagar bot"), err);
+            self.notice(i18n.tr("bot apagado"), "", false);
         },
         .invite => {
-            api.callQuiet(a, .POST, p(&pb, "/bots/{s}/invite", .{id}), body, null) catch |err| return self.botFail("não adicionou o bot", err);
-            self.notice("bot adicionado — ele entra sem permissões: dê um cargo a ele", "", false);
+            api.callQuiet(a, .POST, p(&pb, "/bots/{s}/invite", .{id}), body, null) catch |err| return self.botFail(i18n.tr("não adicionou o bot"), err);
+            self.notice(i18n.tr("bot adicionado — ele entra sem permissões: dê um cargo a ele"), "", false);
             return null;
         },
         .profile => {
@@ -147,7 +148,7 @@ fn botsImpl(self: *Worker, a: std.mem.Allocator, op: BotOp, id: []const u8, body
         },
     }
     const data = api.ownedBots(a) catch |err| {
-        self.notice("meus bots", botError(err), true);
+        self.notice(i18n.tr("meus bots"), botError(err), true);
         return .{ .bots_failed = {} };
     };
     return .{ .bots_data = data };
@@ -173,19 +174,19 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
     }.f;
     const ok: []const u8 = switch (op) {
         .edit_server => blk: {
-            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), body) catch |err| return self.manageFail("servidor", err);
-            break :blk "servidor atualizado";
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), body) catch |err| return self.manageFail(i18n.tr("servidor"), err);
+            break :blk i18n.tr("servidor atualizado");
         },
         .server_icon => blk: {
             if (self.autumn.len == 0) return error.UploadUnavailable;
             const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(2_500_000)) catch |err| {
-                self.notice("ícone", if (err == error.StreamTooLong) "imagem maior que 2,5 MB" else @errorName(err), true);
+                self.notice(i18n.tr("ícone"), if (err == error.StreamTooLong) i18n.tr("imagem maior que 2,5 MB") else @errorName(err), true);
                 return null;
             };
-            const id = api.uploadTag(a, self.autumn, "icons", std.fs.path.basename(path), data) catch |err| return self.manageFail("envio do ícone", err);
+            const id = api.uploadTag(a, self.autumn, "icons", std.fs.path.basename(path), data) catch |err| return self.manageFail(i18n.tr("envio do ícone"), err);
             const b = try std.json.Stringify.valueAlloc(a, .{ .icon = id }, .{});
-            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail("ícone", err);
-            break :blk "ícone trocado";
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail(i18n.tr("ícone"), err);
+            break :blk i18n.tr("ícone trocado");
         },
         .audit_fetch => {
             // `target`: id da última entrada já mostrada (página seguinte)
@@ -194,7 +195,7 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
                 std.fmt.bufPrint(&ub, "{s}/servers/{s}/audit_logs?limit=100&before={s}", .{ api.base, sid, target })
             else
                 std.fmt.bufPrint(&ub, "{s}/servers/{s}/audit_logs?limit=100", .{ api.base, sid })) catch return null;
-            const data = api.json(model.AuditLogs, a, .GET, u, null) catch |err| return self.manageFail("registro de auditoria", err);
+            const data = api.json(model.AuditLogs, a, .GET, u, null) catch |err| return self.manageFail(i18n.tr("registro de auditoria"), err);
             return .{ .audit_data = .{ .server = try a.dupe(u8, sid), .data = data, .more = data.audit_logs.len >= 100, .append = target.len > 0 } };
         },
         .webhooks_fetch, .webhook_create, .webhook_copy, .webhook_rename, .webhook_delete => {
@@ -205,21 +206,21 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
                     const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}/webhooks", .{ api.base, target }) catch return null;
                     api.wipe_body = true;
                     defer api.wipe_body = false;
-                    const wh = api.json(model.ChannelWebhook, a, .POST, u, body) catch |err| return self.manageFail("criar webhook", err);
+                    const wh = api.json(model.ChannelWebhook, a, .POST, u, body) catch |err| return self.manageFail(i18n.tr("criar webhook"), err);
                     if (wh.token) |tok| {
                         defer std.crypto.secureZero(u8, tok);
                         self.postWebhookUrl(wh.id, tok);
                     }
                 },
-                .webhook_rename => api.callQuiet(a, .PATCH, p(&pb, "/webhooks/{s}", .{path}), body, null) catch |err| return self.manageFail("webhook", err),
-                .webhook_delete => api.callQuiet(a, .DELETE, p(&pb, "/webhooks/{s}", .{path}), null, null) catch |err| return self.manageFail("apagar webhook", err),
+                .webhook_rename => api.callQuiet(a, .PATCH, p(&pb, "/webhooks/{s}", .{path}), body, null) catch |err| return self.manageFail(i18n.tr("webhook"), err),
+                .webhook_delete => api.callQuiet(a, .DELETE, p(&pb, "/webhooks/{s}", .{path}), null, null) catch |err| return self.manageFail(i18n.tr("apagar webhook"), err),
                 else => {},
             }
             var ub: [1024]u8 = undefined;
             const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}/webhooks", .{ api.base, target }) catch return null;
             api.wipe_body = true;
             defer api.wipe_body = false;
-            const list = api.json([]const model.ChannelWebhook, a, .GET, u, null) catch |err| return self.manageFail("webhooks", err);
+            const list = api.json([]const model.ChannelWebhook, a, .GET, u, null) catch |err| return self.manageFail(i18n.tr("webhooks"), err);
             defer for (list) |wh| if (wh.token) |tok| std.crypto.secureZero(u8, tok);
             if (op == .webhook_copy) {
                 for (list) |wh| if (std.mem.eql(u8, wh.id, path)) {
@@ -227,8 +228,8 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
                 };
                 return null;
             }
-            if (op == .webhook_rename) self.notice("webhook renomeado", "", false);
-            if (op == .webhook_delete) self.notice("webhook apagado", "", false);
+            if (op == .webhook_rename) self.notice(i18n.tr("webhook renomeado"), "", false);
+            if (op == .webhook_delete) self.notice(i18n.tr("webhook apagado"), "", false);
             const out = try a.alloc(model.WebhookInfo, list.len);
             for (list, 0..) |wh, i| out[i] = .{ .id = wh.id, .name = wh.name, .creator = wh.creator_id };
             return .{ .webhooks_data = .{ .channel = try a.dupe(u8, target), .list = out } };
@@ -236,26 +237,26 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
         .server_banner => blk: {
             if (self.autumn.len == 0) return error.UploadUnavailable;
             const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(6_000_000)) catch |err| {
-                self.notice("banner", if (err == error.StreamTooLong) "imagem maior que 6 MB" else @errorName(err), true);
+                self.notice(i18n.tr("banner"), if (err == error.StreamTooLong) i18n.tr("imagem maior que 6 MB") else @errorName(err), true);
                 return null;
             };
-            const id = api.uploadTag(a, self.autumn, "banners", std.fs.path.basename(path), data) catch |err| return self.manageFail("envio do banner", err);
+            const id = api.uploadTag(a, self.autumn, "banners", std.fs.path.basename(path), data) catch |err| return self.manageFail(i18n.tr("envio do banner"), err);
             const b = try std.json.Stringify.valueAlloc(a, .{ .banner = id }, .{});
-            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail("banner", err);
-            break :blk "banner trocado";
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}", .{sid}), b) catch |err| return self.manageFail(i18n.tr("banner"), err);
+            break :blk i18n.tr("banner trocado");
         },
         .role_ranks => blk: {
-            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/roles/ranks", .{sid}), body) catch |err| return self.manageFail("ordem dos cargos", err);
-            break :blk "ordem dos cargos salva";
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/roles/ranks", .{sid}), body) catch |err| return self.manageFail(i18n.tr("ordem dos cargos"), err);
+            break :blk i18n.tr("ordem dos cargos salva");
         },
         .channel_perms_set, .channel_perms_fetch => {
             if (op == .channel_perms_set) {
-                _ = api.call(a, .PUT, p(&pb, "/channels/{s}/permissions/{s}", .{ target, path }), body) catch |err| return self.manageFail("permissões do canal", err);
-                self.notice("permissões do canal salvas", "", false);
+                _ = api.call(a, .PUT, p(&pb, "/channels/{s}/permissions/{s}", .{ target, path }), body) catch |err| return self.manageFail(i18n.tr("permissões do canal"), err);
+                self.notice(i18n.tr("permissões do canal salvas"), "", false);
             }
             var ub: [1024]u8 = undefined;
             const u = std.fmt.bufPrint(&ub, "{s}/channels/{s}", .{ api.base, target }) catch return null;
-            const cp = api.json(model.ChannelPerms, a, .GET, u, null) catch |err| return self.manageFail("permissões do canal", err);
+            const cp = api.json(model.ChannelPerms, a, .GET, u, null) catch |err| return self.manageFail(i18n.tr("permissões do canal"), err);
             var roles: std.ArrayList(model.RolePerm) = .empty;
             if (cp.role_permissions) |rp| {
                 var it = rp.map.iterator();
@@ -264,25 +265,25 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
             return .{ .channel_perms = .{ .channel = try a.dupe(u8, target), .default = cp.default_permissions orelse .{}, .roles = roles.items } };
         },
         .create_invite => {
-            _ = api.call(a, .POST, p(&pb, "/channels/{s}/invites", .{target}), body) catch |err| return self.manageFail("criar convite", err);
-            self.notice("convite criado", "", false);
+            _ = api.call(a, .POST, p(&pb, "/channels/{s}/invites", .{target}), body) catch |err| return self.manageFail(i18n.tr("criar convite"), err);
+            self.notice(i18n.tr("convite criado"), "", false);
             const list = api.fetchInvites(a, sid) catch return null;
             return .{ .invites_data = .{ .server = try a.dupe(u8, sid), .data = list } };
         },
         .create_channel => blk: {
-            const v = api.call(a, .POST, p(&pb, "/servers/{s}/channels", .{sid}), body) catch |err| return self.manageFail("criar canal", err);
+            const v = api.call(a, .POST, p(&pb, "/servers/{s}/channels", .{sid}), body) catch |err| return self.manageFail(i18n.tr("criar canal"), err);
             // `path`: categoria onde o canal novo deve entrar (a tela regrava a lista)
             if (path.len > 0 and v == .object) if (v.object.get("_id")) |idv| if (idv == .string) {
-                self.notice("canal criado", "", false);
+                self.notice(i18n.tr("canal criado"), "", false);
                 return .{ .channel_placed = .{ .server = try a.dupe(u8, sid), .channel = try a.dupe(u8, idv.string), .category = try a.dupe(u8, path) } };
             };
-            break :blk "canal criado";
+            break :blk i18n.tr("canal criado");
         },
         .category_apply => {
             // `target`: ids dos canais separados por vírgula; `body`: regras
             // [{role, allow, deny}]; `path`: PATCH extra do canal (maduro, modo lento)
             const Rule = struct { role: []const u8, allow: u64 = 0, deny: u64 = 0 };
-            const rules = std.json.parseFromSliceLeaky([]const Rule, a, body, .{ .ignore_unknown_fields = true }) catch return self.manageFail("configuração da categoria", error.BadJson);
+            const rules = std.json.parseFromSliceLeaky([]const Rule, a, body, .{ .ignore_unknown_fields = true }) catch return self.manageFail(i18n.tr("configuração da categoria"), error.BadJson);
             var ok_n: u32 = 0;
             var total: u32 = 0;
             var writes: u32 = 0;
@@ -322,64 +323,64 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
                 if (!failed) ok_n += 1;
             }
             if (ok_n == total) {
-                self.notice(try std.fmt.allocPrint(a, "configuração aplicada a {d} canal(is) ({d} regra(s) gravada(s))", .{ total, writes }), "", false);
-            } else self.notice(try std.fmt.allocPrint(a, "configuração aplicada a {d} de {d} canais", .{ ok_n, total }), why, true);
+                self.notice(try i18n.allocPrint(a, "configuração aplicada a {d} canal(is) ({d} regra(s) gravada(s))", .{ total, writes }), "", false);
+            } else self.notice(try i18n.allocPrint(a, "configuração aplicada a {d} de {d} canais", .{ ok_n, total }), why, true);
             return null;
         },
         .edit_channel => blk: {
-            _ = api.call(a, .PATCH, p(&pb, "/channels/{s}", .{target}), body) catch |err| return self.manageFail("canal", err);
-            break :blk "canal atualizado";
+            _ = api.call(a, .PATCH, p(&pb, "/channels/{s}", .{target}), body) catch |err| return self.manageFail(i18n.tr("canal"), err);
+            break :blk i18n.tr("canal atualizado");
         },
         .delete_channel => blk: {
-            _ = api.call(a, .DELETE, p(&pb, "/channels/{s}", .{target}), null) catch |err| return self.manageFail("apagar canal", err);
-            break :blk "canal apagado";
+            _ = api.call(a, .DELETE, p(&pb, "/channels/{s}", .{target}), null) catch |err| return self.manageFail(i18n.tr("apagar canal"), err);
+            break :blk i18n.tr("canal apagado");
         },
         .create_role => blk: {
-            _ = api.call(a, .POST, p(&pb, "/servers/{s}/roles", .{sid}), body) catch |err| return self.manageFail("criar cargo", err);
-            break :blk "cargo criado";
+            _ = api.call(a, .POST, p(&pb, "/servers/{s}/roles", .{sid}), body) catch |err| return self.manageFail(i18n.tr("criar cargo"), err);
+            break :blk i18n.tr("cargo criado");
         },
         .edit_role => blk: {
-            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/roles/{s}", .{ sid, target }), body) catch |err| return self.manageFail("cargo", err);
-            break :blk "cargo atualizado";
+            _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/roles/{s}", .{ sid, target }), body) catch |err| return self.manageFail(i18n.tr("cargo"), err);
+            break :blk i18n.tr("cargo atualizado");
         },
         .delete_role => blk: {
-            _ = api.call(a, .DELETE, p(&pb, "/servers/{s}/roles/{s}", .{ sid, target }), null) catch |err| return self.manageFail("apagar cargo", err);
-            break :blk "cargo apagado";
+            _ = api.call(a, .DELETE, p(&pb, "/servers/{s}/roles/{s}", .{ sid, target }), null) catch |err| return self.manageFail(i18n.tr("apagar cargo"), err);
+            break :blk i18n.tr("cargo apagado");
         },
         .role_perms => blk: {
-            _ = api.call(a, .PUT, p(&pb, "/servers/{s}/permissions/{s}", .{ sid, target }), body) catch |err| return self.manageFail("permissões", err);
-            break :blk "permissões salvas";
+            _ = api.call(a, .PUT, p(&pb, "/servers/{s}/permissions/{s}", .{ sid, target }), body) catch |err| return self.manageFail(i18n.tr("permissões"), err);
+            break :blk i18n.tr("permissões salvas");
         },
         .edit_member => blk: {
             _ = api.call(a, .PATCH, p(&pb, "/servers/{s}/members/{s}", .{ sid, target }), body) catch |err| return self.manageFail("membro", err);
-            break :blk "cargos do membro salvos";
+            break :blk i18n.tr("cargos do membro salvos");
         },
         .fetch_emojis => {
             const list = api.json([]const model.Emoji, a, .GET, blk: {
                 var ub: [1024]u8 = undefined;
                 const s = std.fmt.bufPrint(&ub, "{s}/servers/{s}/emojis", .{ api.base, sid }) catch return null;
                 break :blk s;
-            }, null) catch |err| return self.manageFail("emojis", err);
+            }, null) catch |err| return self.manageFail(i18n.tr("emojis"), err);
             return .{ .emojis_data = .{ .server = try a.dupe(u8, sid), .list = list } };
         },
         .create_emoji => blk: {
             if (self.autumn.len == 0) return error.UploadUnavailable;
             const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(500_000)) catch |err| {
-                self.notice("emoji", if (err == error.StreamTooLong) "imagem maior que 500 KB" else @errorName(err), true);
+                self.notice("emoji", if (err == error.StreamTooLong) i18n.tr("imagem maior que 500 KB") else @errorName(err), true);
                 return null;
             };
-            const id = api.uploadTag(a, self.autumn, "emojis", std.fs.path.basename(path), data) catch |err| return self.manageFail("envio do emoji", err);
+            const id = api.uploadTag(a, self.autumn, "emojis", std.fs.path.basename(path), data) catch |err| return self.manageFail(i18n.tr("envio do emoji"), err);
             const b = try std.json.Stringify.valueAlloc(a, .{ .name = target, .parent = .{ .type = "Server", .id = sid } }, .{});
             _ = api.call(a, .PUT, p(&pb, "/custom/emoji/{s}", .{id}), b) catch |err| return self.manageFail("emoji", err);
-            break :blk "emoji criado";
+            break :blk i18n.tr("emoji criado");
         },
         .rename_emoji => blk: {
             _ = api.call(a, .PATCH, p(&pb, "/custom/emoji/{s}", .{target}), body) catch |err| return self.manageFail("emoji", err);
-            break :blk "emoji renomeado";
+            break :blk i18n.tr("emoji renomeado");
         },
         .delete_emoji => blk: {
-            _ = api.call(a, .DELETE, p(&pb, "/custom/emoji/{s}", .{target}), null) catch |err| return self.manageFail("apagar emoji", err);
-            break :blk "emoji apagado";
+            _ = api.call(a, .DELETE, p(&pb, "/custom/emoji/{s}", .{target}), null) catch |err| return self.manageFail(i18n.tr("apagar emoji"), err);
+            break :blk i18n.tr("emoji apagado");
         },
     };
     self.notice(ok, "", false);
@@ -391,15 +392,15 @@ fn manageImpl(self: *Worker, a: std.mem.Allocator, op: ManageOp, sid: []const u8
 fn manageError(err: anyerror) []const u8 {
     const t = api_mod.Client.lastError();
     const eq = std.mem.eql;
-    if (eq(u8, t, "TooManyChannels")) return "limite de canais do servidor";
-    if (eq(u8, t, "TooManyRoles")) return "limite de cargos do servidor";
-    if (eq(u8, t, "TooManyEmoji")) return "limite de emojis do servidor (100)";
-    if (eq(u8, t, "FailedValidation")) return "valor inválido (tamanho ou formato)";
-    if (eq(u8, t, "CannotGiveMissingPermissions")) return "você não pode dar permissões que não tem";
-    if (eq(u8, t, "CannotRemoveOwnChannelView")) return "isso tiraria o seu próprio acesso";
-    if (eq(u8, t, "InvalidCredentials")) return "senha ou código errado";
-    if (eq(u8, t, "NotOwner")) return "só o dono pode fazer isso";
-    if (eq(u8, t, "HTTP 404") or eq(u8, t, "HTTP 405")) return "esta instância não oferece esse recurso";
+    if (eq(u8, t, "TooManyChannels")) return i18n.tr("limite de canais do servidor");
+    if (eq(u8, t, "TooManyRoles")) return i18n.tr("limite de cargos do servidor");
+    if (eq(u8, t, "TooManyEmoji")) return i18n.tr("limite de emojis do servidor (100)");
+    if (eq(u8, t, "FailedValidation")) return i18n.tr("valor inválido (tamanho ou formato)");
+    if (eq(u8, t, "CannotGiveMissingPermissions")) return i18n.tr("você não pode dar permissões que não tem");
+    if (eq(u8, t, "CannotRemoveOwnChannelView")) return i18n.tr("isso tiraria o seu próprio acesso");
+    if (eq(u8, t, "InvalidCredentials")) return i18n.tr("senha ou código errado");
+    if (eq(u8, t, "NotOwner")) return i18n.tr("só o dono pode fazer isso");
+    if (eq(u8, t, "HTTP 404") or eq(u8, t, "HTTP 405")) return i18n.tr("esta instância não oferece esse recurso");
     return modError(err);
 }
 
@@ -407,15 +408,15 @@ fn manageError(err: anyerror) []const u8 {
 fn relError(err: anyerror) []const u8 {
     const t = api_mod.Client.lastError();
     const eq = std.mem.eql;
-    if (eq(u8, t, "AlreadyFriends")) return "vocês já são amigos";
-    if (eq(u8, t, "AlreadySentRequest")) return "pedido já enviado";
-    if (eq(u8, t, "Blocked")) return "você bloqueou essa pessoa";
-    if (eq(u8, t, "BlockedByOther")) return "essa pessoa bloqueou você";
-    if (eq(u8, t, "TooManyPendingFriendRequests")) return "pedidos pendentes demais";
-    if (eq(u8, t, "NotFriends")) return "só dá para pôr amigos no grupo";
-    if (eq(u8, t, "NotFound") or eq(u8, t, "UnknownUser")) return "usuário não encontrado (use nome#1234)";
-    if (eq(u8, t, "InvalidProperty")) return "use nome#1234 (com o número)";
-    if (eq(u8, t, "IsBot")) return "bots não têm amigos";
+    if (eq(u8, t, "AlreadyFriends")) return i18n.tr("vocês já são amigos");
+    if (eq(u8, t, "AlreadySentRequest")) return i18n.tr("pedido já enviado");
+    if (eq(u8, t, "Blocked")) return i18n.tr("você bloqueou essa pessoa");
+    if (eq(u8, t, "BlockedByOther")) return i18n.tr("essa pessoa bloqueou você");
+    if (eq(u8, t, "TooManyPendingFriendRequests")) return i18n.tr("pedidos pendentes demais");
+    if (eq(u8, t, "NotFriends")) return i18n.tr("só dá para pôr amigos no grupo");
+    if (eq(u8, t, "NotFound") or eq(u8, t, "UnknownUser")) return i18n.tr("usuário não encontrado (use nome#1234)");
+    if (eq(u8, t, "InvalidProperty")) return i18n.tr("use nome#1234 (com o número)");
+    if (eq(u8, t, "IsBot")) return i18n.tr("bots não têm amigos");
     return modError(err);
 }
 
@@ -423,13 +424,13 @@ fn relError(err: anyerror) []const u8 {
 fn modError(err: anyerror) []const u8 {
     const t = api_mod.Client.lastError();
     const eq = std.mem.eql;
-    if (eq(u8, t, "NotElevated")) return "o cargo dessa pessoa é igual ou acima do seu";
-    if (eq(u8, t, "MissingPermission")) return "você não tem permissão para isso";
-    if (eq(u8, t, "IsElevated")) return "essa pessoa pode dar castigo também (não pode receber)";
-    if (eq(u8, t, "CannotRemoveYourself") or eq(u8, t, "CannotTimeoutYourself")) return "não dá para fazer isso consigo mesmo";
-    if (eq(u8, t, "InvalidOperation")) return "o servidor recusou (o dono não pode ser expulso/banido)";
-    if (eq(u8, t, "NotFound")) return "não encontrado (a pessoa já saiu?)";
-    if (err == error.RateLimited) return "muitas ações seguidas — espere um pouco";
+    if (eq(u8, t, "NotElevated")) return i18n.tr("o cargo dessa pessoa é igual ou acima do seu");
+    if (eq(u8, t, "MissingPermission")) return i18n.tr("você não tem permissão para isso");
+    if (eq(u8, t, "IsElevated")) return i18n.tr("essa pessoa pode dar castigo também (não pode receber)");
+    if (eq(u8, t, "CannotRemoveYourself") or eq(u8, t, "CannotTimeoutYourself")) return i18n.tr("não dá para fazer isso consigo mesmo");
+    if (eq(u8, t, "InvalidOperation")) return i18n.tr("o servidor recusou (o dono não pode ser expulso/banido)");
+    if (eq(u8, t, "NotFound")) return i18n.tr("não encontrado (a pessoa já saiu?)");
+    if (err == error.RateLimited) return i18n.tr("muitas ações seguidas — espere um pouco");
     return if (t.len > 0) t else @errorName(err);
 }
 
@@ -627,20 +628,20 @@ pub const Worker = struct {
                     .untimeout => api.timeoutMember(a, m.server, m.user, null),
                 };
                 const what = switch (m.op) {
-                    .kick => "expulsar",
-                    .ban => "banir",
-                    .timeout => "castigar",
-                    .untimeout => "tirar o castigo",
+                    .kick => i18n.tr("expulsar"),
+                    .ban => i18n.tr("banir"),
+                    .timeout => i18n.tr("castigar"),
+                    .untimeout => i18n.tr("tirar o castigo"),
                 };
                 r catch |err| {
-                    self.notice(std.fmt.allocPrint(a, "não deu para {s} {s}", .{ what, m.name }) catch what, modError(err), true);
+                    self.notice(i18n.allocPrint(a, "não deu para {s} {s}", .{ what, m.name }) catch what, modError(err), true);
                     return;
                 };
                 const done = switch (m.op) {
-                    .kick => "expulso(a) do servidor",
-                    .ban => "banido(a) do servidor",
-                    .timeout => "de castigo",
-                    .untimeout => "sem castigo",
+                    .kick => i18n.tr("expulso(a) do servidor"),
+                    .ban => i18n.tr("banido(a) do servidor"),
+                    .timeout => i18n.tr("de castigo"),
+                    .untimeout => i18n.tr("sem castigo"),
                 };
                 self.notice(std.fmt.allocPrint(a, "{s}: {s}", .{ m.name, done }) catch done, "", false);
                 return;
@@ -648,50 +649,50 @@ pub const Worker = struct {
             .server_admin => |x| {
                 switch (x.op) {
                     .unban => api.unban(a, x.server, x.arg) catch |err| {
-                        self.notice("não deu para desbanir", modError(err), true);
+                        self.notice(i18n.tr("não deu para desbanir"), modError(err), true);
                         return;
                     },
                     .revoke_invite => api.deleteInvite(a, x.arg) catch |err| {
-                        self.notice("não deu para revogar o convite", modError(err), true);
+                        self.notice(i18n.tr("não deu para revogar o convite"), modError(err), true);
                         return;
                     },
                     else => {},
                 }
-                if (x.op == .unban) self.notice("desbanido(a): pode voltar com um convite", "", false);
-                if (x.op == .revoke_invite) self.notice("convite revogado", "", false);
+                if (x.op == .unban) self.notice(i18n.tr("desbanido(a): pode voltar com um convite"), "", false);
+                if (x.op == .revoke_invite) self.notice(i18n.tr("convite revogado"), "", false);
                 // depois de mudar, devolve a lista atualizada
                 if (x.op == .fetch_bans or x.op == .unban) {
                     const list = api.fetchBans(a, x.server) catch |err| {
-                        self.notice("banimentos", modError(err), true);
+                        self.notice(i18n.tr("banimentos"), modError(err), true);
                         return;
                     };
                     e.kind = .{ .bans_data = .{ .server = try a.dupe(u8, x.server), .data = list } };
                 } else {
                     const list = api.fetchInvites(a, x.server) catch |err| {
-                        self.notice("convites", modError(err), true);
+                        self.notice(i18n.tr("convites"), modError(err), true);
                         return;
                     };
                     e.kind = .{ .invites_data = .{ .server = try a.dupe(u8, x.server), .data = list } };
                 }
             },
             .ack_server => |sid| {
-                api.ackServer(a, sid) catch |err| self.notice("marcar como lido", modError(err), true);
+                api.ackServer(a, sid) catch |err| self.notice(i18n.tr("marcar como lido"), modError(err), true);
                 return;
             },
             .create_invite => |ch| {
                 const code = api.createInvite(a, ch) catch |err| {
-                    self.notice("não deu para criar o convite", modError(err), true);
+                    self.notice(i18n.tr("não deu para criar o convite"), modError(err), true);
                     return;
                 };
                 e.kind = .{ .invite_created = try a.dupe(u8, code) };
             },
             .leave_server => |l| {
                 api.leaveServer(a, l.server, l.silent) catch |err| {
-                    self.notice("não deu para sair do servidor", modError(err), true);
+                    self.notice(i18n.tr("não deu para sair do servidor"), modError(err), true);
                     return;
                 };
                 // o Bonfire manda ServerMemberLeave (o store tira o servidor)
-                self.notice(std.fmt.allocPrint(a, "você saiu de {s}", .{l.name}) catch "você saiu do servidor", "", false);
+                self.notice(i18n.allocPrint(a, "você saiu de {s}", .{l.name}) catch i18n.tr("você saiu do servidor"), "", false);
                 return;
             },
             .members => |m| e.kind = .{ .members = .{ .server = try a.dupe(u8, m.server), .data = try api.fetchMembers(a, m.server, m.online_only) } },
@@ -751,77 +752,77 @@ pub const Worker = struct {
             },
             .react => |x| {
                 api.react(a, x.channel, x.id, x.emoji, x.add) catch |err| {
-                    if (reactError(err)) |why| self.notice(why, "", true) else self.notice("reação", if (err == error.HttpError) api_mod.Client.lastError() else @errorName(err), true);
+                    if (reactError(err)) |why| self.notice(why, "", true) else self.notice(i18n.tr("reação"), if (err == error.HttpError) api_mod.Client.lastError() else @errorName(err), true);
                 };
                 return;
             },
             .fetch_notif => {
                 const s = api.fetchSetting(a, "notifications") catch |err| {
-                    self.notice("preferências de notificação", @errorName(err), true);
+                    self.notice(i18n.tr("preferências de notificação"), @errorName(err), true);
                     return;
                 };
                 e.kind = .{ .notif_settings = s orelse "{}" };
             },
             .fetch_sidebar => {
                 const r = api.fetchSettings(a, &.{ "ordering", "server-folders" }) catch |err| {
-                    self.notice("pastas de servidores", @errorName(err), true);
+                    self.notice(i18n.tr("pastas de servidores"), @errorName(err), true);
                     return;
                 };
                 if (r[0] == null and r[1] == null) return;
                 e.kind = .{ .settings_sync = .{ .ordering = r[0], .folders = r[1] } };
             },
             .save_sidebar => |x| {
-                api.setSettings(a, &.{ "ordering", "server-folders" }, &.{ x.ordering, x.folders }, x.ts) catch |err| self.notice("não deu para salvar as pastas", @errorName(err), true);
+                api.setSettings(a, &.{ "ordering", "server-folders" }, &.{ x.ordering, x.folders }, x.ts) catch |err| self.notice(i18n.tr("não deu para salvar as pastas"), @errorName(err), true);
                 return;
             },
             .save_notif => |x| {
-                api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice("não deu para salvar as notificações", @errorName(err), true);
+                api.setSetting(a, "notifications", x.json, x.ts) catch |err| self.notice(i18n.tr("não deu para salvar as notificações"), @errorName(err), true);
                 return;
             },
             .edit_me => |body| {
                 api.editMe(a, body) catch |err| {
-                    self.notice("não deu para salvar o perfil", modError(err), true);
+                    self.notice(i18n.tr("não deu para salvar o perfil"), modError(err), true);
                     return;
                 };
-                e.kind = .{ .notice = .{ .text = "perfil salvo", .err = false } };
+                e.kind = .{ .notice = .{ .text = i18n.tr("perfil salvo"), .err = false } };
             },
             .set_avatar => |path| {
                 if (self.autumn.len == 0) return error.UploadUnavailable;
                 // limite do servidor para avatars: 4 MB
                 const data = Io.Dir.cwd().readFileAlloc(self.io, path, a, .limited(4 * 1000 * 1000)) catch |err| {
-                    self.notice("avatar", if (err == error.StreamTooLong) "imagem maior que 4 MB" else @errorName(err), true);
+                    self.notice(i18n.tr("avatar"), if (err == error.StreamTooLong) i18n.tr("imagem maior que 4 MB") else @errorName(err), true);
                     return;
                 };
                 const id = api.uploadTag(a, self.autumn, "avatars", std.fs.path.basename(path), data) catch |err| {
-                    self.notice("envio do avatar", modError(err), true);
+                    self.notice(i18n.tr("envio do avatar"), modError(err), true);
                     return;
                 };
                 const body = try std.json.Stringify.valueAlloc(a, .{ .avatar = id }, .{});
                 api.editMe(a, body) catch |err| {
-                    self.notice("avatar", modError(err), true);
+                    self.notice(i18n.tr("avatar"), modError(err), true);
                     return;
                 };
-                e.kind = .{ .notice = .{ .text = "avatar trocado", .err = false } };
+                e.kind = .{ .notice = .{ .text = i18n.tr("avatar trocado"), .err = false } };
             },
             .sessions => e.kind = .{ .sessions_data = api.sessions(a) catch |err| {
-                self.notice("sessões", modError(err), true);
+                self.notice(i18n.tr("sessões"), modError(err), true);
                 return;
             } },
             .session_rename => |x| {
-                api.renameSession(a, x.id, x.name) catch |err| self.notice("renomear sessão", modError(err), true);
+                api.renameSession(a, x.id, x.name) catch |err| self.notice(i18n.tr("renomear sessão"), modError(err), true);
                 e.kind = .{ .sessions_data = api.sessions(a) catch return };
             },
             .session_end => |x| {
                 const ticket = api.mfaTicket(a, x.password) catch |err| {
-                    self.notice("senha", if (std.mem.eql(u8, api_mod.Client.lastError(), "InvalidCredentials")) "senha errada" else modError(err), true);
+                    self.notice(i18n.tr("senha"), if (std.mem.eql(u8, api_mod.Client.lastError(), "InvalidCredentials")) i18n.tr("senha errada") else modError(err), true);
                     return;
                 };
                 defer std.crypto.secureZero(u8, ticket);
                 api.endSessions(a, x.id, ticket) catch |err| {
-                    self.notice("encerrar sessão", modError(err), true);
+                    self.notice(i18n.tr("encerrar sessão"), modError(err), true);
                     return;
                 };
-                self.notice(if (x.id == null) "outras sessões encerradas" else "sessão encerrada", "", false);
+                self.notice(if (x.id == null) i18n.tr("outras sessões encerradas") else i18n.tr("sessão encerrada"), "", false);
                 e.kind = .{ .sessions_data = api.sessions(a) catch return };
             },
             .bots => |x| {
@@ -829,7 +830,7 @@ pub const Worker = struct {
             },
             .server_secret => |x| {
                 const ticket = api.mfaTicketAuto(a, x.secret) catch |err| {
-                    self.notice("confirmação", manageError(err), true);
+                    self.notice(i18n.tr("confirmação"), manageError(err), true);
                     return;
                 };
                 defer std.crypto.secureZero(u8, ticket);
@@ -838,18 +839,18 @@ pub const Worker = struct {
                 switch (x.op) {
                     .delete_server => {
                         api.callQuiet(a, .DELETE, path, null, ticket) catch |err| {
-                            self.notice("apagar servidor", manageError(err), true);
+                            self.notice(i18n.tr("apagar servidor"), manageError(err), true);
                             return;
                         };
-                        self.notice("servidor apagado", "", false);
+                        self.notice(i18n.tr("servidor apagado"), "", false);
                     },
                     .transfer_owner => {
                         const b = try std.json.Stringify.valueAlloc(a, .{ .owner = x.target }, .{});
                         api.callQuiet(a, .PATCH, path, b, ticket) catch |err| {
-                            self.notice("passar a posse", manageError(err), true);
+                            self.notice(i18n.tr("passar a posse"), manageError(err), true);
                             return;
                         };
-                        self.notice("posse do servidor transferida", "", false);
+                        self.notice(i18n.tr("posse do servidor transferida"), "", false);
                     },
                 }
                 return;
@@ -860,30 +861,30 @@ pub const Worker = struct {
             .relate => |x| {
                 api.relate(a, x.op, x.target) catch |err| {
                     self.notice(switch (x.op) {
-                        .request => "pedido de amizade",
-                        .accept => "aceitar",
-                        .remove => "amizade",
-                        .block => "bloquear",
-                        .unblock => "desbloquear",
+                        .request => i18n.tr("pedido de amizade"),
+                        .accept => i18n.tr("aceitar"),
+                        .remove => i18n.tr("amizade"),
+                        .block => i18n.tr("bloquear"),
+                        .unblock => i18n.tr("desbloquear"),
                     }, relError(err), true);
                     return;
                 };
                 const who = if (x.name.len > 0) x.name else x.target;
                 const txt = switch (x.op) {
-                    .request => try std.fmt.allocPrint(a, "pedido de amizade enviado para {s}", .{who}),
-                    .accept => try std.fmt.allocPrint(a, "agora você e {s} são amigos", .{who}),
-                    .remove => try std.fmt.allocPrint(a, "amizade/pedido com {s} desfeito", .{who}),
-                    .block => try std.fmt.allocPrint(a, "{s} bloqueado(a)", .{who}),
-                    .unblock => try std.fmt.allocPrint(a, "{s} desbloqueado(a)", .{who}),
+                    .request => try i18n.allocPrint(a, "pedido de amizade enviado para {s}", .{who}),
+                    .accept => try i18n.allocPrint(a, "agora você e {s} são amigos", .{who}),
+                    .remove => try i18n.allocPrint(a, "amizade/pedido com {s} desfeito", .{who}),
+                    .block => try i18n.allocPrint(a, "{s} bloqueado(a)", .{who}),
+                    .unblock => try i18n.allocPrint(a, "{s} desbloqueado(a)", .{who}),
                 };
                 e.kind = .{ .notice = .{ .text = txt, .err = false } };
             },
             .create_group => |x| e.kind = .{ .dm_opened = api.createGroup(a, x.name, x.users) catch |err| {
-                self.notice("criar grupo", relError(err), true);
+                self.notice(i18n.tr("criar grupo"), relError(err), true);
                 return;
             } },
             .pin => |x| {
-                api.pin(a, x.channel, x.id, x.on) catch |err| self.notice(if (x.on) "não deu para fixar" else "não deu para desafixar", modError(err), true);
+                api.pin(a, x.channel, x.id, x.on) catch |err| self.notice(if (x.on) i18n.tr("não deu para fixar") else i18n.tr("não deu para desafixar"), modError(err), true);
                 return;
             },
             .search => |x| e.kind = .{ .search_results = .{
@@ -891,7 +892,7 @@ pub const Worker = struct {
                 .query = try a.dupe(u8, x.query),
                 .pinned = x.pinned,
                 .data = api.search(a, x.channel, if (x.pinned) null else x.query, x.pinned) catch |err| {
-                    self.notice("busca", modError(err), true);
+                    self.notice(i18n.tr("busca"), modError(err), true);
                     return;
                 },
             } },
@@ -916,7 +917,7 @@ pub const Worker = struct {
                 } };
             },
             .sync_unreads => e.kind = .{ .unreads = api.syncUnreads(a) catch |err| {
-                self.notice("não lidas", @errorName(err), true);
+                self.notice(i18n.tr("não lidas"), @errorName(err), true);
                 return;
             } },
             .ack => |x| {
@@ -931,8 +932,8 @@ pub const Worker = struct {
             .discover => |k| {
                 const data = fetchDiscover(self, a, k) catch |err| {
                     e.kind = .{ .discover_failed = .{ .kind = k, .reason = try a.dupe(u8, switch (err) {
-                        error.NoBuildId => "o stt.gg mudou de formato",
-                        error.TooLarge => "resposta grande demais",
+                        error.NoBuildId => i18n.tr("o stt.gg mudou de formato"),
+                        error.TooLarge => i18n.tr("resposta grande demais"),
                         else => @errorName(err),
                     }) } };
                     posted = true;
@@ -943,17 +944,17 @@ pub const Worker = struct {
             },
             .invite_preview => |code| {
                 const p = api.fetchInvite(a, code) catch |err| {
-                    self.notice("convite", if (err == error.HttpError) "convite inválido ou expirado" else @errorName(err), true);
+                    self.notice(i18n.tr("convite"), if (err == error.HttpError) i18n.tr("convite inválido ou expirado") else @errorName(err), true);
                     return;
                 };
                 e.kind = .{ .invite_preview = p };
             },
             .invite_join => |code| {
                 const r = api.joinInvite(a, code) catch |err| {
-                    self.notice("não entrou", if (api_mod.Client.lastError().len > 0) api_mod.Client.lastError() else @errorName(err), true);
+                    self.notice(i18n.tr("não entrou"), if (api_mod.Client.lastError().len > 0) api_mod.Client.lastError() else @errorName(err), true);
                     return;
                 };
-                const name = if (r.server) |s| s.name else if (r.channel) |ch| ch.name orelse "grupo" else "?";
+                const name = if (r.server) |s| s.name else if (r.channel) |ch| ch.name orelse i18n.tr("grupo") else "?";
                 e.kind = .{ .invite_joined = .{ .server_id = if (r.server) |s| s._id else null, .name = name } };
             },
             .bot_preview => |id| {
@@ -965,10 +966,10 @@ pub const Worker = struct {
             },
             .bot_add => |x| {
                 api.inviteBot(a, x.bot, x.server) catch |err| {
-                    self.notice("não adicionou o bot", if (api_mod.Client.lastError().len > 0) api_mod.Client.lastError() else @errorName(err), true);
+                    self.notice(i18n.tr("não adicionou o bot"), if (api_mod.Client.lastError().len > 0) api_mod.Client.lastError() else @errorName(err), true);
                     return;
                 };
-                self.notice("bot adicionado ao servidor", "", false);
+                self.notice(i18n.tr("bot adicionado ao servidor"), "", false);
                 return;
             },
             .member => |x| {
@@ -985,7 +986,7 @@ pub const Worker = struct {
             },
             .profile => |uid| {
                 const p = api.fetchProfile(a, uid) catch |err| {
-                    self.notice("perfil", @errorName(err), true);
+                    self.notice(i18n.tr("perfil"), @errorName(err), true);
                     return;
                 };
                 const bio = if (p.content) |c2| try a.dupe(u8, c2[0..@min(c2.len, 4000)]) else null;
@@ -1068,7 +1069,7 @@ pub fn fetchDiscover(self: *Worker, a: std.mem.Allocator, k: discover.Kind) !ev.
 /// Progresso do upload → evento (no máximo a cada 5%).
 /// Anexo já lido pelo App (bytes e nome higienizado).
 pub const Upload = struct { name: []const u8, data: []const u8 };
-/// anexos por mensagem (`message_attachments` do backend)
+/// anexos por mensagem (limite do servidor)
 pub const max_attachments = 5;
 
 const UploadProgress = struct {
@@ -1093,24 +1094,24 @@ const UploadProgress = struct {
     }
 };
 
-/// Recusas de reação (message_react.rs do backend). Curtas: dividem a barra de
+/// Recusas de reação. Curtas: dividem a barra de
 /// status com os atalhos. null = outro erro.
 fn reactError(err: anyerror) ?[]const u8 {
     const t = api_mod.Client.lastError();
     const eq = std.mem.eql;
-    if (err == error.RateLimited) return "muitas reações; espere um pouco";
+    if (err == error.RateLimited) return i18n.tr("muitas reações; espere um pouco");
     if (err != error.HttpError) return null; // rede: não há resposta do servidor
-    if (eq(u8, t, "MissingPermission")) return "sem permissão para essa reação aqui";
-    if (eq(u8, t, "InvalidOperation")) return "o servidor não aceita essa reação";
-    if (eq(u8, t, "NotFound")) return "a mensagem ou o emoji não existe mais";
+    if (eq(u8, t, "MissingPermission")) return i18n.tr("sem permissão para essa reação aqui");
+    if (eq(u8, t, "InvalidOperation")) return i18n.tr("o servidor não aceita essa reação");
+    if (eq(u8, t, "NotFound")) return i18n.tr("a mensagem ou o emoji não existe mais");
     return null;
 }
 
 fn failText(a: std.mem.Allocator, err: anyerror) ![]const u8 {
     const detail = api_mod.Client.lastError();
     return switch (err) {
-        error.Unauthorized => a.dupe(u8, "e-mail ou senha incorretos"),
-        error.RateLimited => a.dupe(u8, "muitas tentativas — espere um pouco"),
+        error.Unauthorized => a.dupe(u8, i18n.tr("e-mail ou senha incorretos")),
+        error.RateLimited => a.dupe(u8, i18n.tr("muitas tentativas — espere um pouco")),
         else => if (detail.len > 0)
             std.fmt.allocPrint(a, "{s} ({s})", .{ detail, @errorName(err) })
         else
@@ -1122,14 +1123,14 @@ fn loginResult(a: std.mem.Allocator, r: model.LoginResponse) !ev.Kind {
     if (std.mem.eql(u8, r.result, "Success")) {
         return .{ .login_ok = .{
             ._id = r._id orelse "",
-            .user_id = r.user_id orelse return .{ .login_failed = try a.dupe(u8, "resposta inválida") },
-            .token = r.token orelse return .{ .login_failed = try a.dupe(u8, "resposta inválida") },
+            .user_id = r.user_id orelse return .{ .login_failed = try a.dupe(u8, i18n.tr("resposta inválida")) },
+            .token = r.token orelse return .{ .login_failed = try a.dupe(u8, i18n.tr("resposta inválida")) },
             .name = r.name orelse "",
         } };
     }
     if (std.mem.eql(u8, r.result, "MFA")) {
         return .{ .login_mfa = .{ .ticket = r.ticket orelse "", .methods = r.allowed_methods orelse &.{} } };
     }
-    if (std.mem.eql(u8, r.result, "Disabled")) return .{ .login_failed = try a.dupe(u8, "conta desativada") };
+    if (std.mem.eql(u8, r.result, "Disabled")) return .{ .login_failed = try a.dupe(u8, i18n.tr("conta desativada")) };
     return .{ .login_failed = try a.dupe(u8, r.result) };
 }

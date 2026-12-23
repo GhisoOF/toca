@@ -85,6 +85,7 @@
     "channel-width": 24,
     "member-width": 24,
     "show-servers": true,
+    "show-channels": true,
     "show-members": true,
     "density": "cozy",
     "timestamp": "h24",
@@ -100,6 +101,8 @@
     "cursor-blink": true,
     "show-blocked": false,
     "role-colors": true,
-    "bold-names": true
+    "bold-names": true,
+    "show-avatars": true,
+    "image-max-rows": 12
   }
 }

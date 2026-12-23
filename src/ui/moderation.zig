@@ -1,8 +1,7 @@
-//! Diálogos de moderação e de sair do servidor, como os modais do for-web
-//! (components/modal/modals/KickMember, BanMember, TimeoutMember,
-//! RemoveTimeout, LeaveServer). A ação vai para o worker; o resultado volta
+//! Diálogos de moderação e de sair do servidor. A ação vai para o worker; o resultado volta
 //! como aviso e o estado chega pelo Bonfire (ServerMemberLeave/Update).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const views = @import("views.zig");
@@ -11,7 +10,6 @@ const worker = @import("../worker.zig");
 
 pub const Kind = enum { kick, ban, timeout, untimeout, leave };
 
-/// Opções iguais às do for-web.
 const timeouts = [_]struct { secs: u32, label: []const u8 }{
     .{ .secs = 60, .label = "60 segundos" },
     .{ .secs = 300, .label = "5 minutos" },
@@ -74,7 +72,7 @@ fn name(app: *App) []const u8 {
 }
 
 fn serverName(app: *App) []const u8 {
-    const sv = app.store.server(app.moder.server()) orelse return "o servidor";
+    const sv = app.store.server(app.moder.server()) orelse return i18n.tr("o servidor");
     return sv.name[0..@min(sv.name.len, 48)];
 }
 
@@ -84,11 +82,11 @@ pub fn draw(app: *App) void {
     const a = app.fa();
     const s = &app.moder;
     const title = switch (s.kind) {
-        .kick => std.fmt.allocPrint(a, "expulsar {s}", .{name(app)}),
-        .ban => std.fmt.allocPrint(a, "banir {s}", .{name(app)}),
-        .timeout => std.fmt.allocPrint(a, "castigar {s}", .{name(app)}),
-        .untimeout => std.fmt.allocPrint(a, "tirar o castigo de {s}", .{name(app)}),
-        .leave => std.fmt.allocPrint(a, "sair de {s}?", .{serverName(app)}),
+        .kick => i18n.allocPrint(a, "expulsar {s}", .{name(app)}),
+        .ban => i18n.allocPrint(a, "banir {s}", .{name(app)}),
+        .timeout => i18n.allocPrint(a, "castigar {s}", .{name(app)}),
+        .untimeout => i18n.allocPrint(a, "tirar o castigo de {s}", .{name(app)}),
+        .leave => i18n.allocPrint(a, "sair de {s}?", .{serverName(app)}),
     } catch "";
     const h: i32 = switch (s.kind) {
         .ban => 9,
@@ -100,43 +98,43 @@ pub fn draw(app: *App) void {
     const dim = t.get(.tertiary_foreground);
     const fg = t.get(.foreground);
     const body = switch (s.kind) {
-        .kick => std.fmt.allocPrint(a, "{s} sai do servidor; pode voltar com um convite.", .{name(app)}),
-        .ban => std.fmt.allocPrint(a, "{s} sai e não volta enquanto estiver banido(a).", .{name(app)}),
-        .timeout => std.fmt.allocPrint(a, "{s} não vai poder interagir no servidor até o castigo acabar.", .{name(app)}),
-        .untimeout => std.fmt.allocPrint(a, "O castigo de {s} acaba agora.", .{name(app)}),
-        .leave => a.dupe(u8, "Você só volta se alguém te convidar de novo."),
+        .kick => i18n.allocPrint(a, "{s} sai do servidor; pode voltar com um convite.", .{name(app)}),
+        .ban => i18n.allocPrint(a, "{s} sai e não volta enquanto estiver banido(a).", .{name(app)}),
+        .timeout => i18n.allocPrint(a, "{s} não vai poder interagir no servidor até o castigo acabar.", .{name(app)}),
+        .untimeout => i18n.allocPrint(a, "O castigo de {s} acaba agora.", .{name(app)}),
+        .leave => a.dupe(u8, i18n.tr("Você só volta se alguém te convidar de novo.")),
     } catch "";
     _ = g.text(inner.x, y, body, .{ .fg = fg, .max = inner.w });
     y += 2;
     switch (s.kind) {
         .ban => {
             const sel0 = s.field == 0;
-            _ = g.text(inner.x, y, "Motivo", .{ .fg = if (sel0) t.get(.accent) else dim, .style = .{ .bold = sel0 } });
+            _ = g.text(inner.x, y, i18n.tr("Motivo"), .{ .fg = if (sel0) t.get(.accent) else dim, .style = .{ .bold = sel0 } });
             app.overlay_input.render(g, .{ .x = inner.x + 19, .y = y, .w = inner.w - 19, .h = 1 }, .{
                 .fg = fg,
                 .bg = t.tuiColor(.input_bg),
-                .placeholder = "opcional (aparece na lista de banidos)",
+                .placeholder = i18n.tr("opcional (aparece na lista de banidos)"),
                 .placeholder_fg = dim,
                 .focused = sel0,
             });
             y += 2;
-            option(app, inner.x, y, inner.w, "Apagar mensagens", ban_history[s.opt].label, s.field == 1);
+            option(app, inner.x, y, inner.w, i18n.tr("Apagar mensagens"), i18n.dyn(ban_history[s.opt].label), s.field == 1);
         },
-        .timeout => option(app, inner.x, y, inner.w, "Duração", timeouts[s.opt].label, true),
+        .timeout => option(app, inner.x, y, inner.w, i18n.tr("Duração"), i18n.dyn(timeouts[s.opt].label), true),
         .leave => {
             const box = if (s.silent) "[x]" else "[ ]";
-            _ = g.text(inner.x, y, std.fmt.allocPrint(a, "{s} Não avisar os outros que eu saí (Espaço)", .{box}) catch "", .{ .fg = fg, .style = .{ .bold = s.silent } });
+            _ = g.text(inner.x, y, i18n.allocPrint(a, "{s} Não avisar os outros que eu saí (Espaço)", .{box}) catch "", .{ .fg = fg, .style = .{ .bold = s.silent } });
         },
         else => {},
     }
     if (!typing(app)) g.cursor = null;
     const danger = s.kind == .kick or s.kind == .ban or s.kind == .leave;
     const K = views.actKey;
-    const ok: views.Act = .{ .k = "Enter", .label = "confirma", .press = .{ .code = c.SDLK_RETURN }, .danger = danger };
+    const ok: views.Act = .{ .k = "Enter", .label = i18n.tr("confirma"), .press = .{ .code = c.SDLK_RETURN }, .danger = danger };
     const acts: []const views.Act = switch (s.kind) {
-        .ban => &.{ ok, views.act_esc_cancel, K(c.SDLK_TAB, "Tab", "motivo ↔ apagar mensagens"), K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", "opção") },
-        .timeout => &.{ ok, views.act_esc_cancel, K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", "duração") },
-        .leave => &.{ ok, views.act_esc_cancel, .{ .k = "Espaço", .label = "avisar ou não", .press = .{ .char = ' ' } } },
+        .ban => &.{ ok, views.act_esc_cancel, K(c.SDLK_TAB, "Tab", i18n.tr("motivo ↔ apagar mensagens")), K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", i18n.tr("opção")) },
+        .timeout => &.{ ok, views.act_esc_cancel, K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", i18n.tr("duração")) },
+        .leave => &.{ ok, views.act_esc_cancel, .{ .k = i18n.tr("Espaço"), .label = i18n.tr("avisar ou não"), .press = .{ .char = ' ' } } },
         else => &.{ ok, views.act_esc_cancel },
     };
     const ar = views.actRows(inner.w, acts);
@@ -222,10 +220,10 @@ fn confirm(app: *App) void {
     app.worker.submit(j);
     app.closeOverlay();
     app.setNotice("{s}…", .{switch (s.kind) {
-        .kick => "expulsando",
-        .ban => "banindo",
-        .timeout => "castigando",
-        .untimeout => "tirando o castigo",
-        .leave => "saindo do servidor",
+        .kick => i18n.tr("expulsando"),
+        .ban => i18n.tr("banindo"),
+        .timeout => i18n.tr("castigando"),
+        .untimeout => i18n.tr("tirando o castigo"),
+        .leave => i18n.tr("saindo do servidor"),
     }}, false);
 }

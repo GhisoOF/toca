@@ -1,8 +1,8 @@
-//! Menu de notificações de um servidor ou canal (o submenu "Notifications"
-//! e "Mute" do for-web): nível (padrão, todas, só menções, nada) e silenciar
+//! Menu de notificações de um servidor ou canal: nível (padrão, todas, só menções, nada) e silenciar
 //! por um tempo. A escolha vai para as configurações sincronizadas, então
-//! vale também no cliente oficial.
+//! vale em qualquer cliente do Stoat.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const Rect = @import("grid.zig").Rect;
@@ -31,7 +31,6 @@ const Item = union(enum) {
     unmute: void,
 };
 
-/// Durações do for-web (ServerContextMenu / NotificationContextMenu).
 const durations = [_]struct { min: ?i64, label: []const u8 }{
     .{ .min = 15, .label = "Silenciar por 15 minutos" },
     .{ .min = 60, .label = "Silenciar por 1 hora" },
@@ -98,18 +97,18 @@ fn chosen(app: *App) struct { set: ?prefs.Level, inherited: prefs.Level } {
 fn label(app: *App, a: std.mem.Allocator, it: Item) []const u8 {
     return switch (it) {
         .level => |l| if (l) |x| switch (x) {
-            .all => "Todas as mensagens",
-            .mention => "Só menções",
-            .none => "Nada",
-        } else std.fmt.allocPrint(a, "Padrão ({s})", .{chosen(app).inherited.label()}) catch "Padrão",
+            .all => i18n.tr("Todas as mensagens"),
+            .mention => i18n.tr("Só menções"),
+            .none => i18n.tr("Nada"),
+        } else i18n.allocPrint(a, "Padrão ({s})", .{chosen(app).inherited.label()}) catch i18n.tr("Padrão"),
         .mute => |min| for (durations) |d| {
-            if (d.min == min) break d.label;
-        } else "Silenciar",
+            if (d.min == min) break i18n.dyn(d.label);
+        } else i18n.tr("Silenciar"),
         .unmute => blk: {
-            const mu = currentMute(app) orelse break :blk "Reativar";
-            const u = mu.until orelse break :blk "Reativar (silenciado até reativar)";
+            const mu = currentMute(app) orelse break :blk i18n.tr("Reativar");
+            const u = mu.until orelse break :blk i18n.tr("Reativar (silenciado até reativar)");
             const lt = sys.localTime(@intCast(@max(u, 0)));
-            break :blk std.fmt.allocPrint(a, "Reativar (silenciado até {d:0>2}:{d:0>2})", .{ lt.hour, lt.min }) catch "Reativar";
+            break :blk i18n.allocPrint(a, "Reativar (silenciado até {d:0>2}:{d:0>2})", .{ lt.hour, lt.min }) catch i18n.tr("Reativar");
         },
     };
 }
@@ -117,8 +116,8 @@ fn label(app: *App, a: std.mem.Allocator, it: Item) []const u8 {
 fn title(app: *App) []const u8 {
     const m = &app.nmenu;
     return switch (m.target) {
-        .server => if (app.store.server(m.id())) |sv| sv.name else "servidor",
-        .channel => if (app.store.channels.get(m.id())) |ch| app.store.channelName(ch) else "canal",
+        .server => if (app.store.server(m.id())) |sv| sv.name else i18n.tr("servidor"),
+        .channel => if (app.store.channels.get(m.id())) |ch| app.store.channelName(ch) else i18n.tr("canal"),
     };
 }
 
@@ -139,7 +138,7 @@ pub fn draw(app: *App) void {
     const r: Rect = .{ .x = x, .y = y, .w = w, .h = h };
     g.occlude(.{ .x = r.x, .y = r.y, .w = r.w + 1, .h = r.h + 1 });
     g.fill(.{ .x = r.x + 1, .y = r.y + 1, .w = r.w, .h = r.h }, t.get(.background).mix(Color.black, 120));
-    const ttl = std.fmt.allocPrint(a, "notificações · {s}", .{title(app)}) catch "notificações";
+    const ttl = i18n.allocPrint(a, "notificações · {s}", .{title(app)}) catch i18n.tr("notificações");
     g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = ttl[0..@min(ttl.len, 60)], .title_fg = t.get(.accent) });
     const inner = r.inset(1);
     const bg = t.get(.secondary_background);
@@ -162,7 +161,7 @@ pub fn draw(app: *App) void {
         app.addHit(.{ .x = inner.x, .y = ry, .w = inner.w, .h = 1 }, .{ .menu_item = @intCast(i) });
         ry += 1;
     }
-    _ = g.text(inner.x, inner.y + inner.h - 1, "↑↓ · Enter · Esc fecha", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
+    _ = g.text(inner.x, inner.y + inner.h - 1, i18n.tr("↑↓ · Enter · Esc fecha"), .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
 }
 
 fn activate(app: *App, it: Item) void {

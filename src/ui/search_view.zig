@@ -1,8 +1,9 @@
 //! Busca de mensagens no canal (Ctrl+F, /buscar) e mensagens fixadas
-//! (/fixadas, paleta) — o TextSearchSidebar do for-web, que usa a mesma rota
+//! (/fixadas, paleta), as duas na mesma rota
 //! (`POST /channels/{id}/search`, com `pinned: true` para as fixadas).
 //! Enter vai até a mensagem no chat (puxa histórico se precisar).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const ev = @import("../events.zig");
@@ -106,17 +107,17 @@ pub fn draw(app: *App) void {
     const h: i32 = @max(8, b.h - 8);
     const ch_name = if (app.currentChannel()) |cc| app.store.channelName(cc) else "?";
     const title = if (st.pinned)
-        std.fmt.allocPrint(a, "fixadas · #{s}", .{ch_name}) catch "fixadas"
+        i18n.allocPrint(a, "fixadas · #{s}", .{ch_name}) catch i18n.tr("fixadas")
     else
-        std.fmt.allocPrint(a, "busca · \"{s}\" em #{s}", .{ st.query(), ch_name }) catch "busca";
+        i18n.allocPrint(a, "busca · \"{s}\" em #{s}", .{ st.query(), ch_name }) catch i18n.tr("busca");
     const inner = views.overlayBox(app, 96, h, title);
     var y = inner.y;
     if (st.loading) {
-        _ = g.text(inner.x + 1, y, "buscando…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        _ = g.text(inner.x + 1, y, i18n.tr("buscando…"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         return;
     }
     if (st.msgs.len == 0) {
-        _ = g.text(inner.x + 1, y, if (st.pinned) "nenhuma mensagem fixada neste canal" else "nada encontrado", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        _ = g.text(inner.x + 1, y, if (st.pinned) i18n.tr("nenhuma mensagem fixada neste canal") else i18n.tr("nada encontrado"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         return;
     }
     const per: usize = 3; // nome+data, texto, espaço
@@ -137,11 +138,11 @@ pub fn draw(app: *App) void {
         const ms = model.ulidTimestamp(m._id) orelse 0;
         const lt = sys.localTime(ms);
         _ = g.text(x + 2, y, std.fmt.allocPrint(a, "{d:0>2}/{d:0>2}/{d} {d:0>2}:{d:0>2}", .{ lt.day, lt.mon, lt.year, lt.hour, lt.min }) catch "", .{ .fg = t.tuiColor(.timestamp) });
-        if (m.pinned and !st.pinned) _ = g.textRight(inner.x + inner.w - 1, y, "[fixada]", .{ .fg = t.get(.warning) });
-        const body = if (m.content) |ct| views.plainInline(app, a, ct, sid) else if (m.attachments) |at| (std.fmt.allocPrint(a, "[{d} anexo(s)]", .{at.len}) catch "") else "";
+        if (m.pinned and !st.pinned) _ = g.textRight(inner.x + inner.w - 1, y, i18n.tr("[fixada]"), .{ .fg = t.get(.warning) });
+        const body = if (m.content) |ct| views.plainInline(app, a, ct, sid) else if (m.attachments) |at| (i18n.allocPrint(a, "[{d} anexo(s)]", .{at.len}) catch "") else "";
         _ = g.text(inner.x + 2, y + 1, body, .{ .fg = if (is_sel) t.get(.foreground) else t.get(.secondary_foreground), .max = inner.w - 3 });
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 2 }, .{ .list_item = i });
         y += @intCast(per);
     }
-    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ .{ .k = std.fmt.allocPrint(a, "{d}", .{st.msgs.len}) catch "", .label = "resultado(s)" }, views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "vai até a mensagem"), views.act_esc_close });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ .{ .k = std.fmt.allocPrint(a, "{d}", .{st.msgs.len}) catch "", .label = i18n.tr("resultado(s)") }, views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("vai até a mensagem")), views.act_esc_close });
 }

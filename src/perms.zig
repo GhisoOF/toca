@@ -1,12 +1,11 @@
-//! Permissões de servidor do Stoat, calculadas como o backend faz
-//! (core/permissions/src/impl.rs, calculate_server_permissions), para o toca
-//! só mostrar ações que o servidor vai aceitar. O servidor continua sendo a
+//! Permissões de servidor do Stoat, calculadas como o servidor faz,
+//! para o toca só mostrar ações que o servidor vai aceitar. O servidor continua sendo a
 //! verdade: um erro dele aparece como aviso.
 const std = @import("std");
 const model = @import("net/model.zig");
 const Store = @import("store.zig").Store;
 
-/// Bits (core/permissions/src/models/channel.rs).
+/// Bits do protocolo.
 pub const Perm = enum(u6) {
     manage_channel = 0,
     manage_server = 1,
@@ -90,7 +89,7 @@ pub fn parseIso(s: []const u8) ?i64 {
     return ((days * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms - off_min * 60_000;
 }
 
-/// ms desde 1970 → "AAAA-MM-DDTHH:MM:SS.mmmZ" (UTC), o formato do backend.
+/// ms desde 1970 → "AAAA-MM-DDTHH:MM:SS.mmmZ" (UTC), o formato do protocolo.
 pub fn formatIso(buf: []u8, ms: i64) ![]const u8 {
     const days = @divFloor(ms, 86_400_000);
     const rem = ms - days * 86_400_000;

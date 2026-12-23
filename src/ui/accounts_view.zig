@@ -2,6 +2,7 @@
 //! conta nesta janela, abrir uma conta noutra janela (lado a lado), adicionar
 //! e remover. Ver accounts.zig.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const accounts = @import("../accounts.zig");
@@ -40,7 +41,7 @@ pub fn draw(app: *App) void {
     const rs = rows(app, &rb);
     if (app.acc_sel >= rs.len) app.acc_sel = @intCast(rs.len - 1);
     const h: i32 = @as(i32, @intCast(rs.len)) * 2 + 5;
-    const inner = views.overlayBox(app, @min(70, g.bounds().w - 2), h, "Contas");
+    const inner = views.overlayBox(app, @min(70, g.bounds().w - 2), h, i18n.tr("Contas"));
     g.cursor = null;
     const bg = t.get(.secondary_background);
     const a = app.fa();
@@ -52,7 +53,7 @@ pub fn draw(app: *App) void {
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 2 }, .{ .menu_item = @intCast(i) });
         if (sel) _ = g.text(inner.x, y, t.glyph(.selected), .{ .fg = t.get(.accent), .bg = rbg, .max = 1 });
         switch (r) {
-            .add => _ = g.text(inner.x + 2, y, "+ Adicionar conta", .{ .fg = t.get(.accent), .bg = rbg, .style = .{ .bold = sel } }),
+            .add => _ = g.text(inner.x + 2, y, i18n.tr("+ Adicionar conta"), .{ .fg = t.get(.accent), .bg = rbg, .style = .{ .bold = sel } }),
             .conta => |ct| {
                 const here = ct == app.cur;
                 var x = inner.x + 2;
@@ -64,24 +65,24 @@ pub fn draw(app: *App) void {
                 };
                 x += g.text(x, y, "●", .{ .fg = dot, .bg = rbg }) + 1;
                 x += g.text(x, y, accounts.displayName(ct), .{ .fg = t.get(.foreground), .bg = rbg, .style = .{ .bold = true }, .max = 30 }) + 2;
-                if (here) x += g.text(x, y, "(nesta janela)", .{ .fg = t.get(.accent), .bg = rbg }) + 2;
+                if (here) x += g.text(x, y, i18n.tr("(nesta janela)"), .{ .fg = t.get(.accent), .bg = rbg }) + 2;
                 const b = accounts.badge(ct);
                 if (b.mentions > 0) {
                     const s = std.fmt.allocPrint(a, " @{d} ", .{b.mentions}) catch "";
                     _ = g.text(x, y, s, .{ .fg = t.get(.@"error").contrasting(), .bg = t.get(.@"error"), .style = .{ .bold = true } });
                 } else if (b.unread and !here) {
-                    _ = g.text(x, y, "não lidas", .{ .fg = t.get(.secondary_foreground), .bg = rbg });
+                    _ = g.text(x, y, i18n.tr("não lidas"), .{ .fg = t.get(.secondary_foreground), .bg = rbg });
                 }
                 const host = markdown.urlHost(ct.instance);
-                const sub = std.fmt.allocPrint(a, "{s}{s}", .{ if (host.len > 0) host else ct.instance, if (ct.slot == 0) " · principal" else "" }) catch "";
+                const sub = std.fmt.allocPrint(a, "{s}{s}", .{ if (host.len > 0) host else ct.instance, if (ct.slot == 0) i18n.tr(" · principal") else "" }) catch "";
                 _ = g.text(inner.x + 4, y + 1, sub, .{ .fg = t.get(.tertiary_foreground), .bg = rbg, .max = inner.w - 4 });
             },
         }
     }
     const foot_y = inner.y + inner.h - 2;
     _ = views.drawActsBg(app, .{ .x = inner.x, .y = foot_y, .w = inner.w, .h = 2 }, &.{
-        views.actKey(c.SDLK_RETURN, "Enter", "troca nesta janela (sai da call)"), views.actCh('j', "abre noutra janela"),
-        views.actCh('a', "adiciona conta"),                                       views.actCh('x', "remove"),
+        views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("troca nesta janela (sai da call)")), views.actCh('j', i18n.tr("abre noutra janela")),
+        views.actCh('a', i18n.tr("adiciona conta")),                                       views.actCh('x', i18n.tr("remove")),
         views.act_esc_close,
     }, bg);
 }

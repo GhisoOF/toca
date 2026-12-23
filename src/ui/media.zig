@@ -3,6 +3,7 @@
 //! "media" do config (on / click / off). Os bytes remotos nunca são
 //! decodificados aqui — só chegam RGBA prontos do processo isolado.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const Io = std.Io;
 const service = @import("../media/service.zig");
@@ -143,7 +144,7 @@ pub const Media = struct {
     pub fn lookup(self: *Media, tag: service.Tag, id: []const u8) Lookup {
         if (self.mode == .off or self.svc == null) return .off;
         var kb: [128]u8 = undefined;
-        const k = service.key(&kb, .{ .tag = tag, .id = id }) orelse return .{ .failed = "id inválido" };
+        const k = service.key(&kb, .{ .tag = tag, .id = id }) orelse return .{ .failed = i18n.tr("id inválido") };
         if (self.tex.contains(k)) {
             const d = self.dims.get(k) orelse .{ 0, 0 };
             const owned = self.dims.getKey(k) orelse return .loading;

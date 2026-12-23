@@ -12,6 +12,7 @@
 //! instância do config.json). As outras ficam em ~/.local/share/toca/contas/N/
 //! (session.json + conta.json com a instância e o último canal), 0700/0600.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
 const config = @import("config.zig");
@@ -445,8 +446,8 @@ pub fn openWindow(app: *App, ct: *Conta) void {
 pub fn displayName(ct: *Conta) []const u8 {
     const st = ct.store();
     if (st.users.get(st.self_id)) |u| return u.username;
-    if (!ct.hasSession()) return "(sem login)";
-    return "conectando…";
+    if (!ct.hasSession()) return i18n.tr("(sem login)");
+    return i18n.tr("conectando…");
 }
 
 pub const Badge = struct { unread: bool = false, mentions: u32 = 0 };

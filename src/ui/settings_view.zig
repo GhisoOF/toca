@@ -2,6 +2,7 @@
 //! para mudar no config.json, mais atalhos para as telas específicas (tema,
 //! áudio, contas, notificações do servidor/canal). Vale na hora e fica salvo.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const views = @import("views.zig");
@@ -11,6 +12,7 @@ const config = @import("../config.zig");
 const theme = @import("../theme/theme.zig");
 
 pub const Row = enum {
+    language,
     // avisos
     notifications,
     notify_sound,
@@ -49,66 +51,72 @@ pub fn open(app: *App) void {
 
 fn section(row: Row) ?[]const u8 {
     return switch (row) {
-        .notifications => "Avisos",
-        .timestamp => "Mensagens",
-        .media => "Mídia",
-        .renderer => "Janela (vale ao reabrir o toca)",
-        .go_notif_server => "Outras telas",
+        .notifications => i18n.tr("Avisos"),
+        .timestamp => i18n.tr("Mensagens"),
+        .media => i18n.tr("Mídia"),
+        .renderer => i18n.tr("Janela (vale ao reabrir o toca)"),
+        .go_notif_server => i18n.tr("Outras telas"),
         else => null,
     };
 }
 
 fn label(row: Row) []const u8 {
     return switch (row) {
-        .notifications => "Notificações do sistema",
-        .notify_sound => "Som na notificação",
-        .flash => "Piscar a janela em menção",
-        .typing => "Enviar \"digitando…\"",
-        .timestamp => "Hora das mensagens",
-        .seconds => "Mostrar segundos",
-        .avatars => "Avatares e ícones",
-        .density => "Densidade",
-        .media => "Imagens",
-        .cache => "Cache de imagens",
-        .renderer => "Desenho",
-        .video => "Driver de vídeo",
-        .go_notif_server => "Notificações do servidor…",
-        .go_notif_channel => "Notificações do canal…",
-        .go_theme => "Tema e cores… (F2)",
-        .go_audio => "Áudio e voz… (F3)",
-        .go_accounts => "Contas… (Alt+A)",
-        .go_friends => "Amigos e bloqueados… (/amigos)",
-        .go_account => "Minha conta: perfil e sessões… (/conta)",
-        .go_bots => "Meus bots… (/bots)",
+        .language => i18n.tr("Idioma"),
+        .notifications => i18n.tr("Notificações do sistema"),
+        .notify_sound => i18n.tr("Som na notificação"),
+        .flash => i18n.tr("Piscar a janela em menção"),
+        .typing => i18n.tr("Enviar \"digitando…\""),
+        .timestamp => i18n.tr("Hora das mensagens"),
+        .seconds => i18n.tr("Mostrar segundos"),
+        .avatars => i18n.tr("Avatares e ícones"),
+        .density => i18n.tr("Densidade"),
+        .media => i18n.tr("Imagens"),
+        .cache => i18n.tr("Cache de imagens"),
+        .renderer => i18n.tr("Desenho"),
+        .video => i18n.tr("Driver de vídeo"),
+        .go_notif_server => i18n.tr("Notificações do servidor…"),
+        .go_notif_channel => i18n.tr("Notificações do canal…"),
+        .go_theme => i18n.tr("Tema e cores… (F2)"),
+        .go_audio => i18n.tr("Áudio e voz… (F3)"),
+        .go_accounts => i18n.tr("Contas… (Alt+A)"),
+        .go_friends => i18n.tr("Amigos e bloqueados… (/amigos)"),
+        .go_account => i18n.tr("Minha conta: perfil e sessões… (/conta)"),
+        .go_bots => i18n.tr("Meus bots… (/bots)"),
     };
 }
 
+fn language(app: *const App) []const u8 {
+    return app.cfg.language orelse "auto";
+}
+
 fn yesNo(b: bool) []const u8 {
-    return if (b) "sim" else "não";
+    return if (b) i18n.tr("sim") else i18n.tr("não");
 }
 
 fn value(app: *App, a: std.mem.Allocator, row: Row) []const u8 {
     const lay = &app.theme.layout;
     return switch (row) {
-        .notifications => if (!app.cfg.notifications) "não" else if (!app.notifier.available.load(.acquire)) "sim (sem servidor de notificações)" else "sim",
+        .language => if (std.mem.eql(u8, language(app), "auto")) i18n.allocPrint(a, "automático ({s})", .{i18n.nativeName(i18n.lang())}) catch "" else i18n.nativeName(i18n.lang()),
+        .notifications => if (!app.cfg.notifications) i18n.tr("não") else if (!app.notifier.available.load(.acquire)) i18n.tr("sim (sem servidor de notificações)") else i18n.tr("sim"),
         .notify_sound => yesNo(app.cfg.notify_sound),
         .flash => yesNo(app.cfg.flash_on_mention),
         .typing => yesNo(app.cfg.send_typing),
         .timestamp => switch (lay.timestamp) {
-            .h24 => "24 horas",
-            .h12 => "12 horas (AM/PM)",
-            .off => "não mostrar",
+            .h24 => i18n.tr("24 horas"),
+            .h12 => i18n.tr("12 horas (AM/PM)"),
+            .off => i18n.tr("não mostrar"),
         },
         .seconds => yesNo(lay.show_seconds),
         .avatars => yesNo(lay.show_avatars),
-        .density => if (lay.density == .compact) "compacta" else "confortável",
+        .density => if (lay.density == .compact) i18n.tr("compacta") else i18n.tr("confortável"),
         .media => switch (media_mod.Mode.parse(app.cfg.media)) {
-            .on => "mostrar",
-            .click => "só ao pedir (v)",
-            .off => "não baixar",
+            .on => i18n.tr("mostrar"),
+            .click => i18n.tr("só ao pedir (v)"),
+            .off => i18n.tr("não baixar"),
         },
-        .cache => std.fmt.allocPrint(a, "{d} MB (vale ao reabrir)", .{app.cfg.media_cache_mb}) catch "",
-        .renderer => if (std.mem.eql(u8, app.cfg.renderer, "gpu")) "GPU (OpenGL)" else "software (leve)",
+        .cache => i18n.allocPrint(a, "{d} MB (vale ao reabrir)", .{app.cfg.media_cache_mb}) catch "",
+        .renderer => if (std.mem.eql(u8, app.cfg.renderer, "gpu")) i18n.tr("GPU (OpenGL)") else i18n.tr("software (leve)"),
         .video => app.cfg.video,
         else => "",
     };
@@ -138,6 +146,10 @@ fn adjust(app: *App, dir: i32) void {
     const lay = &app.theme.layout;
     var theme_changed = false;
     switch (row) {
+        .language => {
+            app.cfg.language = cycleStr(language(app), &.{ "auto", "pt", "en", "es" }, dir);
+            i18n.set(i18n.fromConfig(language(app), app.env));
+        },
         .notifications => {
             app.cfg.notifications = !app.cfg.notifications;
             // ligou e a thread nunca subiu (estava desligado ao abrir o toca)
@@ -224,12 +236,12 @@ pub fn draw(app: *App) void {
     for (rows) |r| {
         if (section(r) != null) n_sections += 1;
     }
-    const acts = [_]views.Act{ views.act_nav, views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", "muda"), views.actKey(c.SDLK_RETURN, "Enter", "muda/abre"), views.act_esc_close, .{ .k = "✓", .label = "salva sozinho no config.json" } };
+    const acts = [_]views.Act{ views.act_nav, views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", i18n.tr("muda")), views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("muda/abre")), views.act_esc_close, .{ .k = "✓", .label = i18n.tr("salva sozinho no config.json") } };
     const box_w: i32 = @min(76, g.bounds().w - 4);
     const ar = views.actRows(box_w - 6, &acts);
     // linhas do conteúdo: instância + cada linha + 2 por seção
     const total: i32 = 1 + @as(i32, @intCast(rows.len)) + n_sections * 2;
-    const inner = views.overlayBox(app, box_w, @min(g.bounds().h - 2, total + 3 + ar), "configurações");
+    const inner = views.overlayBox(app, box_w, @min(g.bounds().h - 2, total + 3 + ar), i18n.tr("configurações"));
     const label_w = 28;
     const val_x = inner.x + 1 + label_w;
     const avail = inner.h - 1 - ar;
@@ -244,7 +256,7 @@ pub fn draw(app: *App) void {
     const top = inner.y;
     // instância (só leitura: outra instância é outra conta)
     if (skip == 0) {
-        _ = g.text(inner.x + 1, top, "Instância", .{ .fg = t.get(.tertiary_foreground) });
+        _ = g.text(inner.x + 1, top, i18n.tr("Instância"), .{ .fg = t.get(.tertiary_foreground) });
         _ = g.text(val_x + 2, top, app.cur.instance, .{ .fg = t.get(.secondary_foreground), .max = inner.x + inner.w - val_x - 3 });
     }
     line += 1;
@@ -277,7 +289,7 @@ pub fn draw(app: *App) void {
             }
         }
     }
-    if (skip > 0) _ = g.textRight(inner.x + inner.w - 1, top, "▲ mais acima", .{ .fg = t.get(.tertiary_foreground) });
-    if (skip + avail < total) _ = g.textRight(inner.x + inner.w - 1, top + avail - 1, "▼ mais abaixo", .{ .fg = t.get(.tertiary_foreground) });
+    if (skip > 0) _ = g.textRight(inner.x + inner.w - 1, top, i18n.tr("▲ mais acima"), .{ .fg = t.get(.tertiary_foreground) });
+    if (skip + avail < total) _ = g.textRight(inner.x + inner.w - 1, top + avail - 1, i18n.tr("▼ mais abaixo"), .{ .fg = t.get(.tertiary_foreground) });
     _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - ar, .w = inner.w - 2, .h = ar }, &acts);
 }

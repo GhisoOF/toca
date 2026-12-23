@@ -4,6 +4,7 @@
 //! O dispositivo é local (a nossa câmera, não dado remoto): o MJPEG é
 //! decodificado aqui mesmo, com a libjpeg-turbo, com limite de tamanho.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const capture = @import("capture.zig");
 
@@ -49,7 +50,7 @@ pub const Camera = struct {
         const n = @min(p.len, self.path.len);
         @memcpy(self.path[0..n], p[0..n]);
         self.path_len = n;
-        return .{ .ctx = self, .grabFn = grab, .deinitFn = deinit, .name = if (self.mjpeg) "câmera (MJPEG)" else "câmera (YUYV)" };
+        return .{ .ctx = self, .grabFn = grab, .deinitFn = deinit, .name = if (self.mjpeg) i18n.tr("câmera (MJPEG)") else i18n.tr("câmera (YUYV)") };
     }
 
     fn grab(ctx: *anyopaque, gpa: std.mem.Allocator, out: *capture.Owned) !bool {

@@ -2,14 +2,14 @@
 //! thread própria com conexão privada (as chamadas bloqueiam um pouco e não
 //! podem segurar o loop do SDL).
 //!
-//! - Uma notificação por canal: a nova substitui a anterior (`replaces_id`),
-//!   como o `tag: channelId` do for-web.
+//! - Uma notificação por canal: a nova substitui a anterior (`replaces_id`).
 //! - Clicar ("default") manda `notify_open` para o app abrir o canal.
 //! - Texto remoto: sem controle/bidi e com `& < >` escapados (o servidor de
 //!   notificações pode interpretar markup no corpo).
 //! - Sem sessão D-Bus (ou sem servidor de notificações): fica desligado e
 //!   avisa uma vez no log.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const c = @import("c");
 const ev = @import("events.zig");
 const width = @import("ui/width.zig");
@@ -162,7 +162,9 @@ pub const Notifier = struct {
         // ações: clicar na notificação abre o canal
         var acts: c.DBusMessageIter = undefined;
         _ = c.dbus_message_iter_open_container(&it, c.DBUS_TYPE_ARRAY, "s", &acts);
-        for ([_][*:0]const u8{ "default", "Abrir" }) |s| {
+        var ob: [32]u8 = undefined;
+        const open_label = std.fmt.bufPrintSentinel(&ob, "{s}", .{i18n.tr("Abrir")}, 0) catch "toca";
+        for ([_][*:0]const u8{ "default", open_label.ptr }) |s| {
             var sp = s;
             _ = c.dbus_message_iter_append_basic(&acts, c.DBUS_TYPE_STRING, @ptrCast(&sp));
         }

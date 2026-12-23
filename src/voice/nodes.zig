@@ -1,4 +1,4 @@
-//! Escolha do nó de voz (LiveKit) — como o for-web, mede a latência de cada
+//! Escolha do nó de voz (LiveKit): mede a latência de cada
 //! `features.livekit.nodes[].public_url` e usa o mais rápido. Aqui a medida
 //! é o tempo da conexão TCP (DNS + SYN/ACK), bloqueante: roda no worker.
 const std = @import("std");

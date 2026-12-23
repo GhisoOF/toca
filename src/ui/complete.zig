@@ -1,12 +1,12 @@
 //! Autocompletar do campo de mensagem: @usuário, %cargo, #canal e :emoji:.
-//! Mesmas regras do for-web (`codeMirrorAutoCompleteSource.ts`): o gatilho
-//! precisa estar no começo de uma palavra, só abre com 2+ caracteres depois
+//! O gatilho precisa estar no começo de uma palavra, só abre com 2+ caracteres depois
 //! dele e nunca dentro de código.
 //!
 //! O campo do toca é texto puro, então o que entra nele é legível (`@Ana`,
 //! `#geral`, `:sol:`) e a troca pelo formato do fio (`<@id>`, `<#id>`,
 //! `<%id>`, `:id:`) acontece no envio, com a tabela `Mapping` (`expand`).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const model = @import("../net/model.zig");
 const Store = @import("../store.zig").Store;
 const commands = @import("../commands.zig");
@@ -16,7 +16,7 @@ pub const max_items = 8;
 /// a lista de comandos (/) mostra mais itens
 pub const max_command_items = 12;
 const top_cap = 12;
-/// Caracteres depois do gatilho para abrir a lista (o for-web exige 2).
+/// Caracteres depois do gatilho para abrir a lista.
 pub const min_query = 2;
 
 pub const Kind = enum { user, role, channel, emoji, command };
@@ -56,7 +56,7 @@ pub fn isWordByte(b: u8) bool {
     return std.ascii.isAlphanumeric(b) or b == '_' or b >= 0x80;
 }
 
-/// Caracteres aceitos dentro do token (o for-web usa `[\p{L}\w\-+]`).
+/// Caracteres aceitos dentro do token.
 fn isTokenByte(b: u8) bool {
     return isWordByte(b) or b == '-' or b == '+';
 }
@@ -152,9 +152,13 @@ pub fn collect(a: std.mem.Allocator, store: *Store, server_id: ?[]const u8, chan
             top.limit = max_command_items;
             for (std.enums.values(commands.Command), 0..) |cmd, i| {
                 const inf = commands.info(cmd);
-                if (inf.slash.len == 0) continue;
+                if (inf.name().len == 0) continue;
                 // pelo nome, apelidos ou descrição (barra sozinha: tudo, na ordem)
-                var best: ?u8 = if (tok.query.len == 0) 0 else matchScore(inf.slash, tok.query);
+                var best: ?u8 = if (tok.query.len == 0) 0 else null;
+                // o nome vale nos três idiomas
+                for (inf.slash) |nm| if (matchScore(nm, tok.query)) |sc| if (best == null or sc < best.?) {
+                    best = sc;
+                };
                 for (inf.aliases) |al| if (matchScore(al, tok.query)) |sc| if (best == null or sc < best.?) {
                     best = sc;
                 };
@@ -162,7 +166,7 @@ pub fn collect(a: std.mem.Allocator, store: *Store, server_id: ?[]const u8, chan
                     best = 3;
                 };
                 const sc = best orelse continue;
-                top.offer(.{ .kind = .command, .label = inf.slash, .detail = inf.key, .insert = inf.slash, .score = sc, .cmd = cmd, .order = @intCast(i) });
+                top.offer(.{ .kind = .command, .label = inf.name(), .detail = inf.key, .insert = inf.name(), .score = sc, .cmd = cmd, .order = @intCast(i) });
             }
         },
         .user => try collectUsers(a, store, server_id, channel, tok.query, &top),
@@ -248,7 +252,7 @@ fn finish(a: std.mem.Allocator, it: Item) !Item {
             o.label = try std.fmt.allocPrint(a, "@{s}", .{it.label});
             o.insert = o.label;
             o.raw = try std.fmt.allocPrint(a, "<%{s}>", .{it.ref});
-            o.detail = "cargo";
+            o.detail = i18n.tr("cargo");
         },
         .channel => {
             o.label = try std.fmt.allocPrint(a, "#{s}", .{it.label});
@@ -267,7 +271,7 @@ fn finish(a: std.mem.Allocator, it: Item) !Item {
             } else {
                 o.insert = o.label;
                 o.raw = try std.fmt.allocPrint(a, ":{s}:", .{it.ref});
-                o.detail = "servidor";
+                o.detail = i18n.tr("servidor");
             }
         },
     }

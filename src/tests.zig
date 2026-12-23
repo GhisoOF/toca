@@ -1,5 +1,6 @@
 //! Raiz dos testes unitários (`zig build test`).
 test {
+    _ = @import("i18n.zig");
     _ = @import("theme/color.zig");
     _ = @import("theme/paint.zig");
     _ = @import("theme/theme.zig");

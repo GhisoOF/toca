@@ -1,5 +1,5 @@
 //! Pastas de servidores na coluna da esquerda (folders.zig guarda o estado,
-//! sincronizado com o for-web). Aqui: as ações que mudam e gravam, o menu da
+//! sincronizado com a conta). Aqui: as ações que mudam e gravam, o menu da
 //! pasta (botão direito ou `m` com a pasta em foco) e os prompts de mover e
 //! renomear.
 //!
@@ -8,6 +8,7 @@
 //! - menu da pasta: recolher/expandir, renomear, subir/descer, marcar como
 //!   lido, apagar (os servidores ficam no mesmo lugar)
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const Rect = @import("grid.zig").Rect;
@@ -55,7 +56,7 @@ pub fn order(app: *App) []const usize {
     return app.store.sidebar.flat(app.fa(), known(app)) catch &.{};
 }
 
-/// Grava as duas chaves (o servidor avisa as outras sessões e o for-web).
+/// Grava as duas chaves (o servidor avisa as outras sessões).
 fn save(app: *App) void {
     const j = app.worker.newJob() catch return;
     const a = j.alloc();
@@ -84,10 +85,11 @@ pub fn promptMove(app: *App, server_id: []const u8) void {
     // título com as pastas que já existem (nome novo cria outra)
     var tb: [96]u8 = undefined;
     var w: std.Io.Writer = .fixed(&tb);
-    w.print("Pasta para {s}", .{sv.name[0..@min(sv.name.len, 24)]}) catch {};
+    var nb: [64]u8 = undefined;
+    w.writeAll(i18n.bufPrint(&nb, "Pasta para {s}", .{sv.name[0..@min(sv.name.len, 24)]}) catch "") catch {};
     const fs = app.store.sidebar.folders.items;
     if (fs.len > 0) {
-        w.writeAll(" (existentes: ") catch {};
+        w.writeAll(i18n.tr(" (existentes: ")) catch {};
         for (fs, 0..) |f, i| w.print("{s}{s}", .{ if (i > 0) ", " else "", f.name }) catch break;
         w.writeAll(")") catch {};
     }
@@ -108,7 +110,7 @@ pub fn promptRename(app: *App, idx: usize) void {
     const fs = app.store.sidebar.folders.items;
     if (idx >= fs.len) return;
     app.fmenu.idx = idx;
-    app.openPrompt(.folder_rename, "Novo nome da pasta", fs[idx].name);
+    app.openPrompt(.folder_rename, i18n.tr("Novo nome da pasta"), fs[idx].name);
 }
 
 /// Resposta dos prompts (`txt` já sem espaços nas pontas).
@@ -149,13 +151,13 @@ pub fn removeServer(app: *App, server_id: []const u8) void {
 /// Sobe/desce um servidor (dentro da pasta, se estiver numa) ou uma pasta.
 pub fn moveEntry(app: *App, id: []const u8, delta: i32) void {
     const moved = app.store.sidebar.move(app.gpa, known(app), id, delta) catch return;
-    if (!moved) return app.setNotice("{s}", .{if (delta < 0) "já é o primeiro" else "já é o último"}, false);
+    if (!moved) return app.setNotice("{s}", .{if (delta < 0) i18n.tr("já é o primeiro") else i18n.tr("já é o último")}, false);
     save(app);
 }
 
 // ---------------------------------------------------------------- desenho
 
-/// Cor da pasta (o for-web aceita qualquer cor CSS; gradiente pega a primeira).
+/// Cor da pasta (qualquer cor CSS; gradiente pega a primeira).
 pub fn colour(app: *App, f: *const folders.Folder) Color {
     if (f.colour) |cs| if (@import("../theme/color.zig").parseLenient(cs)) |col| return col;
     return app.theme.get(.accent);
@@ -198,12 +200,12 @@ fn items(app: *App, buf: *[max_items]Item) []const Item {
 
 fn label(app: *App, it: Item) []const u8 {
     return switch (it) {
-        .toggle => if (folder(app)) |f| (if (f.collapsed) "Expandir" else "Recolher") else "Recolher",
-        .rename => "Renomear…",
-        .move_up => "Mover para cima",
-        .move_down => "Mover para baixo",
-        .mark_read => "Marcar tudo como lido",
-        .delete => "Apagar pasta",
+        .toggle => if (folder(app)) |f| (if (f.collapsed) i18n.tr("Expandir") else i18n.tr("Recolher")) else i18n.tr("Recolher"),
+        .rename => i18n.tr("Renomear…"),
+        .move_up => i18n.tr("Mover para cima"),
+        .move_down => i18n.tr("Mover para baixo"),
+        .mark_read => i18n.tr("Marcar tudo como lido"),
+        .delete => i18n.tr("Apagar pasta"),
     };
 }
 
@@ -224,7 +226,7 @@ pub fn draw(app: *App) void {
     const r: Rect = .{ .x = x, .y = y, .w = w, .h = h };
     g.occlude(.{ .x = r.x, .y = r.y, .w = r.w + 1, .h = r.h + 1 });
     g.fill(.{ .x = r.x + 1, .y = r.y + 1, .w = r.w, .h = r.h }, t.get(.background).mix(Color.black, 120));
-    const title = std.fmt.allocPrint(app.fa(), "pasta {s}", .{f.name[0..@min(f.name.len, 30)]}) catch "pasta";
+    const title = i18n.allocPrint(app.fa(), "pasta {s}", .{f.name[0..@min(f.name.len, 30)]}) catch i18n.tr("pasta");
     g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = title, .title_fg = colour(app, f) });
     const inner = r.inset(1);
     const bg = t.get(.secondary_background);
@@ -238,7 +240,7 @@ pub fn draw(app: *App) void {
         _ = g.text(inner.x + 2, ry, label(app, it), .{ .fg = fg, .bg = rbg, .style = .{ .bold = sel }, .max = inner.w - 2 });
         app.addHit(.{ .x = inner.x, .y = ry, .w = inner.w, .h = 1 }, .{ .menu_item = @intCast(i) });
     }
-    _ = g.text(inner.x, inner.y + inner.h - 1, "↑↓ · Enter · Esc fecha", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
+    _ = g.text(inner.x, inner.y + inner.h - 1, i18n.tr("↑↓ · Enter · Esc fecha"), .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
 }
 
 fn activate(app: *App, it: Item) void {

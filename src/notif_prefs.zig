@@ -1,13 +1,13 @@
-//! Preferências de notificação por servidor/canal, no mesmo formato que o
-//! for-web guarda na chave `notifications` das configurações sincronizadas
-//! (`/sync/settings`), para valer nos dois clientes:
+//! Preferências de notificação por servidor/canal, guardadas na conta: chave
+//! `notifications` das configurações sincronizadas (`/sync/settings`):
 //!
 //!   {"server":{"ID":"mention"}, "channel":{"ID":"none"},
 //!    "server_mutes":{"ID":{"until":1700000000000}}, "channel_mutes":{"ID":{}}}
 //!
-//! Regras (NotificationOptions.ts): nível do canal > do servidor > padrão
+//! Regras: nível do canal > do servidor > padrão
 //! (servidor: só menções; DM/grupo: tudo). Silêncio sem `until` é para sempre.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const model = @import("net/model.zig");
 
 pub const Level = enum {
@@ -28,14 +28,14 @@ pub const Level = enum {
 
     pub fn label(l: Level) []const u8 {
         return switch (l) {
-            .all => "todas as mensagens",
-            .mention => "só menções",
-            .none => "nada",
+            .all => i18n.tr("todas as mensagens"),
+            .mention => i18n.tr("só menções"),
+            .none => i18n.tr("nada"),
         };
     }
 };
 
-/// Padrão do servidor sem escolha (DEFAULT_SERVER_STATE do for-web).
+/// Padrão do servidor sem escolha.
 pub const default_server: Level = .mention;
 
 /// Silêncio: `until` em ms desde a época; null = até reativar.
@@ -59,7 +59,7 @@ pub const Prefs = struct {
         self.* = .{};
     }
 
-    /// Lê o JSON (como o `clean` do for-web: ignora o que não entende e os
+    /// Lê o JSON (ignora o que não entende e os
     /// silêncios já vencidos). Erro de formato = preferências vazias.
     pub fn parse(gpa: std.mem.Allocator, json: []const u8, now_ms: i64) !Prefs {
         var p: Prefs = .{};
@@ -100,7 +100,7 @@ pub const Prefs = struct {
         return p;
     }
 
-    /// JSON no formato do for-web (para `/sync/settings/set`).
+    /// JSON no formato da conta (para `/sync/settings/set`).
     pub fn toJson(self: *const Prefs, a: std.mem.Allocator) ![]u8 {
         var out: std.Io.Writer.Allocating = .init(a);
         var w: std.json.Stringify = .{ .writer = &out.writer };
@@ -184,7 +184,7 @@ pub const Prefs = struct {
         return active(self.server_mutes.get(id), now_ms);
     }
 
-    /// Silêncio só do canal (o "exclusive" do for-web).
+    /// Silêncio só do canal.
     pub fn channelMute(self: *const Prefs, id: []const u8, now_ms: i64) ?Mute {
         return active(self.channel_mutes.get(id), now_ms);
     }
@@ -211,8 +211,7 @@ pub const Prefs = struct {
 /// Presença de quem recebe (Busy = Ocupado, Focus = Foco).
 pub const Presence = enum { other, busy, focus };
 
-/// Tudo que decide se uma mensagem vira notificação (NotificationsWorker do
-/// for-web). Função pura para testar.
+/// Tudo que decide se uma mensagem vira notificação. Função pura para testar.
 pub const Incoming = struct {
     own: bool,
     blocked: bool,

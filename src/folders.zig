@@ -1,5 +1,5 @@
-//! Pastas e ordem dos servidores, no mesmo formato do for-web (para valer
-//! nos dois clientes). São duas chaves das configurações sincronizadas
+//! Pastas e ordem dos servidores, guardadas na conta (valem em qualquer
+//! cliente do Stoat). São duas chaves das configurações sincronizadas
 //! (`/sync/settings`), cada uma com um JSON em texto:
 //!
 //!   "server-folders": {"folders":[{"id":"folder-01…","name":"Jogos",
@@ -9,8 +9,7 @@
 //! `ordering.servers` é a lista antiga (clientes sem pastas): só é lida
 //! enquanto `serverSidebar` não existe, e é regravada como veio. Em
 //! `serverSidebar` cada pasta vem seguida dos seus servidores (assim, se a
-//! pasta for apagada, eles ficam no mesmo lugar). Regras de `resolve` iguais
-//! ao `orderedEntries` do for-web (Ordering.ts / ServerFolders.ts).
+//! pasta for apagada, eles ficam no mesmo lugar).
 const std = @import("std");
 
 /// Limite do JSON remoto (texto que outro cliente gravou).
@@ -94,8 +93,8 @@ pub const Sidebar = struct {
 
     // ------------------------------------------------------------ JSON
 
-    /// Troca as pastas pelo JSON de `server-folders` (como o `clean` do
-    /// for-web: ignora o que não entende; servidor repetido fica na primeira).
+    /// Troca as pastas pelo JSON de `server-folders` (ignora o
+    /// que não entende; servidor repetido fica na primeira).
     pub fn setFolders(self: *Sidebar, gpa: std.mem.Allocator, json: []const u8) !void {
         self.clearFolders(gpa);
         if (json.len > max_json) return;
@@ -149,7 +148,7 @@ pub const Sidebar = struct {
     }
 
     /// Lista de ids sem repetição; entradas que são pastas antigas
-    /// ({servers:[…]}) viram os ids dos servidores, como o `cleanIds` do for-web.
+    /// ({servers:[…]}) viram os ids dos servidores.
     fn readIds(gpa: std.mem.Allocator, out: *std.ArrayList([]u8), v: std.json.Value) !void {
         if (v != .array) return;
         for (v.array.items) |e| {
@@ -266,7 +265,7 @@ pub const Sidebar = struct {
     }
 
     /// Grava `serverSidebar` a partir das entradas (pasta seguida dos seus
-    /// servidores, como o setServerOrder do for-web).
+    /// servidores).
     fn writeSidebar(self: *Sidebar, gpa: std.mem.Allocator, entries: []const Entry, known: []const []const u8) !void {
         var l: std.ArrayList([]u8) = .empty;
         errdefer freeList(gpa, &l);
@@ -437,7 +436,7 @@ fn names(sb: *const Sidebar, a: std.mem.Allocator, known: []const []const u8) ![
     return out.items;
 }
 
-test "pastas e ordem no formato do for-web" {
+test "pastas e ordem no formato da conta" {
     var arena = std.heap.ArenaAllocator.init(T.allocator);
     defer arena.deinit();
     const a = arena.allocator();

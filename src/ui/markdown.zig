@@ -1,6 +1,5 @@
 //! Markdown do Stoat → trechos estilizados para a grade.
-//! O que o for-web desenha (remark + GFM; ver support.stoat.chat,
-//! "Formatting your Messages"): **negrito**/__negrito__, *itálico*/_itálico_,
+//! Entende **negrito**/__negrito__, *itálico*/_itálico_,
 //! `código`, ~~riscado~~, ||spoiler||, > citação (aninhada: > >),
 //! ```blocos```, títulos (# a ###### e sublinhados ===/---), listas (- * +
 //! e 1.), linha horizontal, tabelas GFM, datas <t:N:f>, $$fórmula$$ (crua:

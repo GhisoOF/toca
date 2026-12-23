@@ -99,7 +99,7 @@ pub const Channel = struct {
         return .unknown;
     }
 
-    /// Canal de voz antigo do Revolt ("VoiceChannel"): não tem mensagens.
+    /// Canal de voz antigo ("VoiceChannel"): não tem mensagens.
     /// No Stoat novo o canal de voz é um TextChannel com `voice` (tem chat).
     pub fn hasChat(c: *const Channel) bool {
         return !std.mem.eql(u8, c.channel_type, "VoiceChannel");
@@ -341,8 +341,7 @@ pub const StoredServer = struct {
     default_permissions: u64 = 0,
 };
 
-/// Acima disto não vale baixar a lista com offline (igual ao for-web:
-/// LARGE_SERVER_MEMBER_THRESHOLD em interface/channels/text/largeServer.ts).
+/// Acima disto não vale baixar a lista com offline.
 pub const large_server_members = 1000;
 
 pub fn flattenServer(arena: std.mem.Allocator, s: Server) !StoredServer {

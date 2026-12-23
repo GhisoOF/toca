@@ -1,5 +1,6 @@
 //! Estado da aplicação, loop principal, aplicação de eventos e teclado/mouse.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const Io = std.Io;
 const c = @import("c");
 
@@ -188,7 +189,7 @@ pub const Staged = struct {
 
 /// limite de upload (o Autumn do stoat.chat aceita 20 MB em anexos)
 pub const max_upload = 20 * 1024 * 1024;
-/// anexos por mensagem (`message_attachments` do Revolt.toml do backend)
+/// anexos por mensagem (limite do servidor)
 pub const max_attachments = worker_mod.max_attachments;
 
 pub const PromptAction = union(enum) {
@@ -394,7 +395,7 @@ pub const App = struct {
     confirm_text: [512]u8 = undefined,
     confirm_len: usize = 0,
     prompt: ?PromptAction = null,
-    prompt_title: [96]u8 = undefined,
+    prompt_title: [160]u8 = undefined,
     prompt_title_len: usize = 0,
     links: std.ArrayList([]u8) = .empty,
     ed: editor.State = .{},
@@ -761,11 +762,11 @@ pub const App = struct {
         // aviso de uma conta fora da tela: diz de qual
         var pre: usize = 0;
         if (self.bg) {
-            const who = if (self.store.me()) |u| u.username else "outra conta";
+            const who = if (self.store.me()) |u| u.username else i18n.tr("outra conta");
             const p = std.fmt.bufPrint(&self.notice.text, "[{s}] ", .{who[0..@min(who.len, 40)]}) catch self.notice.text[0..0];
             pre = p.len;
         }
-        const s = std.fmt.bufPrint(self.notice.text[pre..], fmt, args) catch self.notice.text[pre..pre];
+        const s = i18n.bufPrint(self.notice.text[pre..], fmt, args) catch self.notice.text[pre..pre];
         self.notice.len = pre + s.len;
         self.notice.err = err;
         self.notice.at = sys.monoMs();
@@ -898,7 +899,7 @@ pub const App = struct {
             },
             .themes => {
                 const th = d.themes[idx];
-                self.openConfirm(.{ .install_theme = idx }, "Instalar o tema \"{s}\"{s}{s} nos seus presets e aplicar?", .{ th.name, if (th.creator != null) " de " else "", th.creator orelse "" });
+                self.openConfirm(.{ .install_theme = idx }, "Instalar o tema \"{s}\"{s}{s} nos seus presets e aplicar?", .{ th.name, if (th.creator != null) i18n.tr(" de ") else "", th.creator orelse "" });
             },
         }
     }
@@ -912,7 +913,7 @@ pub const App = struct {
         self.setNotice("buscando convite…", .{}, false);
     }
 
-    /// Tema do stt.gg (variáveis do Revite) → importa (higienizado) e aplica.
+    /// Tema do stt.gg → importa (higienizado) e aplica.
     fn installDiscoverTheme(self: *App, idx: usize) void {
         const e = self.disc_data[@backingInt(discover.Kind.themes)] orelse return;
         const list = e.kind.discover_data.themes;
@@ -1198,7 +1199,7 @@ pub const App = struct {
                 if (self.login_ticket) |t| self.gpa.free(t);
                 self.login_ticket = self.gpa.dupe(u8, m.ticket) catch null;
                 self.login_sel = 3;
-                self.setLoginError("digite o código do app autenticador (ou um código de recuperação)");
+                self.setLoginError(i18n.tr("digite o código do app autenticador (ou um código de recuperação)"));
             },
             .login_failed => |msg| {
                 self.login_busy = false;
@@ -1300,7 +1301,7 @@ pub const App = struct {
             },
             .invite_preview => |p| {
                 const code = self.gpa.dupe(u8, p.code) catch return;
-                const kind = if (std.mem.eql(u8, p.type, "Server")) "servidor" else "grupo";
+                const kind = if (std.mem.eql(u8, p.type, "Server")) i18n.tr("servidor") else i18n.tr("grupo");
                 if (p.member_count) |n| {
                     self.openConfirm(.{ .join_invite = code }, "Entrar no {s} \"{s}\"? Convite para #{s} · {d} membros.", .{ kind, p.server_name orelse "?", p.channel_name orelse "?", n });
                 } else self.openConfirm(.{ .join_invite = code }, "Entrar no {s} \"{s}\" (#{s})?", .{ kind, p.server_name orelse p.channel_name orelse "?", p.channel_name orelse "?" });
@@ -1421,7 +1422,7 @@ pub const App = struct {
         self.setNotice("servidor marcado como lido", .{}, false);
     }
 
-    /// Menu do servidor: convite para o primeiro canal de texto (como o for-web).
+    /// Menu do servidor: convite para o primeiro canal de texto.
     pub fn createServerInvite(self: *App, server_id: []const u8) void {
         const sv = self.store.server(server_id) orelse return;
         var tmp = std.heap.ArenaAllocator.init(self.gpa);
@@ -1672,7 +1673,7 @@ pub const App = struct {
         const a = j.alloc();
         j.kind = .{ .pin = .{ .channel = a.dupe(u8, m.channel) catch return, .id = a.dupe(u8, m._id) catch return, .on = !m.pinned } };
         self.worker.submit(j);
-        self.setNotice("{s}…", .{if (m.pinned) "desafixando" else "fixando"}, false);
+        self.setNotice("{s}…", .{if (m.pinned) i18n.tr("desafixando") else i18n.tr("fixando")}, false);
     }
 
     /// `m` / tecla Menu: menu da mensagem escolhida, perto dela na tela.
@@ -1953,7 +1954,7 @@ pub const App = struct {
 
     // ============================================================ notificações
 
-    /// Notificação do sistema para uma mensagem nova (regras do for-web em
+    /// Notificação do sistema para uma mensagem nova (regras em
     /// notif_prefs.shouldNotify). `viewing`: canal aberto e janela com foco.
     fn maybeNotify(self: *App, m: model.Message, mentioned: bool, viewing: bool) void {
         if (!self.cfg.notifications or !self.notifier.available.load(.acquire)) return;
@@ -1983,7 +1984,6 @@ pub const App = struct {
         const sid = ch.server;
         const who = if (m.masquerade) |mq| mq.name orelse self.store.displayName(m.author, sid) else self.store.displayName(m.author, sid);
         const cname = self.store.channelName(ch);
-        // título como o do for-web (NotificationsWorker.tsx)
         const base = switch (ch.kind()) {
             .dm => std.fmt.allocPrint(a, "@{s}", .{who}),
             .group => std.fmt.allocPrint(a, "@{s} - {s}", .{ who, cname }),
@@ -1996,7 +1996,7 @@ pub const App = struct {
         else if (m.system) |sy|
             views.systemText(self, a, sy, sid)
         else if (m.attachments) |at|
-            (std.fmt.allocPrint(a, "enviou {d} anexo{s}", .{ at.len, if (at.len == 1) "" else "s" }) catch "")
+            (i18n.allocPrint(a, "enviou {d} anexo{s}", .{ at.len, if (at.len == 1) "" else "s" }) catch "")
         else
             "";
         const t_clean = notify.cleanText(a, title, notify.max_title) catch return;
@@ -2115,7 +2115,7 @@ pub const App = struct {
         return true;
     }
 
-    /// Troca o token pelo item escolhido (mais um espaço, como o for-web).
+    /// Troca o token pelo item escolhido (mais um espaço).
     /// `run`: Enter num comando sem argumento já executa (Tab só completa).
     pub fn acceptCompletion(self: *App, i: usize, execute: bool) void {
         if (i >= self.comp_items.len) return;
@@ -2185,10 +2185,10 @@ pub const App = struct {
             return self.badPathNotice(raw_path);
         const data = paths_mod.readLimited(self.io, self.gpa, path, max_upload) catch |err| {
             self.setNotice("não li {s}: {s}", .{ std.fs.path.basename(path), switch (err) {
-                error.StreamTooLong => "maior que 20 MB",
-                error.FileNotFound => "não existe",
-                error.IsDir => "é um diretório",
-                error.AccessDenied => "sem permissão",
+                error.StreamTooLong => i18n.tr("maior que 20 MB"),
+                error.FileNotFound => i18n.tr("não existe"),
+                error.IsDir => i18n.tr("é um diretório"),
+                error.AccessDenied => i18n.tr("sem permissão"),
                 else => @errorName(err),
             } }, true);
             return;
@@ -2214,7 +2214,7 @@ pub const App = struct {
     }
 
     /// Guarda os bytes (fica dono de `data`) e pede a prévia se for imagem.
-    /// O anexo fica pendente acima do campo (como no for-web): dá para
+    /// O anexo fica pendente acima do campo: dá para
     /// escrever o texto da mensagem e o Enter envia os dois juntos.
     pub fn stageBytes(self: *App, name: []const u8, data: []u8) void {
         const ch_id = self.sel_channel orelse {
@@ -2644,7 +2644,7 @@ pub const App = struct {
     /// status e no canal até a próxima tentativa — o notice some em 8 s).
     fn voiceFailed(self: *App, channel: ?[]const u8, reason: []const u8) void {
         self.clearVoiceError();
-        const why = if (reason.len > 0) reason else "falha desconhecida";
+        const why = if (reason.len > 0) reason else i18n.tr("falha desconhecida");
         self.voice_error = self.gpa.dupe(u8, why) catch null;
         if (channel) |ch| self.voice_error_channel = self.gpa.dupe(u8, ch) catch null;
         // sem notice: o selo "✗ voz: …" da barra de status já mostra o motivo
@@ -2890,7 +2890,7 @@ pub const App = struct {
     pub fn toggleScreenPreview(self: *App) void {
         self.cfg.screen_preview = !self.cfg.screen_preview;
         self.saveConfig();
-        self.setNotice("prévia da sua transmissão {s}", .{if (self.cfg.screen_preview) "ligada" else "desligada"}, false);
+        self.setNotice("prévia da sua transmissão {s}", .{if (self.cfg.screen_preview) i18n.tr("ligada") else i18n.tr("desligada")}, false);
     }
 
     // ---- maximizar / foco de um cartão
@@ -2958,7 +2958,7 @@ pub const App = struct {
         self.screen_cancel.store(false, .release);
         self.screen_thread = std.Thread.spawn(.{}, openCaptureThread, .{self}) catch |e| return self.setNotice("não deu para abrir a captura: {s}", .{@errorName(e)}, true);
         const wl = self.env.get("WAYLAND_DISPLAY") != null;
-        self.setNotice("{s}", .{if (wl) "escolha a tela ou janela no seletor do sistema…" else "capturando a tela (X11)…"}, false);
+        self.setNotice("{s}", .{if (wl) i18n.tr("escolha a tela ou janela no seletor do sistema…") else i18n.tr("capturando a tela (X11)…")}, false);
     }
 
     fn openCaptureThread(self: *App) void {
@@ -2968,14 +2968,14 @@ pub const App = struct {
             e.kind = .{ .screen_source = .{ .src = src, .err = "" } };
         } else |err| {
             const why = switch (err) {
-                error.Cancelled => "cancelado",
-                error.NoBus => "sem D-Bus da sessão",
-                error.Portal => "o portal recusou (xdg-desktop-portal rodando?)",
-                error.NoStream => "o portal não devolveu nenhuma tela",
-                error.PipeWire => "não conectou no PipeWire",
-                error.Timeout => "ninguém escolheu a tela a tempo",
-                error.NoDisplay => "sem DISPLAY do X11",
-                error.NoShm => "o X11 não tem MIT-SHM",
+                error.Cancelled => i18n.tr("cancelado"),
+                error.NoBus => i18n.tr("sem D-Bus da sessão"),
+                error.Portal => i18n.tr("o portal recusou (xdg-desktop-portal rodando?)"),
+                error.NoStream => i18n.tr("o portal não devolveu nenhuma tela"),
+                error.PipeWire => i18n.tr("não conectou no PipeWire"),
+                error.Timeout => i18n.tr("ninguém escolheu a tela a tempo"),
+                error.NoDisplay => i18n.tr("sem DISPLAY do X11"),
+                error.NoShm => i18n.tr("o X11 não tem MIT-SHM"),
                 else => @errorName(err),
             };
             e.kind = .{ .screen_source = .{ .src = null, .err = why } };
@@ -2987,7 +2987,7 @@ pub const App = struct {
         if (self.screen_thread) |t| t.join();
         self.screen_thread = null;
         const s = src orelse {
-            if (!std.mem.eql(u8, why, "cancelado")) self.setNotice("não deu para transmitir: {s}", .{why}, true);
+            if (!std.mem.eql(u8, why, i18n.tr("cancelado"))) self.setNotice("não deu para transmitir: {s}", .{why}, true);
             return;
         };
         const v = self.voice orelse return s.deinit(); // saiu da call enquanto escolhia
@@ -3002,7 +3002,7 @@ pub const App = struct {
             const st = v.videoStats(k) orelse continue;
             if (!st.failed) continue;
             v.stopVideo(k);
-            self.setNotice("{s}", .{if (k == .camera) "a câmera parou (desconectada ou em uso?)" else "a transmissão da tela parou"}, true);
+            self.setNotice("{s}", .{if (k == .camera) i18n.tr("a câmera parou (desconectada ou em uso?)") else i18n.tr("a transmissão da tela parou")}, true);
         }
     }
 
@@ -3024,7 +3024,7 @@ pub const App = struct {
             fake_camera.Fake.open(self.gpa)
         else
             @import("capture/camera.zig").Camera.open(self.gpa, null)) catch |e| return self.setNotice("não deu para abrir a câmera: {s}", .{switch (e) {
-            error.NoCamera => "nenhuma câmera em /dev/video* (ou está em uso)",
+            error.NoCamera => i18n.tr("nenhuma câmera em /dev/video* (ou está em uso)"),
             else => @errorName(e),
         }}, true);
         const sname = src.name;
@@ -3042,7 +3042,7 @@ pub const App = struct {
         if (self.pttMode()) return self.setNotice("aperte para falar: segure {s} (F3 muda o modo)", .{self.cfg.ptt_key}, false);
         self.voice_muted = !self.voice_muted;
         if (self.voice) |v| v.setMuted(self.voice_muted);
-        self.setNotice("microfone {s}", .{if (self.voice_muted) "mutado" else "aberto"}, false);
+        self.setNotice("microfone {s}", .{if (self.voice_muted) i18n.tr("mutado") else i18n.tr("aberto")}, false);
     }
 
     pub fn toggleDeafen(self: *App) void {
@@ -3071,7 +3071,7 @@ pub const App = struct {
             self.voice_muted = true;
             v.setMuted(true);
         }
-        self.setNotice("{s}", .{if (on) "aperte para falar ligado" else "microfone sempre aberto (M muta)"}, false);
+        self.setNotice("{s}", .{if (on) i18n.tr("aperte para falar ligado") else i18n.tr("microfone sempre aberto (M muta)")}, false);
     }
 
     pub fn setPttKey(self: *App, name: []const u8) void {
@@ -3149,7 +3149,7 @@ pub const App = struct {
         };
         self.setUserVolume(uid, next);
         const server_id = if (self.currentServer()) |sv| sv._id else null;
-        self.setNotice("volume de {s}: {d}%{s}", .{ self.store.displayName(uid, server_id), next, if (next == 0) " (silenciado só para você)" else "" }, false);
+        self.setNotice("volume de {s}: {d}%{s}", .{ self.store.displayName(uid, server_id), next, if (next == 0) i18n.tr(" (silenciado só para você)") else "" }, false);
     }
 
     /// Tecla do push-to-talk apertada/solta (só com a janela em foco: o SDL
@@ -3233,7 +3233,7 @@ pub const App = struct {
     pub fn openConfirm(self: *App, action: ConfirmAction, comptime fmt: []const u8, args: anytype) void {
         self.freeConfirm();
         self.confirm = action;
-        const s = std.fmt.bufPrint(&self.confirm_text, fmt, args) catch self.confirm_text[0..0];
+        const s = i18n.bufPrint(&self.confirm_text, fmt, args) catch self.confirm_text[0..0];
         self.confirm_len = s.len;
         self.overlay = .confirm;
         self.dirty = true;
@@ -3626,7 +3626,7 @@ pub const App = struct {
         switch (hit) {
             .key, .server_tab => {}, // tratados no começo (só botão esquerdo)
             .server => |s| {
-                // botão direito no ícone: menu do servidor (como no for-web)
+                // botão direito no ícone: menu do servidor
                 if (right) if (s) |i| if (i < self.store.servers.items.len) {
                     return servermenu.open(self, self.store.servers.items[i]._id, cell.x + 1, cell.y);
                 };
@@ -3634,7 +3634,7 @@ pub const App = struct {
                 self.selectServer(s);
             },
             .channel => |id| {
-                // botão direito: notificações do canal (como o menu do for-web)
+                // botão direito: notificações do canal
                 if (right) return notifmenu.open(self, .channel, id, cell.x + 1, cell.y);
                 const dup = self.gpa.dupe(u8, id) catch return;
                 defer self.gpa.free(dup);
@@ -3767,7 +3767,7 @@ pub const App = struct {
         if (self.overlay == .emoji_picker) return emojipicker.wheel(self, dy);
         // listas em janelas (configurações, bots, amigos…): a roda anda na
         // seleção, em vez de rolar o chat que está atrás
-        if (self.overlay != .none and self.overlay != .help) {
+        if (self.overlay != .none) {
             var n: i32 = @intCast(@min(@abs(dy), 5));
             while (n > 0) : (n -= 1) self.overlayKey(if (dy > 0) c.SDLK_UP else c.SDLK_DOWN, false, false, false);
             return;
@@ -3850,10 +3850,10 @@ pub const App = struct {
         // atalhos globais
         if (ctrl) switch (key) {
             c.SDLK_k => return self.openOverlay(.switcher),
-            c.SDLK_f => return if (self.sel_channel != null) self.openPrompt(.search, "Buscar neste canal", "") else {},
+            c.SDLK_f => return if (self.sel_channel != null) self.openPrompt(.search, i18n.tr("Buscar neste canal"), "") else {},
             c.SDLK_p => return self.openOverlay(.palette),
             c.SDLK_t => return editor.open(self),
-            c.SDLK_o => return self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            c.SDLK_o => return self.openPrompt(.attach_file, i18n.tr("Anexar arquivo (caminho)"), "~/"),
             c.SDLK_m => return self.toggleMute(),
             else => {},
         };
@@ -4141,10 +4141,10 @@ pub const App = struct {
         const instance = std.mem.trim(u8, self.login_fields[0].slice(), " ");
         if (!std.mem.eql(u8, instance, std.mem.trimEnd(u8, self.cur.instance, "/"))) {
             // outra instância: os clientes HTTP da conta são recriados para ela
-            if (instance.len == 0 or instance.len > 512) return self.setLoginError("URL da instância inválida");
+            if (instance.len == 0 or instance.len > 512) return self.setLoginError(i18n.tr("URL da instância inválida"));
             accounts.setInstance(self, self.cur, instance) catch |err| {
                 var eb: [96]u8 = undefined;
-                return self.setLoginError(std.fmt.bufPrint(&eb, "não troquei de instância: {s}", .{@errorName(err)}) catch "erro");
+                return self.setLoginError(i18n.bufPrint(&eb, "não troquei de instância: {s}", .{@errorName(err)}) catch i18n.tr("erro"));
             };
         }
         const j = self.worker.newJob() catch return;
@@ -4158,7 +4158,7 @@ pub const App = struct {
             const email = std.mem.trim(u8, self.login_fields[1].slice(), " ");
             const pass = self.login_fields[2].slice();
             if (email.len == 0 or pass.len == 0) {
-                self.setLoginError("preencha e-mail e senha");
+                self.setLoginError(i18n.tr("preencha e-mail e senha"));
                 return;
             }
             j.kind = .{ .login = .{ .email = a.dupe(u8, email) catch return, .password = a.dupe(u8, pass) catch return } };
@@ -4214,7 +4214,13 @@ pub const App = struct {
                 c.SDLK_RETURN, c.SDLK_KP_ENTER => self.runConfirm(),
                 else => {},
             },
-            .help => self.closeOverlay(),
+            .help => switch (key) {
+                c.SDLK_UP => self.overlay_sel -|= 1,
+                c.SDLK_DOWN => self.overlay_sel += 1,
+                c.SDLK_PAGEUP => self.overlay_sel -|= 10,
+                c.SDLK_PAGEDOWN => self.overlay_sel += 10,
+                else => self.closeOverlay(),
+            },
             .audio => audio_settings.onKey(self, key),
             .user_menu => callview.onKey(self, key),
             .moderate => moderation.onKey(self, key, ctrl),
@@ -4291,10 +4297,10 @@ pub const App = struct {
             .status_text => if (arg.len > 0) {
                 const pres = if (self.store.me()) |u| (if (u.status) |st| st.presence orelse "Online" else "Online") else "Online";
                 self.setStatus(pres, arg);
-            } else self.openPrompt(.status_text, "Texto de status (vazio = limpar)", ""),
-            .attach => if (arg.len > 0) self.attachTyped(arg) else self.openPrompt(.attach_file, "Anexar arquivo (caminho)", "~/"),
+            } else self.openPrompt(.status_text, i18n.tr("Texto de status (vazio = limpar)"), ""),
+            .attach => if (arg.len > 0) self.attachTyped(arg) else self.openPrompt(.attach_file, i18n.tr("Anexar arquivo (caminho)"), "~/"),
             .discover => self.openDiscover(),
-            .invite => if (arg.len > 0) self.previewInvite(arg) else self.openPrompt(.invite_code, "Convite (stt.gg/CODIGO, link ou código)", ""),
+            .invite => if (arg.len > 0) self.previewInvite(arg) else self.openPrompt(.invite_code, i18n.tr("Convite (stt.gg/CODIGO, link ou código)"), ""),
             .discover_web => sys.openUrl("https://stt.gg/discover") catch |err| self.setNotice("não abriu: {s}", .{@errorName(err)}, true),
             .join_voice => self.joinVoiceHere(),
             .leave_voice => self.leaveVoice(),
@@ -4311,13 +4317,13 @@ pub const App = struct {
             },
             .mark_read => self.ack(),
             .settings => settings_view.open(self),
-            .search => if (self.sel_channel == null) self.setNotice("abra um canal primeiro", .{}, true) else if (arg.len > 0) search_view.start(self, arg, false) else self.openPrompt(.search, "Buscar neste canal", ""),
+            .search => if (self.sel_channel == null) self.setNotice("abra um canal primeiro", .{}, true) else if (arg.len > 0) search_view.start(self, arg, false) else self.openPrompt(.search, i18n.tr("Buscar neste canal"), ""),
             .pinned => search_view.start(self, "", true),
             .friends => friends_view.open(self),
             .account => account_view.open(self),
             .bots => bots_view.open(self),
             .server_menu => if (self.currentServer()) |sv| servermenu.open(self, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
-            .member_menu => if (arg.len > 0) self.openMemberMenu(arg) else self.openPrompt(.member_menu, "Menu de qual membro? (@membro)", "@"),
+            .member_menu => if (arg.len > 0) self.openMemberMenu(arg) else self.openPrompt(.member_menu, i18n.tr("Menu de qual membro? (@membro)"), "@"),
             .folder_menu => if (self.currentServer()) |sv| {
                 if (self.store.sidebar.folderOf(sv._id)) |fi| foldermenu.open(self, fi, 30, 6) else self.setNotice("este servidor não está numa pasta (/pasta nome põe numa)", .{}, true);
             } else self.setNotice("abra um servidor primeiro", .{}, true),

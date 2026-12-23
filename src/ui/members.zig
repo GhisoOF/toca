@@ -1,4 +1,4 @@
-//! Agrupamento da lista de membros como no Revite/for-web: um grupo por
+//! Agrupamento da lista de membros: um grupo por
 //! cargo com `hoist` (ordenados por rank — menor = mais alto), depois
 //! "online" e "offline". Quem está offline vai para "offline" mesmo tendo
 //! cargo com hoist.

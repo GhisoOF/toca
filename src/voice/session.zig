@@ -3,6 +3,7 @@
 //! pipeline de áudio Opus. O transporte de mídia é DTLS-SRTP (obrigatório
 //! no WebRTC) — o servidor de voz nunca recebe áudio em claro pela rede.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const Io = std.Io;
 const c = @import("c");
 const proto = @import("proto.zig");
@@ -439,9 +440,9 @@ pub const Session = struct {
         if (pc != self.sub_pc) return;
         switch (state) {
             c.RTC_CONNECTED => {
-                if (!self.connected.swap(true, .acq_rel)) self.status(.connected, "conectado");
+                if (!self.connected.swap(true, .acq_rel)) self.status(.connected, i18n.tr("conectado"));
             },
-            c.RTC_FAILED => self.status(.failed, "falha na conexão de mídia (ICE/DTLS) — rede bloqueando UDP?"),
+            c.RTC_FAILED => self.status(.failed, i18n.tr("falha na conexão de mídia (ICE/DTLS) — rede bloqueando UDP?")),
             else => {},
         }
     }
@@ -851,7 +852,7 @@ pub const Session = struct {
         self.session() catch |err| {
             if (!self.stop.load(.acquire)) {
                 var b: [96]u8 = undefined;
-                self.status(.failed, std.fmt.bufPrint(&b, "desconectado ({s})", .{@errorName(err)}) catch "desconectado");
+                self.status(.failed, i18n.bufPrint(&b, "desconectado ({s})", .{@errorName(err)}) catch i18n.tr("desconectado"));
             }
         };
     }
@@ -871,7 +872,7 @@ pub const Session = struct {
         }
         self.audio = audio_mod.Audio.create(self.gpa, self.opts.audio, &self.ctl, self.devices(), self, onAudioFrame) catch |err| blk: {
             var b: [96]u8 = undefined;
-            self.status(.connecting, std.fmt.bufPrint(&b, "sem dispositivo de áudio ({s})", .{@errorName(err)}) catch "sem áudio");
+            self.status(.connecting, i18n.bufPrint(&b, "sem dispositivo de áudio ({s})", .{@errorName(err)}) catch i18n.tr("sem áudio"));
             break :blk null;
         };
         if (self.audio) |a| a.muted.store(self.muted.load(.acquire), .release);
@@ -919,7 +920,7 @@ pub const Session = struct {
             5 => try self.onParticipants(f.data, 1),
             6 => try self.onTrackPublished(f.data),
             8 => {
-                self.status(.failed, "o servidor encerrou a chamada");
+                self.status(.failed, i18n.tr("o servidor encerrou a chamada"));
                 return error.Leave;
             },
             10 => try self.onSpeakers(f.data),
@@ -988,7 +989,7 @@ pub const Session = struct {
         if (self.mic_track < 0) return error.Track;
 
         self.enqueue(try msg.addTrack(a, cidz, self.muted.load(.acquire)));
-        self.status(.connecting, "negociando mídia…");
+        self.status(.connecting, i18n.tr("negociando mídia…"));
     }
 
     fn onTrackPublished(self: *Session, data: []const u8) !void {
@@ -1169,7 +1170,7 @@ pub const Session = struct {
     /// Lista de vídeos de alguém para o app (e para o --voice-check).
     fn postVideos(self: *Session, identity: []const u8, tracks: []const model.VideoTrack) void {
         if (tracks.len == 0) log.debug("vídeo de {s}: nenhum", .{identity});
-        for (tracks) |t| log.debug("vídeo de {s}: {s} {s} {d}×{d}{s}{s}", .{ identity, t.sid, @tagName(t.source), t.width, t.height, if (t.muted) " (pausado)" else "", if (t.vp8) "" else " (codec sem suporte)" });
+        for (tracks) |t| log.debug("vídeo de {s}: {s} {s} {d}×{d}{s}{s}", .{ identity, t.sid, @tagName(t.source), t.width, t.height, if (t.muted) i18n.tr(" (pausado)") else "", if (t.vp8) "" else " (codec sem suporte)" });
         self.last_video_count.store(@intCast(@min(tracks.len, 255)), .release);
         if (tracks.len > 0) {
             const n = @min(tracks[0].sid.len, self.last_video_sid.len);
@@ -1217,10 +1218,10 @@ pub const Session = struct {
     /// Texto da qualidade da conexão segundo o servidor (null = ainda não veio).
     pub fn qualityText(self: *Session) ?[]const u8 {
         return switch (self.quality.load(.acquire)) {
-            1 => "ruim",
-            2 => "boa",
-            3 => "excelente",
-            4 => "perdida",
+            1 => i18n.tr("ruim"),
+            2 => i18n.tr("boa"),
+            3 => i18n.tr("excelente"),
+            4 => i18n.tr("perdida"),
             else => null,
         };
     }

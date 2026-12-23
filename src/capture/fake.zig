@@ -2,6 +2,7 @@
 //! faixas coloridas que andam e um quadrado que quica, 640×480 a cada grab.
 //! Serve para testar a publicação da câmera sem ligar a webcam de ninguém.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const capture = @import("capture.zig");
 
 pub const enabled = @import("builtin").mode == .debug;
@@ -16,7 +17,7 @@ pub const Fake = struct {
     pub fn open(gpa: std.mem.Allocator) !capture.Source {
         const self = try gpa.create(Fake);
         self.* = .{ .gpa = gpa };
-        return .{ .ctx = self, .grabFn = grab, .deinitFn = deinit, .name = "câmera de teste" };
+        return .{ .ctx = self, .grabFn = grab, .deinitFn = deinit, .name = i18n.tr("câmera de teste") };
     }
 
     fn grab(ctx: *anyopaque, gpa: std.mem.Allocator, out: *capture.Owned) !bool {

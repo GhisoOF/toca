@@ -2,6 +2,7 @@
 //! Todos os dados são copiados (deep.clone) para o allocator do store, então
 //! nenhum ponteiro aponta para arenas de eventos já liberados.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const model = @import("net/model.zig");
 const ev = @import("events.zig");
 const deep = @import("util/deep.zig");
@@ -101,7 +102,7 @@ pub const Store = struct {
     /// `GET /sync/unreads` já chegou depois do último Ready. Antes disso um
     /// canal sem entrada conta como lido (senão tudo piscaria como não lido).
     unreads_synced: bool = false,
-    /// níveis/silêncios de notificação (sincronizados com o for-web)
+    /// níveis/silêncios de notificação (sincronizados com a conta)
     notif: notif_prefs.Prefs = .{},
     /// pastas e ordem dos servidores (folders.zig, chaves sincronizadas)
     sidebar: folders.Sidebar = .{},
@@ -221,7 +222,7 @@ pub const Store = struct {
     pub fn displayName(self: *Store, user_id: []const u8, server_id: ?[]const u8) []const u8 {
         if (server_id) |sid| if (self.member(sid, user_id)) |m| if (m.nickname) |n| if (n.len > 0) return n;
         if (self.users.get(user_id)) |u| return u.name();
-        return "(desconhecido)";
+        return i18n.tr("(desconhecido)");
     }
 
     /// Cor do cargo mais alto com cor (rank menor = mais alto).
@@ -272,7 +273,7 @@ pub const Store = struct {
         return out.items;
     }
 
-    /// Mesma regra do for-web (`Channel.unread`): notas salvas nunca; menção
+    /// Notas salvas nunca; menção
     /// pendente sempre; senão compara o último lido com a última mensagem —
     /// canal que nunca foi aberto (sem entrada) conta como lido desde "0".
     pub fn isUnread(self: *Store, ch: *const model.Channel) bool {
@@ -727,7 +728,7 @@ pub const Store = struct {
     /// Nome de exibição de qualquer canal (DM mostra o outro usuário).
     pub fn channelName(self: *Store, c: *const model.Channel) []const u8 {
         switch (c.kind()) {
-            .saved => return "Notas salvas",
+            .saved => return i18n.tr("Notas salvas"),
             .dm => {
                 for (c.recipients orelse &.{}) |r| if (!std.mem.eql(u8, r, self.self_id)) return self.displayName(r, null);
                 return "DM";

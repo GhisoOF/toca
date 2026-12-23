@@ -1,14 +1,15 @@
 //! Modelo de tema do toca.
 //!
 //! Um tema tem duas camadas:
-//!  * as 26 variáveis de cor do Revite (mesmos nomes, mesmo significado), para
-//!    que temas antigos do Revite possam ser importados/exportados 1:1;
+//!  * 26 cores gerais, com os nomes do formato de tema do Revite (para importar
+//!    e exportar nesse formato);
 //!  * extras de TUI (cores de borda/seleção/etc., estilo de borda, glifos,
-//!    layout e fonte), que não existiam no Revite.
+//!    layout e fonte).
 //!
 //! Toda a desserialização é estrita: só chaves conhecidas, cores validadas,
 //! textos com tamanho limitado e o arquivo inteiro com tamanho máximo.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const color = @import("color.zig");
 pub const Color = color.Color;
 
@@ -71,7 +72,7 @@ pub const ReviteVar = enum {
     status_streaming,
     status_invisible,
 
-    /// Nome usado no JSON (igual ao Revite: com hífen).
+    /// Nome usado no JSON (com hífen).
     pub fn key(v: ReviteVar) []const u8 {
         return switch (v) {
             inline else => |t| comptime dash(@tagName(t)),
@@ -79,37 +80,37 @@ pub const ReviteVar = enum {
     }
     pub fn label(v: ReviteVar) []const u8 {
         return switch (v) {
-            .accent => "Destaque",
-            .background => "Fundo (lista de servidores)",
-            .foreground => "Texto principal",
-            .block => "Blocos de código",
-            .message_box => "Caixa de mensagem",
-            .mention => "Menção (realce)",
-            .success => "Sucesso",
-            .warning => "Aviso",
-            .@"error" => "Erro",
-            .hover => "Hover / linha selecionada",
-            .scrollbar_thumb => "Barra de rolagem (cursor)",
-            .scrollbar_track => "Barra de rolagem (trilho)",
-            .primary_background => "Fundo do chat",
-            .primary_header => "Cabeçalho do chat",
-            .secondary_background => "Fundo das listas",
-            .secondary_foreground => "Texto secundário",
-            .secondary_header => "Cabeçalho das listas",
-            .tertiary_background => "Fundo terciário",
-            .tertiary_foreground => "Texto terciário",
-            .tooltip => "Dica (tooltip)",
-            .status_online => "Status: online",
-            .status_away => "Status: ausente",
-            .status_focus => "Status: foco",
-            .status_busy => "Status: ocupado",
-            .status_streaming => "Status: transmitindo",
-            .status_invisible => "Status: invisível",
+            .accent => i18n.tr("Destaque"),
+            .background => i18n.tr("Fundo (lista de servidores)"),
+            .foreground => i18n.tr("Texto principal"),
+            .block => i18n.tr("Blocos de código"),
+            .message_box => i18n.tr("Caixa de mensagem"),
+            .mention => i18n.tr("Menção (realce)"),
+            .success => i18n.tr("Sucesso"),
+            .warning => i18n.tr("Aviso"),
+            .@"error" => i18n.tr("Erro"),
+            .hover => i18n.tr("Hover / linha selecionada"),
+            .scrollbar_thumb => i18n.tr("Barra de rolagem (cursor)"),
+            .scrollbar_track => i18n.tr("Barra de rolagem (trilho)"),
+            .primary_background => i18n.tr("Fundo do chat"),
+            .primary_header => i18n.tr("Cabeçalho do chat"),
+            .secondary_background => i18n.tr("Fundo das listas"),
+            .secondary_foreground => i18n.tr("Texto secundário"),
+            .secondary_header => i18n.tr("Cabeçalho das listas"),
+            .tertiary_background => i18n.tr("Fundo terciário"),
+            .tertiary_foreground => i18n.tr("Texto terciário"),
+            .tooltip => i18n.tr("Dica (tooltip)"),
+            .status_online => i18n.tr("Status: online"),
+            .status_away => i18n.tr("Status: ausente"),
+            .status_focus => i18n.tr("Status: foco"),
+            .status_busy => i18n.tr("Status: ocupado"),
+            .status_streaming => i18n.tr("Status: transmitindo"),
+            .status_invisible => i18n.tr("Status: invisível"),
         };
     }
 };
 
-/// Cores extras específicas do visual TUI. `null` = derivada das cores Revite.
+/// Cores extras específicas do visual TUI. `null` = derivada das cores gerais.
 pub const TuiVar = enum {
     border,
     border_focus,
@@ -135,22 +136,22 @@ pub const TuiVar = enum {
     }
     pub fn label(v: TuiVar) []const u8 {
         return switch (v) {
-            .border => "Borda",
-            .border_focus => "Borda em foco",
-            .title => "Títulos dos painéis",
-            .selection_bg => "Seleção (fundo)",
-            .selection_fg => "Seleção (texto)",
-            .timestamp => "Horário",
-            .link => "Links",
-            .code_fg => "Código (texto)",
-            .quote => "Citação",
-            .input_bg => "Fundo do input",
-            .statusbar_bg => "Barra de status (fundo)",
-            .statusbar_fg => "Barra de status (texto)",
-            .mode_normal => "Indicador modo NORMAL",
-            .mode_insert => "Indicador modo INSERT",
-            .unread => "Não lido",
-            .cursor => "Cursor",
+            .border => i18n.tr("Borda"),
+            .border_focus => i18n.tr("Borda em foco"),
+            .title => i18n.tr("Títulos dos painéis"),
+            .selection_bg => i18n.tr("Seleção (fundo)"),
+            .selection_fg => i18n.tr("Seleção (texto)"),
+            .timestamp => i18n.tr("Horário"),
+            .link => i18n.tr("Links"),
+            .code_fg => i18n.tr("Código (texto)"),
+            .quote => i18n.tr("Citação"),
+            .input_bg => i18n.tr("Fundo do input"),
+            .statusbar_bg => i18n.tr("Barra de status (fundo)"),
+            .statusbar_fg => i18n.tr("Barra de status (texto)"),
+            .mode_normal => i18n.tr("Indicador modo NORMAL"),
+            .mode_insert => i18n.tr("Indicador modo INSERT"),
+            .unread => i18n.tr("Não lido"),
+            .cursor => i18n.tr("Cursor"),
         };
     }
 };
@@ -268,7 +269,7 @@ pub const Layout = struct {
     panel_titles: bool = true,
     statusbar: bool = true,
     scrollbar: bool = true,
-    /// Opacidade da janela em % (equivalente à "transparência" do Revite).
+    /// Opacidade da janela em %.
     opacity: u8 = 100,
     cursor: CursorStyle = .bar,
     cursor_blink: bool = true,
@@ -307,29 +308,29 @@ pub const Layout = struct {
     };
     pub fn fieldLabel(f: Field) []const u8 {
         return switch (f) {
-            .server_width => "Largura: servidores",
-            .channel_width => "Largura: canais",
-            .member_width => "Largura: membros",
-            .show_servers => "Mostrar servidores",
-            .show_channels => "Mostrar canais",
-            .show_members => "Mostrar membros",
-            .density => "Densidade das mensagens",
-            .timestamp => "Formato do horário",
-            .show_seconds => "Mostrar segundos",
-            .group_messages => "Agrupar mensagens seguidas",
-            .gap => "Espaço entre painéis",
-            .padding => "Margem interna",
-            .panel_titles => "Títulos nos painéis",
-            .statusbar => "Barra de status",
-            .scrollbar => "Barra de rolagem",
-            .opacity => "Opacidade da janela (%)",
-            .cursor => "Estilo do cursor",
-            .cursor_blink => "Cursor piscando",
-            .show_blocked => "Mostrar msgs de bloqueados",
-            .role_colors => "Cores de cargo nos nomes",
-            .bold_names => "Nomes em negrito",
-            .show_avatars => "Mostrar avatares",
-            .image_max_rows => "Altura máx. de imagens (linhas)",
+            .server_width => i18n.tr("Largura: servidores"),
+            .channel_width => i18n.tr("Largura: canais"),
+            .member_width => i18n.tr("Largura: membros"),
+            .show_servers => i18n.tr("Mostrar servidores"),
+            .show_channels => i18n.tr("Mostrar canais"),
+            .show_members => i18n.tr("Mostrar membros"),
+            .density => i18n.tr("Densidade das mensagens"),
+            .timestamp => i18n.tr("Formato do horário"),
+            .show_seconds => i18n.tr("Mostrar segundos"),
+            .group_messages => i18n.tr("Agrupar mensagens seguidas"),
+            .gap => i18n.tr("Espaço entre painéis"),
+            .padding => i18n.tr("Margem interna"),
+            .panel_titles => i18n.tr("Títulos nos painéis"),
+            .statusbar => i18n.tr("Barra de status"),
+            .scrollbar => i18n.tr("Barra de rolagem"),
+            .opacity => i18n.tr("Opacidade da janela (%)"),
+            .cursor => i18n.tr("Estilo do cursor"),
+            .cursor_blink => i18n.tr("Cursor piscando"),
+            .show_blocked => i18n.tr("Mostrar msgs de bloqueados"),
+            .role_colors => i18n.tr("Cores de cargo nos nomes"),
+            .bold_names => i18n.tr("Nomes em negrito"),
+            .show_avatars => i18n.tr("Mostrar avatares"),
+            .image_max_rows => i18n.tr("Altura máx. de imagens (linhas)"),
         };
     }
     const limits = struct {
@@ -598,7 +599,7 @@ pub const Theme = struct {
         return aw.toOwnedSlice();
     }
 
-    /// Exporta só o que o Revite entende (para usar o tema no cliente web antigo).
+    /// Exporta só o que o formato Revite tem.
     pub fn exportRevite(t: *const Theme, gpa: std.mem.Allocator) ![]u8 {
         var aw: std.Io.Writer.Allocating = .init(gpa);
         errdefer aw.deinit();

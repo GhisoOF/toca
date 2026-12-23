@@ -11,6 +11,7 @@
 //!   original — isso vira "animado" (placeholder), nunca baixamos o original;
 //! - limite de tamanho na resposta; tag e id validados.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const Io = std.Io;
 const api_mod = @import("../net/api.zig");
 const ev = @import("../events.zig");
@@ -184,9 +185,9 @@ pub const Service = struct {
         const dk = key(&db, .{ .tag = r.tag.wire(), .id = r.id }) orelse return;
         const data = self.disk.get(self.gpa, dk, max_download) orelse self.download(w, r, dk) catch |err| {
             return self.failed(k, switch (err) {
-                error.Animated => "animado",
-                error.TooLarge => "grande demais",
-                else => "não baixou",
+                error.Animated => i18n.tr("animado"),
+                error.TooLarge => i18n.tr("grande demais"),
+                else => i18n.tr("não baixou"),
             });
         };
         defer self.gpa.free(data);
@@ -197,7 +198,7 @@ pub const Service = struct {
     fn decodeAndPost(self: *Service, w: *Worker, k: []const u8, data: []const u8, ms: struct { w: u16, h: u16 }) void {
         const img = w.decoder.decode(self.gpa, data, ms.w, ms.h) catch |err| {
             log.debug("{s}: não decodificou ({s})", .{ k, @errorName(err) });
-            return self.failed(k, "imagem inválida");
+            return self.failed(k, i18n.tr("imagem inválida"));
         };
         defer self.gpa.free(img.rgba);
         const e = ev.Event.create(self.gpa) catch return;

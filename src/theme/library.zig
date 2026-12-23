@@ -33,7 +33,7 @@ pub const Library = struct {
 
     pub fn reload(self: *Library) !void {
         self.entries.clearRetainingCapacity();
-        const b = try presets.builtin(self.gpa);
+        const b = presets.builtin();
         for (b) |p| try self.entries.append(self.gpa, .{ .theme = p.theme, .builtin = true });
 
         var dir = Io.Dir.cwd().openDir(self.io, self.dir, .{ .iterate = true }) catch return;
@@ -45,7 +45,7 @@ pub const Library = struct {
             if (count >= max_user_presets) break;
             const data = dir.readFileAlloc(self.io, e.name, self.gpa, .limited(theme.max_file_size)) catch continue;
             defer self.gpa.free(data);
-            const base = presets.defaultTheme(self.gpa);
+            const base = presets.defaultTheme();
             const r = Theme.importJson(self.gpa, data, &base) catch continue;
             var entry: Entry = .{ .theme = r.theme, .builtin = false };
             entry.file.set(e.name);
@@ -86,7 +86,7 @@ pub const Library = struct {
 
     /// Importa um tema a partir de texto JSON (arquivo ou área de transferência).
     pub fn importText(self: *Library, data: []const u8, fallback_name: []const u8) !ImportReport {
-        const base = presets.defaultTheme(self.gpa);
+        const base = presets.defaultTheme();
         var r = try Theme.importJson(self.gpa, data, &base);
         if (r.from_revite or r.theme.name.len == 0 or std.mem.eql(u8, r.theme.name.slice(), "Sem nome")) {
             r.theme.name.set(fallback_name);
@@ -144,9 +144,13 @@ test "biblioteca: salvar, importar Revite, exportar, apagar" {
     try std.testing.expectEqual(nb + 1, lib.entries.items.len);
     try std.testing.expect(lib.find("meu arasaka") != null);
 
-    const r = try lib.importText(presets.revite_light_json, "claro-do-revite");
+    // formato plano: só as cores, sem nome
+    const plain =
+        \\{"light":true,"accent":"#B8501F","background":"#ECE4DA","primary-background":"#FBF8F3","foreground":"#2B2420"}
+    ;
+    const r = try lib.importText(plain, "claro-importado");
     try std.testing.expect(r.from_revite);
-    const idx = lib.find("claro-do-revite").?;
+    const idx = lib.find("claro-importado").?;
     try std.testing.expect(lib.entries.items[idx].theme.light);
 
     const out = try std.fs.path.join(gpa, &.{ root, "export.json" });

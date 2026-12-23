@@ -1,8 +1,9 @@
-//! Menu de uma mensagem (botão direito, `m` ou a tecla Menu no modo NORMAL),
-//! como o MessageContextMenu do for-web. Cada item mostra o atalho que faz a
+//! Menu de uma mensagem (botão direito, `m` ou a tecla Menu no modo NORMAL).
+//! Cada item mostra o atalho que faz a
 //! mesma coisa — e é exatamente a mesma ação: o item "aperta" a tecla do modo
 //! NORMAL com a mensagem selecionada.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const Rect = @import("grid.zig").Rect;
@@ -80,19 +81,19 @@ fn items(app: *App, buf: *[max_items]Item) []const Item {
 
 fn label(app: *App, it: Item) []const u8 {
     return switch (it) {
-        .reply => "Responder",
-        .react => "Reagir…",
-        .edit => "Editar",
-        .delete => "Apagar…",
-        .copy => "Copiar texto",
-        .links => "Abrir link ou anexo…",
-        .images => "Ver imagem grande",
-        .spoiler => if (message(app)) |m| (if (app.revealed.contains(m._id)) "Esconder spoiler" else "Revelar spoiler") else "Spoiler",
-        .goto_reply => "Ir à mensagem respondida",
-        .pin => if (message(app)) |m| (if (m.pinned) "Desafixar" else "Fixar") else "Fixar",
-        .profile => "Perfil do autor",
-        .mention => "Mencionar o autor",
-        .copy_id => "Copiar ID da mensagem",
+        .reply => i18n.tr("Responder"),
+        .react => i18n.tr("Reagir…"),
+        .edit => i18n.tr("Editar"),
+        .delete => i18n.tr("Apagar…"),
+        .copy => i18n.tr("Copiar texto"),
+        .links => i18n.tr("Abrir link ou anexo…"),
+        .images => i18n.tr("Ver imagem grande"),
+        .spoiler => if (message(app)) |m| (if (app.revealed.contains(m._id)) i18n.tr("Esconder spoiler") else i18n.tr("Revelar spoiler")) else i18n.tr("Spoiler"),
+        .goto_reply => i18n.tr("Ir à mensagem respondida"),
+        .pin => if (message(app)) |m| (if (m.pinned) i18n.tr("Desafixar") else i18n.tr("Fixar")) else i18n.tr("Fixar"),
+        .profile => i18n.tr("Perfil do autor"),
+        .mention => i18n.tr("Mencionar o autor"),
+        .copy_id => i18n.tr("Copiar ID da mensagem"),
     };
 }
 
@@ -130,7 +131,7 @@ pub fn draw(app: *App) void {
     const r: Rect = .{ .x = x, .y = y, .w = w, .h = h };
     g.occlude(.{ .x = r.x, .y = r.y, .w = r.w + 1, .h = r.h + 1 });
     g.fill(.{ .x = r.x + 1, .y = r.y + 1, .w = r.w, .h = r.h }, t.get(.background).mix(Color.black, 120));
-    g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = "mensagem", .title_fg = t.get(.accent), .title_right = "atalho" });
+    g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = i18n.tr("mensagem"), .title_fg = t.get(.accent), .title_right = i18n.tr("atalho") });
     const inner = r.inset(1);
     const bg = t.get(.secondary_background);
     for (its, 0..) |it, i| {
@@ -144,7 +145,7 @@ pub fn draw(app: *App) void {
         if (key(it)) |k| _ = g.textRight(inner.x + inner.w - 1, ry, k, .{ .fg = t.get(.accent), .bg = rbg, .style = .{ .bold = true } });
         app.addHit(.{ .x = inner.x, .y = ry, .w = inner.w, .h = 1 }, .{ .menu_item = @intCast(i) });
     }
-    _ = g.text(inner.x, inner.y + inner.h - 1, "↑↓ · Enter · Esc fecha", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
+    _ = g.text(inner.x, inner.y + inner.h - 1, i18n.tr("↑↓ · Enter · Esc fecha"), .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
 }
 
 fn activate(app: *App, it: Item) void {

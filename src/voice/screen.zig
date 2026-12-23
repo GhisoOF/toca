@@ -6,6 +6,7 @@
 //! uma tela menor que 1280×720 vai no tamanho dela. A proporção é mantida
 //! (faixas pretas se a fonte mudar de formato no meio).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const vp8 = @import("../media/vp8.zig");
 const capture = @import("../capture/capture.zig");
@@ -19,9 +20,9 @@ pub const max_h = 720;
 pub const fps = 30;
 /// tela parada: repete o último quadro a cada 1 s
 const repeat_us = 1_000_000;
-/// ScreenSharePresets.h720fps30 do livekit-client
+/// 720p30 de tela
 pub const kbps = 2000;
-/// VideoPresets.h720 do livekit-client (câmera)
+/// 720p30 da câmera
 pub const camera_kbps = 1700;
 
 /// Tamanho codificado: cabe em 1280×720, mesma proporção, par, sem aumentar.
@@ -228,15 +229,15 @@ test "tamanho codificado da tela" {
 /// e mostra o resultado.
 pub fn selfCheck(gpa: std.mem.Allocator, wayland: bool, camera: bool) !void {
     if (camera) {
-        std.debug.print("· captura: webcam (V4L2, /dev/video*)\n", .{});
+        i18n.debugPrint("· captura: webcam (V4L2, /dev/video*)\n", .{});
     } else {
-        std.debug.print("· captura: {s}{s}\n", .{ if (wayland) "Wayland (portal ScreenCast + PipeWire)" else "X11 (MIT-SHM)", if (wayland) " — escolha a tela ou janela no seletor" else "" });
+        i18n.debugPrint("· captura: {s}{s}\n", .{ if (wayland) "Wayland (portal ScreenCast + PipeWire)" else "X11 (MIT-SHM)", if (wayland) i18n.tr(" — escolha a tela ou janela no seletor") else "" });
     }
     const src = (if (camera) @import("../capture/camera.zig").Camera.open(gpa, null) else capture.open(gpa, wayland, null)) catch |e| {
-        std.debug.print("✗ não abriu a captura: {s}\n", .{@errorName(e)});
+        i18n.debugPrint("✗ não abriu a captura: {s}\n", .{@errorName(e)});
         return e;
     };
-    std.debug.print("✓ captura aberta ({s})\n", .{src.name});
+    i18n.debugPrint("✓ captura aberta ({s})\n", .{src.name});
     const p = try Publisher.create(gpa, src, camera);
     defer p.destroy();
     // sem trilha: o publicador codifica e descarta; conta pelos quadros-chave pedidos
@@ -245,10 +246,10 @@ pub fn selfCheck(gpa: std.mem.Allocator, wayland: bool, camera: bool) !void {
     const w = p.enc_w.load(.acquire);
     const h = p.enc_h.load(.acquire);
     if (p.failed.load(.acquire) or w == 0) {
-        std.debug.print("✗ nenhum quadro capturado em 5 s\n", .{});
+        i18n.debugPrint("✗ nenhum quadro capturado em 5 s\n", .{});
         return error.NoFrames;
     }
     const cap = p.captured.load(.monotonic);
-    std.debug.print("✓ codificando {d}×{d}: {d} quadros em 5 s, {d} KB\n", .{ w, h, p.encoded.load(.monotonic), p.enc_bytes.load(.monotonic) / 1024 });
-    std.debug.print("· {d} quadros novos da captura (~{d} fps){s}\n", .{ cap, cap / 5, if (wayland and !camera and cap < 100) " — o compositor só manda quando a tela muda; mexa em algo (ou rode um vídeo) para ver os 30 fps" else "" });
+    i18n.debugPrint("✓ codificando {d}×{d}: {d} quadros em 5 s, {d} KB\n", .{ w, h, p.encoded.load(.monotonic), p.enc_bytes.load(.monotonic) / 1024 });
+    i18n.debugPrint("· {d} quadros novos da captura (~{d} fps){s}\n", .{ cap, cap / 5, if (wayland and !camera and cap < 100) i18n.tr(" — o compositor só manda quando a tela muda; mexa em algo (ou rode um vídeo) para ver os 30 fps") else "" });
 }

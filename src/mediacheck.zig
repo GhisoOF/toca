@@ -2,6 +2,7 @@
 //! da instância configurada e decodifica no processo isolado. Diagnóstico do
 //! serviço de mídia inteiro, sem abrir a janela. Não usa o token.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const Io = std.Io;
 const paths = @import("util/paths.zig");
 const config = @import("config.zig");
@@ -18,7 +19,9 @@ fn post(ctx: *anyopaque, e: *ev.Event) void {
 }
 
 fn die(comptime fmt: []const u8, args: anytype) noreturn {
-    std.debug.print("toca: " ++ fmt ++ "\n", args);
+    std.debug.print("toca: ", .{});
+    i18n.debugPrint(fmt, args);
+    std.debug.print("\n", .{});
     std.process.exit(1);
 }
 
@@ -53,7 +56,7 @@ pub fn run(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, args: []const 
         defer e.destroy(gpa);
         switch (e.kind) {
             .media_ready => |m| {
-                std.debug.print("✓ {s}: {d}×{d} RGBA, decodificado no processo isolado\n", .{ m.key, m.w, m.h });
+                i18n.debugPrint("✓ {s}: {d}×{d} RGBA, decodificado no processo isolado\n", .{ m.key, m.w, m.h });
                 return;
             },
             .media_failed => |m| die("✗ {s}: {s}", .{ m.key, m.reason }),

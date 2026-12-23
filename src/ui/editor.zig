@@ -1,6 +1,7 @@
 //! Editor de temas embutido (F2 / Ctrl+T): presets, cores Revite, cores
 //! TUI, bordas/glifos, layout e fonte — tudo com pré-visualização ao vivo.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const appm = @import("../app.zig");
 const App = appm.App;
@@ -21,12 +22,12 @@ pub const Tab = enum(u8) {
 
     pub fn label(t: Tab) []const u8 {
         return switch (t) {
-            .presets => "Presets",
-            .colors => "Cores",
-            .tui => "TUI",
-            .glyphs => "Bordas/Glifos",
-            .layout => "Layout",
-            .font => "Fonte",
+            .presets => i18n.tr("Presets"),
+            .colors => i18n.tr("Cores"),
+            .tui => i18n.tr("TUI"),
+            .glyphs => i18n.tr("Bordas/Glifos"),
+            .layout => i18n.tr("Layout"),
+            .font => i18n.tr("Fonte"),
         };
     }
 };
@@ -216,14 +217,14 @@ fn activate(app: *App) void {
             const r = selectedColor(app).?;
             var hb: [9]u8 = undefined;
             const cur = getColor(&app.theme, r).toHex(&hb);
-            app.openPrompt(.{ .color_hex = r }, "Cor (#rrggbb, #rrggbbaa, rgb(), hsl())", cur);
+            app.openPrompt(.{ .color_hex = r }, i18n.tr("Cor (#rrggbb, #rrggbbaa, rgb(), hsl())"), cur);
         },
         .glyphs => if (s == 0) adjust(app, 1) else {
             const g = glyphs[s - 1];
-            app.openPrompt(.{ .glyph = g }, "Glifo (1–16 bytes; vale emoji e Nerd Font)", app.theme.glyph(g));
+            app.openPrompt(.{ .glyph = g }, i18n.tr("Glifo (1–16 bytes; vale emoji e Nerd Font)"), app.theme.glyph(g));
         },
         .layout => adjust(app, 1),
-        .font => if (s == 0) app.openPrompt(.font_family, "Família da fonte (nome do fontconfig)", app.theme.font.family.slice()),
+        .font => if (s == 0) app.openPrompt(.font_family, i18n.tr("Família da fonte (nome do fontconfig)"), app.theme.font.family.slice()),
     }
 }
 
@@ -303,7 +304,7 @@ fn importClipboard(app: *App) void {
     const t = c.SDL_GetClipboardText() orelse return;
     defer c.SDL_free(t);
     const data = std.mem.span(t);
-    const r = app.library.importText(data, "importado") catch |err| {
+    const r = app.library.importText(data, i18n.tr("importado")) catch |err| {
         app.setNotice("área de transferência não tem um tema válido ({s})", .{@errorName(err)}, true);
         return;
     };
@@ -315,7 +316,7 @@ fn copyJson(app: *App, revite: bool) void {
     defer app.gpa.free(json);
     const z = app.fa().dupeSentinel(u8, json, 0) catch return;
     _ = c.SDL_SetClipboardText(z.ptr);
-    app.setNotice("JSON do tema copiado ({s})", .{if (revite) "formato Revite" else "formato toca"}, false);
+    app.setNotice("JSON do tema copiado ({s})", .{if (revite) i18n.tr("formato Revite") else i18n.tr("formato toca")}, false);
 }
 
 fn defaultExportPath(app: *App, buf: []u8, revite: bool) []const u8 {
@@ -348,13 +349,13 @@ pub fn onText(app: *App, txt: []const u8) void {
         else => {},
     }
     if (app.ed.tab != .presets) {
-        if (ch == 's') app.openPrompt(.preset_save, "Salvar tema atual como preset (nome)", app.theme.name.slice());
+        if (ch == 's') app.openPrompt(.preset_save, i18n.tr("Salvar tema atual como preset (nome)"), app.theme.name.slice());
         return;
     }
     var pb: [128]u8 = undefined;
     switch (ch) {
-        's' => app.openPrompt(.preset_save, "Salvar tema atual como preset (nome)", app.theme.name.slice()),
-        'r' => app.openPrompt(.preset_rename, "Novo nome do tema atual", app.theme.name.slice()),
+        's' => app.openPrompt(.preset_save, i18n.tr("Salvar tema atual como preset (nome)"), app.theme.name.slice()),
+        'r' => app.openPrompt(.preset_rename, i18n.tr("Novo nome do tema atual"), app.theme.name.slice()),
         'd' => {
             const s = sel(app).*;
             if (s < app.library.entries.items.len) {
@@ -364,9 +365,9 @@ pub fn onText(app: *App, txt: []const u8) void {
                 } else app.openConfirm(.{ .delete_preset = s }, "Apagar o preset \"{s}\"?", .{e.theme.name.slice()});
             }
         },
-        'e' => app.openPrompt(.export_toca, "Exportar (formato toca) para", defaultExportPath(app, &pb, false)),
-        'E' => app.openPrompt(.export_revite, "Exportar (formato Revite) para", defaultExportPath(app, &pb, true)),
-        'i' => app.openPrompt(.import_file, "Importar tema (toca ou Revite) de", "~/"),
+        'e' => app.openPrompt(.export_toca, i18n.tr("Exportar (formato toca) para"), defaultExportPath(app, &pb, false)),
+        'E' => app.openPrompt(.export_revite, i18n.tr("Exportar (formato Revite) para"), defaultExportPath(app, &pb, true)),
+        'i' => app.openPrompt(.import_file, i18n.tr("Importar tema (toca ou Revite) de"), "~/"),
         'v' => importClipboard(app),
         'c' => copyJson(app, false),
         'C' => copyJson(app, true),
@@ -419,7 +420,7 @@ pub fn draw(app: *App, area: Rect) void {
     const accent = t.get(.accent);
     const border = t.tuiColor(.border_focus);
     var title_buf: [96]u8 = undefined;
-    const title = std.fmt.bufPrint(&title_buf, "editor de temas · {s}{s}", .{ t.name.slice(), if (app.themeModified()) " *" else "" }) catch "editor";
+    const title = i18n.bufPrint(&title_buf, "editor de temas · {s}{s}", .{ t.name.slice(), if (app.themeModified()) " *" else "" }) catch i18n.tr("editor");
     g.box(area, .{ .border = t.border, .fg = border, .bg = bg, .title = title, .title_fg = accent });
     var inner = area.inset(1).insetX(1);
 
@@ -451,11 +452,11 @@ pub fn draw(app: *App, area: Rect) void {
     drawList(app, inner);
     drawDetail(app, .{ .x = detail.x, .y = detail.y + 1, .w = detail.w, .h = detail.h - 1 });
     const help_text: []const u8 = switch (app.ed.tab) {
-        .presets => "Enter aplicar · s salvar como · r renomear · d apagar · e/E exportar toca/Revite · i importar arquivo · v importar da área de transf. · c/C copiar JSON",
-        .colors, .tui => "←/→ (h/l) ajusta · Shift ×10 · ,/. troca H/S/L/A · Enter digitar cor · x voltar ao automático (TUI) · u desfazer · s salvar preset",
-        .glyphs => "←/→ estilo de borda · Enter editar glifo · x restaurar padrão · u desfazer · s salvar preset",
-        .layout => "←/→ ajusta · Enter/espaço alterna · x restaurar padrão · u desfazer · s salvar preset",
-        .font => "Enter digitar família · ←/→ tamanho/altura de linha · x restaurar · u desfazer",
+        .presets => i18n.tr("Enter aplicar · s salvar como · r renomear · d apagar · e/E exportar toca/Revite · i importar arquivo · v importar da área de transf. · c/C copiar JSON"),
+        .colors, .tui => i18n.tr("←/→ (h/l) ajusta · Shift ×10 · ,/. troca H/S/L/A · Enter digitar cor · x voltar ao automático (TUI) · u desfazer · s salvar preset"),
+        .glyphs => i18n.tr("←/→ estilo de borda · Enter editar glifo · x restaurar padrão · u desfazer · s salvar preset"),
+        .layout => i18n.tr("←/→ ajusta · Enter/espaço alterna · x restaurar padrão · u desfazer · s salvar preset"),
+        .font => i18n.tr("Enter digitar família · ←/→ tamanho/altura de linha · x restaurar · u desfazer"),
     };
     const lines = grid_mod.wrap(app.fa(), help_text, @intCast(@max(1, help.w))) catch &.{};
     for (lines, 0..) |ln, i| {
@@ -505,7 +506,7 @@ fn drawList(app: *App, r: Rect) void {
                     g.put(px, y, '█', e.theme.get(v), null, .{});
                     px += 1;
                 }
-                _ = g.text(px + 1, y, if (e.builtin) "embutido" else "seu", .{ .fg = dim, .max = r.x + r.w - px - 1 });
+                _ = g.text(px + 1, y, if (e.builtin) i18n.tr("embutido") else i18n.tr("seu"), .{ .fg = dim, .max = r.x + r.w - px - 1 });
             },
             .colors => {
                 const v = revite_vars[i];
@@ -520,11 +521,11 @@ fn drawList(app: *App, r: Rect) void {
                 const col = t.tuiColor(v);
                 swatch(g, vx, y, col, t.get(.primary_background));
                 const w = g.text(vx + 3, y, col.toHex(&hb), .{ .fg = dim });
-                if (t.tui.get(v) == null) _ = g.text(vx + 4 + w, y, "(auto)", .{ .fg = dim, .style = .{ .italic = true } });
+                if (t.tui.get(v) == null) _ = g.text(vx + 4 + w, y, i18n.tr("(auto)"), .{ .fg = dim, .style = .{ .italic = true } });
             },
             .glyphs => {
                 if (i == 0) {
-                    _ = g.text(lx, y, "Estilo de borda", .{ .fg = tfg });
+                    _ = g.text(lx, y, i18n.tr("Estilo de borda"), .{ .fg = tfg });
                     const bc = t.border.chars();
                     var buf: [64]u8 = undefined;
                     var w: std.Io.Writer = .fixed(&buf);
@@ -544,7 +545,7 @@ fn drawList(app: *App, r: Rect) void {
                 _ = g.text(vx, y, val, .{ .fg = accent });
             },
             .font => {
-                const labels = [_][]const u8{ "Família", "Tamanho (px)", "Altura da linha (%)" };
+                const labels = [_][]const u8{ i18n.tr("Família"), i18n.tr("Tamanho (px)"), i18n.tr("Altura da linha (%)") };
                 _ = g.text(lx, y, labels[i], .{ .fg = tfg });
                 var vb: [128]u8 = undefined;
                 const val = switch (i) {
@@ -563,7 +564,7 @@ fn layoutValue(l: *const theme_mod.Layout, f: theme_mod.Layout.Field, buf: []u8)
         inline else => |tag| {
             const v = @field(l.*, @tagName(tag));
             return switch (@typeInfo(@TypeOf(v))) {
-                .bool => if (v) "[x] sim" else "[ ] não",
+                .bool => if (v) i18n.tr("[x] sim") else i18n.tr("[ ] não"),
                 .int => std.fmt.bufPrint(buf, "◂ {d} ▸", .{v}) catch "",
                 .@"enum" => std.fmt.bufPrint(buf, "◂ {s} ▸", .{@tagName(v)}) catch "",
                 else => "",
@@ -631,9 +632,9 @@ fn drawDetail(app: *App, r: Rect) void {
     const samples = [_]struct { txt: []const u8, col: Color, st: grid_mod.Style }{
         .{ .txt = "12:34", .col = t.tuiColor(.timestamp), .st = .{} },
         .{ .txt = " bia", .col = accent, .st = .{ .bold = true } },
-        .{ .txt = "  olá ", .col = fg, .st = .{} },
+        .{ .txt = i18n.tr("  olá "), .col = fg, .st = .{} },
         .{ .txt = "@judy", .col = t.get(.warning), .st = .{ .bold = true } },
-        .{ .txt = " veja ", .col = fg, .st = .{} },
+        .{ .txt = i18n.tr(" veja "), .col = fg, .st = .{} },
         .{ .txt = "stoat.chat", .col = t.tuiColor(.link), .st = .{ .underline = true } },
         .{ .txt = " `code`", .col = t.tuiColor(.code_fg), .st = .{} },
     };

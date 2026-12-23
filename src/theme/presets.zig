@@ -1,5 +1,5 @@
-//! Presets embutidos. Os dois primeiros são exatamente os temas do Revite;
-//! os demais são paletas populares de terminal adaptadas.
+//! Presets embutidos: os do toca (escuro e claro) e paletas conhecidas de
+//! terminal, adaptadas às cores da interface.
 const std = @import("std");
 const theme = @import("theme.zig");
 const color = @import("color.zig");
@@ -70,32 +70,44 @@ fn fromPal(p: Pal) Theme {
     return t;
 }
 
-/// Os temas oficiais do Revite, no formato JSON do próprio Revite
-/// (passam pelo mesmo importador usado para arquivos do usuário).
-pub const revite_dark_json =
-    \\{"accent":"#FD6671","background":"#191919","foreground":"#F6F6F6","block":"#2D2D2D",
-    \\"message-box":"#363636","mention":"rgba(251, 255, 0, 0.06)","success":"#65E572",
-    \\"warning":"#FAA352","tooltip":"#000000","error":"#ED4245","hover":"rgba(0, 0, 0, 0.1)",
-    \\"scrollbar-thumb":"#CA525A","scrollbar-track":"transparent","primary-background":"#242424",
-    \\"primary-header":"#363636","secondary-background":"#1E1E1E","secondary-foreground":"#C8C8C8",
-    \\"secondary-header":"#2D2D2D","tertiary-background":"#4D4D4D","tertiary-foreground":"#848484",
-    \\"status-online":"#3ABF7E","status-away":"#F39F00","status-focus":"#4799F0","status-busy":"#F84848",
-    \\"status-streaming":"#977EFF","status-invisible":"#A5A5A5","light":false}
-;
-pub const revite_light_json =
-    \\{"accent":"#FD6671","background":"#F6F6F6","foreground":"#000000","block":"#414141",
-    \\"message-box":"#F1F1F1","mention":"rgba(251, 255, 0, 0.40)","success":"#65E572",
-    \\"warning":"#FAA352","tooltip":"#FFF","error":"#ED4245","hover":"rgba(0, 0, 0, 0.2)",
-    \\"scrollbar-thumb":"#CA525A","scrollbar-track":"transparent","primary-background":"#FFFFFF",
-    \\"primary-header":"#F1F1F1","secondary-background":"#F1F1F1","secondary-foreground":"#1f1f1f",
-    \\"secondary-header":"#F1F1F1","tertiary-background":"#4D4D4D","tertiary-foreground":"#3a3a3a",
-    \\"status-online":"#3ABF7E","status-away":"#F39F00","status-focus":"#4799F0","status-busy":"#F84848",
-    \\"status-streaming":"#977EFF","status-invisible":"#A5A5A5","light":true}
-;
-
 const pals = blk: {
     @setEvalBranchQuota(100_000);
     break :blk [_]Pal{
+    .{
+        .name = "Toca Dark",
+        .bg0 = hex("#0d0d0d"),
+        .bg1 = hex("#141312"),
+        .bg2 = hex("#191716"),
+        .bg3 = hex("#262321"),
+        .fg = hex("#f2ece6"),
+        .fg2 = hex("#c9bfb6"),
+        .fg3 = hex("#857b73"),
+        .accent = hex("#ffb088"),
+        .red = hex("#e8636b"),
+        .yellow = hex("#f0b354"),
+        .green = hex("#8ccf7e"),
+        .blue = hex("#6fa8dc"),
+        .purple = hex("#b79be0"),
+        .border = hex("#453e39"),
+    },
+    .{
+        .name = "Toca Light",
+        .light = true,
+        .bg0 = hex("#ece4da"),
+        .bg1 = hex("#f3ede5"),
+        .bg2 = hex("#fbf8f3"),
+        .bg3 = hex("#e4dacd"),
+        .fg = hex("#2b2420"),
+        .fg2 = hex("#4f4540"),
+        .fg3 = hex("#85786e"),
+        .accent = hex("#b8501f"),
+        .red = hex("#b3323c"),
+        .yellow = hex("#9a6700"),
+        .green = hex("#3c7a34"),
+        .blue = hex("#2f6ca8"),
+        .purple = hex("#7250a8"),
+        .border = hex("#cbbcab"),
+    },
     .{
         .name = "Opencode",
         .bg0 = hex("#0a0a0a"),
@@ -228,31 +240,21 @@ const pals = blk: {
 pub const Preset = struct { name: []const u8, theme: Theme };
 
 /// Monta a lista de presets embutidos (chamado uma vez no início).
-pub fn builtin(gpa: std.mem.Allocator) ![pals.len + 2]Preset {
-    var out: [pals.len + 2]Preset = undefined;
-    const base: Theme = .{};
-    var dark = (try Theme.importJson(gpa, revite_dark_json, &base)).theme;
-    dark.name.set("Revite Dark");
-    dark.author.set("Revolt/Stoat");
-    var light = (try Theme.importJson(gpa, revite_light_json, &base)).theme;
-    light.name.set("Revite Light");
-    light.author.set("Revolt/Stoat");
-    out[0] = .{ .name = "Revite Dark", .theme = dark };
-    out[1] = .{ .name = "Revite Light", .theme = light };
-    for (pals, 0..) |p, i| out[i + 2] = .{ .name = p.name, .theme = fromPal(p) };
+pub fn builtin() [pals.len]Preset {
+    var out: [pals.len]Preset = undefined;
+    for (pals, &out) |p, *o| o.* = .{ .name = p.name, .theme = fromPal(p) };
     return out;
 }
 
 /// Tema padrão na primeira execução.
-pub fn defaultTheme(gpa: std.mem.Allocator) Theme {
-    const all = builtin(gpa) catch return .{};
-    return all[2].theme; // Opencode
+pub fn defaultTheme() Theme {
+    return builtin()[2].theme; // Opencode
 }
 
-test "presets carregam sem chaves ignoradas" {
-    const base: Theme = .{};
-    const r = try Theme.importJson(std.testing.allocator, revite_dark_json, &base);
-    try std.testing.expectEqual(@as(u32, 0), r.skipped);
-    const all = try builtin(std.testing.allocator);
+test "presets embutidos" {
+    const all = builtin();
+    try std.testing.expectEqualStrings("Toca Dark", all[0].name);
+    try std.testing.expect(all[1].theme.light and !all[0].theme.light);
+    try std.testing.expectEqualStrings("Opencode", all[2].name);
     try std.testing.expectEqualStrings("Arasaka", all[7].name);
 }

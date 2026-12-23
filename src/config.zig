@@ -10,6 +10,8 @@ const presets = @import("theme/presets.zig");
 pub const default_instance = "https://stoat.chat/api";
 
 pub const Config = struct {
+    /// idioma da interface: "pt", "en", "es" ou "auto" (o do sistema)
+    language: ?[]const u8 = null,
     instance: []const u8 = default_instance,
     /// CA extra em PEM para instâncias self-hosted (caminho absoluto)
     ca_file: ?[]const u8 = null,
@@ -63,11 +65,13 @@ pub const Loaded = struct {
 pub fn load(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) Loaded {
     var arena = std.heap.ArenaAllocator.init(gpa);
     const path = std.fs.path.join(arena.allocator(), &.{ p.config, "config.json" }) catch return .{ .arena = arena, .cfg = .{} };
-    const data = paths.readLimited(io, arena.allocator(), path, 64 * 1024) catch return .{ .arena = arena, .cfg = .{} };
-    const cfg = std.json.parseFromSliceLeaky(Config, arena.allocator(), data, .{
+    const data = paths.readLimited(io, arena.allocator(), path, 64 * 1024) catch return .{ .arena = arena, .cfg = .{ .language = "auto" } };
+    var cfg = std.json.parseFromSliceLeaky(Config, arena.allocator(), data, .{
         .ignore_unknown_fields = true,
         .allocate = .alloc_always,
-    }) catch Config{};
+    }) catch Config{ .language = "auto" };
+    // config de antes de o toca ter idiomas: continua como estava, em português
+    if (cfg.language == null) cfg.language = "pt";
     return .{ .arena = arena, .cfg = cfg };
 }
 
@@ -78,7 +82,7 @@ pub fn save(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, cfg: Config) 
 }
 
 pub fn loadTheme(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths) theme.Theme {
-    const def = presets.defaultTheme(gpa);
+    const def = presets.defaultTheme();
     const path = std.fs.path.join(gpa, &.{ p.config, "theme.json" }) catch return def;
     defer gpa.free(path);
     const data = paths.readLimited(io, gpa, path, theme.max_file_size) catch return def;

@@ -1,8 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=toca
-GenericName=Cliente Stoat
-Comment=Cliente nativo do Stoat com visual de TUI
+GenericName=Stoat client
+GenericName[pt]=Cliente Stoat
+GenericName[es]=Cliente de Stoat
+Comment=Native Stoat client with a TUI look
+Comment[pt]=Cliente nativo do Stoat com visual de TUI
+Comment[es]=Cliente nativo de Stoat con aspecto de TUI
 Exec=toca
 TryExec=toca
 Icon=toca

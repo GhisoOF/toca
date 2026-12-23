@@ -3,6 +3,7 @@
 //! membro e usuário. Só leitura; não imprime conteúdo, só ids, campos e tipos
 //! do que falhou.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const Io = std.Io;
 const paths = @import("util/paths.zig");
 const config = @import("config.zig");
@@ -11,7 +12,9 @@ const model = @import("net/model.zig");
 const sys = @import("util/sys.zig");
 
 fn die(comptime fmt: []const u8, args: anytype) noreturn {
-    std.debug.print("toca: " ++ fmt ++ "\n", args);
+    std.debug.print("toca: ", .{});
+    i18n.debugPrint(fmt, args);
+    std.debug.print("\n", .{});
     std.process.exit(1);
 }
 
@@ -24,7 +27,7 @@ fn checkEach(comptime T: type, a: std.mem.Allocator, what: []const u8, items: []
         _ = std.json.parseFromValueLeaky(T, a, v, opts) catch |e| {
             bad += 1;
             if (bad > 5) continue;
-            std.debug.print("  ✗ {s} não lido ({s}):", .{ what, @errorName(e) });
+            i18n.debugPrint("  ✗ {s} não lido ({s}):", .{ what, @errorName(e) });
             if (v == .object) {
                 var it = v.object.iterator();
                 while (it.next()) |f| std.debug.print(" {s}:{s}", .{ f.key_ptr.*, @tagName(f.value_ptr.*) });
@@ -56,29 +59,29 @@ pub fn run(gpa: std.mem.Allocator, io: Io, p: *const paths.Paths, args: []const 
             die("canal {s}: {s}", .{ ch_id, @errorName(e) });
         break :blk ch.server orelse die("o último canal não é de servidor: passe o id", .{});
     };
-    std.debug.print("· servidor: {s}\n", .{server});
+    i18n.debugPrint("· servidor: {s}\n", .{server});
 
     var url = try std.fmt.bufPrint(&b, "{s}/servers/{s}/members?exclude_offline=false", .{ loaded.cfg.instance, server });
     const t0 = sys.monoMs();
     const res = api.request(.GET, url, null, "application/json") catch |e| retry: {
-        std.debug.print("· com offline: {s} em {d} ms; tentando só os online\n", .{ @errorName(e), sys.monoMs() - t0 });
+        i18n.debugPrint("· com offline: {s} em {d} ms; tentando só os online\n", .{ @errorName(e), sys.monoMs() - t0 });
         if (e != error.TooLarge) die("lista de membros: {s}", .{@errorName(e)});
         url = try std.fmt.bufPrint(&b, "{s}/servers/{s}/members?exclude_offline=true", .{ loaded.cfg.instance, server });
         break :retry api.request(.GET, url, null, "application/json") catch |e2| die("lista de membros: {s} em {d} ms", .{ @errorName(e2), sys.monoMs() - t0 });
     };
-    std.debug.print("· resposta em {d} ms\n", .{sys.monoMs() - t0});
+    i18n.debugPrint("· resposta em {d} ms\n", .{sys.monoMs() - t0});
     defer gpa.free(res.body);
-    std.debug.print("· HTTP {d}, {d} bytes (limite {d})\n", .{ @backingInt(res.status), res.body.len, api_mod.max_response });
+    i18n.debugPrint("· HTTP {d}, {d} bytes (limite {d})\n", .{ @backingInt(res.status), res.body.len, api_mod.max_response });
     if (res.status != .ok) die("resposta não é 200", .{});
 
     const root = std.json.parseFromSliceLeaky(std.json.Value, a, res.body, .{}) catch |e| die("JSON inválido: {s}", .{@errorName(e)});
     const ms = root.object.get("members") orelse die("sem \"members\"", .{});
     const us = root.object.get("users") orelse die("sem \"users\"", .{});
-    std.debug.print("· {d} membros, {d} usuários\n", .{ ms.array.items.len, us.array.items.len });
+    i18n.debugPrint("· {d} membros, {d} usuários\n", .{ ms.array.items.len, us.array.items.len });
 
-    const bad_m = checkEach(model.Member, a, "membro", ms.array.items);
-    const bad_u = checkEach(model.User, a, "usuário", us.array.items);
+    const bad_m = checkEach(model.Member, a, i18n.tr("membro"), ms.array.items);
+    const bad_u = checkEach(model.User, a, i18n.tr("usuário"), us.array.items);
     if (std.json.parseFromSliceLeaky(model.AllMembers, a, res.body, opts)) |all| {
-        std.debug.print("✓ lista inteira lida: {d} membros, {d} usuários\n", .{ all.members.len, all.users.len });
-    } else |e| std.debug.print("✗ lista inteira não lida ({s}); {d} membros e {d} usuários com problema\n", .{ @errorName(e), bad_m, bad_u });
+        i18n.debugPrint("✓ lista inteira lida: {d} membros, {d} usuários\n", .{ all.members.len, all.users.len });
+    } else |e| i18n.debugPrint("✗ lista inteira não lida ({s}); {d} membros e {d} usuários com problema\n", .{ @errorName(e), bad_m, bad_u });
 }

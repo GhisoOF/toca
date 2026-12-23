@@ -248,7 +248,7 @@ test "input edição" {
 }
 
 /// Tecla morta ' + c: fora de locale pt_* a tabela Compose do X dá "ć";
-/// quem escreve em português quer "ç" (o GTK faz a mesma troca). Vale só
+/// quem escreve em português quer "ç". Vale só
 /// para o que foi digitado, não para texto colado.
 pub fn cedilha(txt: []const u8) []const u8 {
     if (std.mem.eql(u8, txt, "ć")) return "ç";

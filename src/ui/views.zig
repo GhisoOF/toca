@@ -1,5 +1,6 @@
 //! Desenho de todas as telas: boot, login, principal e overlays.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const appm = @import("../app.zig");
 const foldermenu = @import("foldermenu.zig");
@@ -101,11 +102,11 @@ fn drawBoot(app: *App) void {
     const cy = @divTrunc(b.h, 2) - 2;
     drawLogo(app, @divTrunc(b.w, 2), cy);
     const st: []const u8 = switch (app.conn_state) {
-        .offline => "carregando configuração da instância…",
-        .connecting => "conectando ao Stoat…",
-        .authenticating => "autenticando…",
-        .ready => "pronto",
-        .reconnecting => "reconectando…",
+        .offline => i18n.tr("carregando configuração da instância…"),
+        .connecting => i18n.tr("conectando ao Stoat…"),
+        .authenticating => i18n.tr("autenticando…"),
+        .ready => i18n.tr("pronto"),
+        .reconnecting => i18n.tr("reconectando…"),
     };
     const spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
     const frame_i: usize = @intCast(@mod(@divTrunc(sys.monoMs(), 120), 10));
@@ -136,8 +137,8 @@ fn drawLogin(app: *App) void {
     const box_h: i32 = if (app.login_ticket != null) 19 else 16;
     const r = b.centered(56, box_h);
     drawLogo(app, r.x + @divTrunc(r.w, 2), r.y - 3);
-    g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = "entrar no Stoat", .title_fg = t.get(.accent) });
-    const labels = [_][]const u8{ "Instância (API)", "E-mail", "Senha", "Código 2FA / recuperação" };
+    g.box(r, .{ .border = t.border, .fg = t.tuiColor(.border_focus), .bg = t.get(.secondary_background), .title = i18n.tr("entrar no Stoat"), .title_fg = t.get(.accent) });
+    const labels = [_][]const u8{ i18n.tr("Instância (API)"), i18n.tr("E-mail"), i18n.tr("Senha"), i18n.tr("Código 2FA / recuperação") };
     const n: usize = if (app.login_ticket != null) 4 else 3;
     var y = r.y + 2;
     for (labels[0..n], 0..) |l, i| {
@@ -150,7 +151,7 @@ fn drawLogin(app: *App) void {
             .bg = t.tuiColor(.input_bg),
             .placeholder = switch (i) {
                 0 => "https://stoat.chat/api",
-                1 => "voce@exemplo.com",
+                1 => i18n.tr("voce@exemplo.com"),
                 2 => "••••••••",
                 else => "123456",
             },
@@ -164,19 +165,19 @@ fn drawLogin(app: *App) void {
         const lines = grid_mod.wrap(app.fa(), app.login_error[0..app.login_error_len], @intCast(r.w - 6)) catch &.{};
         for (lines, 0..) |ln, i| _ = g.text(r.x + 3, y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.warning) });
     } else if (app.login_busy) {
-        _ = g.text(r.x + 3, y, "entrando…", .{ .fg = t.get(.tertiary_foreground) });
+        _ = g.text(r.x + 3, y, i18n.tr("entrando…"), .{ .fg = t.get(.tertiary_foreground) });
     }
     const keys: []const u8 = if (app.cur.slot != 0)
-        "Enter entra · Esc desiste · Alt+A troca de conta"
+        i18n.tr("Enter entra · Esc desiste · Alt+A troca de conta")
     else if (@import("../accounts.zig").count(app) > 1)
-        "Tab/↑↓ campos · Enter entrar · Alt+A troca de conta"
+        i18n.tr("Tab/↑↓ campos · Enter entrar · Alt+A troca de conta")
     else
-        "Tab/↑↓ campos · Enter entrar · Ctrl+Q sair";
+        i18n.tr("Tab/↑↓ campos · Enter entrar · Ctrl+Q sair");
     _ = g.text(r.x + 3, r.y + r.h - 2, keys, .{ .fg = t.get(.tertiary_foreground), .max = r.w - 6 });
     const foot = if (app.cur.slot == 0)
-        "o token fica em ~/.local/share/toca/session.json (0600) — a senha nunca é salva"
+        i18n.tr("o token fica em ~/.local/share/toca/session.json (0600) — a senha nunca é salva")
     else
-        "conta extra: token em ~/.local/share/toca/contas/ (0600), senha nunca salva";
+        i18n.tr("conta extra: token em ~/.local/share/toca/contas/ (0600), senha nunca salva");
     _ = g.text(@divTrunc(b.w - @as(i32, @intCast(width.strWidth(foot))), 2), r.y + r.h + 1, foot, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
 }
 
@@ -301,9 +302,9 @@ fn drawMain(app: *App) void {
 fn drawServers(app: *App, r: Rect) void {
     const g = &app.grid;
     const t = &app.theme;
-    const inner = panelBox(app, r, "servidores", app.focus == .servers, .background);
+    const inner = panelBox(app, r, i18n.tr("servidores"), app.focus == .servers, .background);
     var y = inner.y;
-    // silenciado (canal ou servidor) não conta como não lido, como no for-web
+    // silenciado (canal ou servidor) não conta como não lido
     const now = sys.nowMs();
     // DMs
     {
@@ -327,7 +328,7 @@ fn drawServers(app: *App, r: Rect) void {
         // pedidos de amizade recebidos: marca própria (♥N), separada das menções
         const requests = @import("friends_view.zig").incoming(app);
         var lb: [64]u8 = undefined;
-        const l = std.fmt.bufPrint(&lb, "{s} Mensagens", .{t.glyph(.home)}) catch "DMs";
+        const l = i18n.bufPrint(&lb, "{s} Mensagens", .{t.glyph(.home)}) catch i18n.tr("DMs");
         _ = g.text(inner.x + 2, y, l, .{ .fg = if (sel or unread) t.get(.foreground) else t.get(.secondary_foreground), .style = .{ .bold = sel or unread }, .max = inner.w - 4 });
         var right = inner.x + inner.w - 1;
         if (mentions > 0) {
@@ -343,7 +344,7 @@ fn drawServers(app: *App, r: Rect) void {
     }
     g.hline(inner.x, y, inner.w, t.border.chars().h, t.tuiColor(.border));
     y += 1;
-    // pastas e ordem (folders.zig, iguais às do for-web); o número de Alt+N
+    // pastas e ordem (folders.zig); o número de Alt+N
     // segue a ordem da coluna
     var pos: usize = 0;
     for (foldermenu.entries(app)) |e| {
@@ -374,7 +375,7 @@ fn drawServers(app: *App, r: Rect) void {
     }
 }
 
-/// Não lidas e menções de um servidor (silenciado não conta, como no for-web).
+/// Não lidas e menções de um servidor (silenciado não conta).
 fn serverUnread(app: *App, s: *const model.StoredServer, now: i64) struct { unread: bool, mentions: u32, muted: bool } {
     const muted = app.store.notif.serverMute(s._id, now) != null;
     var unread = false;
@@ -439,7 +440,7 @@ fn drawFolderRow(app: *App, inner: Rect, y: i32, idx: usize, f: *const folders_m
     _ = g.text(inner.x + 1, y, if (f.collapsed) "▸" else "▾", .{ .fg = col, .style = .{ .bold = true } });
     var nb: [16]u8 = undefined;
     const count = std.fmt.bufPrint(&nb, " {d}", .{servers.len}) catch "";
-    const name = if (f.name.len > 0) f.name else "pasta";
+    const name = if (f.name.len > 0) f.name else i18n.tr("pasta");
     const right_w: i32 = if (mentions > 0) 3 else if (unread and f.collapsed) 1 else 0;
     const used = g.text(inner.x + 3, y, name, .{ .fg = col, .style = .{ .bold = true }, .max = inner.w - 3 - right_w - @as(i32, @intCast(count.len)) });
     _ = g.text(inner.x + 3 + used, y, count, .{ .fg = t.get(.tertiary_foreground) });
@@ -470,7 +471,7 @@ fn channelGlyph(app: *App, ch: *const model.Channel) []const u8 {
 fn drawChannels(app: *App, r: Rect) void {
     const g = &app.grid;
     const t = &app.theme;
-    const title = if (app.currentServer()) |s| s.name else "mensagens diretas";
+    const title = if (app.currentServer()) |s| s.name else i18n.tr("mensagens diretas");
     const inner = panelBox(app, r, title, app.focus == .channels, .secondary_background);
     const a = app.fa();
     const Row = union(enum) { cat: []const u8, chan: *model.Channel, voice_user: []const u8 };
@@ -522,7 +523,7 @@ fn drawChannels(app: *App, r: Rect) void {
                 x += 1;
                 // estado da voz à direita do nome: "conectando…" / "falhou"
                 const failed = if (app.voice_error_channel) |ec| std.mem.eql(u8, ec, ch._id) else false;
-                const tag: ?[]const u8 = if (in_voice and !app.voice_connected) "conectando…" else if (failed) "falhou" else null;
+                const tag: ?[]const u8 = if (in_voice and !app.voice_connected) i18n.tr("conectando…") else if (failed) i18n.tr("falhou") else null;
                 const tag_w: i32 = if (tag) |tg| @intCast(width.strWidth(tg) + 2) else 0;
                 const name = app.store.channelName(ch);
                 _ = g.text(x, y, name, .{
@@ -553,7 +554,7 @@ fn drawMembers(app: *App, r: Rect) void {
     const g = &app.grid;
     const t = &app.theme;
     const a = app.fa();
-    const inner = panelBox(app, r, "membros", app.focus == .members, .secondary_background);
+    const inner = panelBox(app, r, i18n.tr("membros"), app.focus == .members, .secondary_background);
     var list: std.ArrayList(members_mod.Entry) = .empty;
     const srv = app.currentServer();
     const sid: ?[]const u8 = if (srv) |s| s._id else null;
@@ -603,7 +604,7 @@ fn drawMembers(app: *App, r: Rect) void {
                         _ = drawPainted(g, inner.x, y, label, p, .{ .fg = p.first(), .style = .{ .bold = true }, .max = inner.w });
                     },
                     .online, .offline => {
-                        const label = std.fmt.bufPrint(&hb, "{s} — {d}", .{ if (h.group == .online) "online" else "offline", h.count }) catch "";
+                        const label = std.fmt.bufPrint(&hb, "{s} — {d}", .{ if (h.group == .online) i18n.tr("online") else i18n.tr("offline"), h.count }) catch "";
                         _ = g.text(inner.x, y, label, .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
                     },
                 }
@@ -824,11 +825,11 @@ fn authorColor(app: *App, m: *const model.Message, server_id: ?[]const u8) Color
 }
 
 pub fn systemText(app: *App, a: std.mem.Allocator, s: model.SystemMessage, server_id: ?[]const u8) []const u8 {
-    const who = if (s.id) |id| app.store.displayName(id, server_id) else "alguém";
-    const by = if (s.by) |id| app.store.displayName(id, server_id) else "alguém";
+    const who = if (s.id) |id| app.store.displayName(id, server_id) else i18n.tr("alguém");
+    const by = if (s.by) |id| app.store.displayName(id, server_id) else i18n.tr("alguém");
     const t = s.type;
     const eq = std.mem.eql;
-    const r = if (eq(u8, t, "text")) std.fmt.allocPrint(a, "{s}", .{s.content orelse ""}) else if (eq(u8, t, "user_joined")) std.fmt.allocPrint(a, "→ {s} entrou", .{who}) else if (eq(u8, t, "user_left")) std.fmt.allocPrint(a, "← {s} saiu", .{who}) else if (eq(u8, t, "user_kicked")) std.fmt.allocPrint(a, "{s} foi expulso", .{who}) else if (eq(u8, t, "user_banned")) std.fmt.allocPrint(a, "{s} foi banido", .{who}) else if (eq(u8, t, "user_added")) std.fmt.allocPrint(a, "{s} adicionou {s}", .{ by, who }) else if (eq(u8, t, "user_remove")) std.fmt.allocPrint(a, "{s} removeu {s}", .{ by, who }) else if (eq(u8, t, "channel_renamed")) std.fmt.allocPrint(a, "{s} renomeou o canal para {s}", .{ by, s.name orelse "?" }) else if (eq(u8, t, "message_pinned")) std.fmt.allocPrint(a, "{s} fixou uma mensagem", .{by}) else if (eq(u8, t, "call_started")) std.fmt.allocPrint(a, "{s} iniciou uma chamada", .{by}) else std.fmt.allocPrint(a, "[{s}]", .{t});
+    const r = if (eq(u8, t, "text")) std.fmt.allocPrint(a, "{s}", .{s.content orelse ""}) else if (eq(u8, t, "user_joined")) i18n.allocPrint(a, "→ {s} entrou", .{who}) else if (eq(u8, t, "user_left")) i18n.allocPrint(a, "← {s} saiu", .{who}) else if (eq(u8, t, "user_kicked")) i18n.allocPrint(a, "{s} foi expulso", .{who}) else if (eq(u8, t, "user_banned")) i18n.allocPrint(a, "{s} foi banido", .{who}) else if (eq(u8, t, "user_added")) i18n.allocPrint(a, "{s} adicionou {s}", .{ by, who }) else if (eq(u8, t, "user_remove")) i18n.allocPrint(a, "{s} removeu {s}", .{ by, who }) else if (eq(u8, t, "channel_renamed")) i18n.allocPrint(a, "{s} renomeou o canal para {s}", .{ by, s.name orelse "?" }) else if (eq(u8, t, "message_pinned")) i18n.allocPrint(a, "{s} fixou uma mensagem", .{by}) else if (eq(u8, t, "call_started")) i18n.allocPrint(a, "{s} iniciou uma chamada", .{by}) else std.fmt.allocPrint(a, "[{s}]", .{t});
     return r catch "";
 }
 
@@ -926,11 +927,11 @@ fn layoutImage(app: *App, rb: *RowBuilder, f: *const model.File, n: u16) void {
             rb.imageRows(null, cells.cols, cells.rows, n);
         },
         .failed => |why| {
-            rb.push(.{ .text = std.fmt.allocPrint(rb.a, "  ▫ imagem não exibida: {s}", .{why}) catch "", .fg = dim, .style = .{ .italic = true } });
+            rb.push(.{ .text = i18n.allocPrint(rb.a, "  ▫ imagem não exibida: {s}", .{why}) catch "", .fg = dim, .style = .{ .italic = true } });
             rb.newline();
         },
         .hidden => {
-            rb.push(.{ .text = "  ▸ imagem oculta — v ou clique para ver", .fg = t.get(.accent), .style = .{ .italic = true } });
+            rb.push(.{ .text = i18n.tr("  ▸ imagem oculta — v ou clique para ver"), .fg = t.get(.accent), .style = .{ .italic = true } });
             rb.newline();
         },
         .off => {},
@@ -962,13 +963,13 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         if (ref) |rm| {
             rb.push(.{ .text = " ", .fg = dim });
             rb.pushPainted(authorName(app, rm, server_id), authorPaint(app, rm, server_id), .{ .bold = true, .dim = true });
-            const preview = rm.content orelse "[anexo]";
+            const preview = rm.content orelse i18n.tr("[anexo]");
             const first = plainInline(app, a, preview[0..@min(preview.len, std.mem.findScalar(u8, preview, '\n') orelse preview.len)], server_id);
             const room = @max(4, rb.avail() - 2);
             rb.push(.{ .text = " ", .fg = dim });
             const cut = truncateCols(first, @intCast(room));
             rb.push(.{ .text = cut, .fg = dim, .style = .{ .italic = true } });
-        } else rb.push(.{ .text = " mensagem fora do histórico carregado", .fg = dim, .style = .{ .italic = true } });
+        } else rb.push(.{ .text = i18n.tr(" mensagem fora do histórico carregado"), .fg = dim, .style = .{ .italic = true } });
         rb.newline();
     };
 
@@ -999,13 +1000,13 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         }
         rb.pushPainted(name, npaint, .{ .bold = t.layout.bold_names });
         if (app.store.users.get(m.author)) |u| if (u.bot != null) rb.push(.{ .text = " [bot]", .fg = t.get(.accent) });
-        if (m.masquerade != null) rb.push(.{ .text = " [mascarado]", .fg = dim });
+        if (m.masquerade != null) rb.push(.{ .text = i18n.tr(" [mascarado]"), .fg = dim });
         rb.push(.{ .text = "  ", .fg = dim });
         rb.push(.{ .text = a.dupe(u8, fmtTime(app, &tb, m._id)) catch "", .fg = t.tuiColor(.timestamp) });
         rb.newline();
         rb.indent = body_indent;
     } else rb.indent = body_indent;
-    if (m.pinned) rb.push(.{ .text = "[fixada] ", .fg = t.get(.warning) });
+    if (m.pinned) rb.push(.{ .text = i18n.tr("[fixada] "), .fg = t.get(.warning) });
 
     const body_fg = if (m.pending) dim else if (m.failed) t.get(.@"error") else fg;
     if (m.content) |content| if (content.len > 0) {
@@ -1013,9 +1014,9 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
         pushMarkdown(app, rb, lines, body_fg, server_id, .{});
         if (m.edited != null) {
             rb.push(.{ .text = " ", .fg = dim });
-            rb.push(.{ .text = t.glyph(.edited), .fg = dim, .style = .{ .italic = true } });
+            rb.push(.{ .text = i18n.dyn(t.glyph(.edited)), .fg = dim, .style = .{ .italic = true } });
         }
-        if (m.failed) rb.push(.{ .text = " ✗ não enviada", .fg = t.get(.@"error") });
+        if (m.failed) rb.push(.{ .text = i18n.tr(" ✗ não enviada"), .fg = t.get(.@"error") });
         rb.newline();
         rb.row_bg = null;
     } else if (compact) rb.newline() else {} else if (compact) rb.newline();
@@ -1035,7 +1036,7 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
     }
     // só anexo (sem texto): a marca de falha não sairia junto do corpo
     if (m.failed and (m.content == null or m.content.?.len == 0)) {
-        rb.push(.{ .text = "✗ não enviada", .fg = t.get(.@"error") });
+        rb.push(.{ .text = i18n.tr("✗ não enviada"), .fg = t.get(.@"error") });
         rb.newline();
     }
     for (m.embeds orelse &.{}) |e| {
@@ -1122,7 +1123,7 @@ pub fn plainInline(app: *App, a: std.mem.Allocator, src: []const u8, server_id: 
             .spoiler => "▒▒▒",
             .mention_user => std.fmt.allocPrint(a, "@{s}", .{app.store.displayName(sp.ref, server_id)}) catch sp.text,
             .mention_channel => if (app.store.channels.get(sp.ref)) |ch| std.fmt.allocPrint(a, "#{s}", .{app.store.channelName(ch)}) catch sp.text else sp.text,
-            .mention_role => if (roleById(app, sp.ref)) |r| std.fmt.allocPrint(a, "@{s}", .{r.name}) catch sp.text else "@cargo",
+            .mention_role => if (roleById(app, sp.ref)) |r| std.fmt.allocPrint(a, "@{s}", .{r.name}) catch sp.text else i18n.tr("@cargo"),
             .emoji => if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.name}) catch sp.text else sp.text,
         };
         out.appendSlice(a, piece) catch return src;
@@ -1139,21 +1140,21 @@ fn roleById(app: *App, id: []const u8) ?*const model.RoleEntry {
 const meses = [_][]const u8{ "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro" };
 const dias_semana = [_][]const u8{ "domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado" };
 
-/// <t:N:f> no fuso local (formatos do for-web, plugins/timestamps.tsx, em pt-BR).
+/// <t:N:f> no fuso local (formatos t T d D f F R).
 fn fmtStamp(a: std.mem.Allocator, ref: []const u8) ?[]const u8 {
     const st = markdown.timestampRef(ref) orelse return null;
     // fora de 1970..~5000: mostra cru
     if (st.secs < 0 or st.secs > 100_000_000_000) return null;
     const lt = sys.localTime(@as(u64, @intCast(st.secs)) * 1000);
-    const mes = meses[@min(lt.mon -| 1, 11)];
+    const mes = i18n.dyn(meses[@min(lt.mon -| 1, 11)]);
     return switch (st.fmt) {
         't' => std.fmt.allocPrint(a, "{d:0>2}:{d:0>2}", .{ lt.hour, lt.min }),
         'T' => std.fmt.allocPrint(a, "{d:0>2}:{d:0>2}:{d:0>2}", .{ lt.hour, lt.min, lt.sec }),
         'd' => std.fmt.allocPrint(a, "{d:0>2}/{d:0>2}/{d}", .{ lt.day, lt.mon, lt.year }),
-        'D' => std.fmt.allocPrint(a, "{d} de {s} de {d}", .{ lt.day, mes, lt.year }),
-        'F' => std.fmt.allocPrint(a, "{s}, {d} de {s} de {d} {d:0>2}:{d:0>2}", .{ dias_semana[@min(lt.wday, 6)], lt.day, mes, lt.year, lt.hour, lt.min }),
+        'D' => i18n.allocPrint(a, "{d} de {s} de {d}", .{ lt.day, mes, lt.year }),
+        'F' => i18n.allocPrint(a, "{s}, {d} de {s} de {d} {d:0>2}:{d:0>2}", .{ i18n.dyn(dias_semana[@min(lt.wday, 6)]), lt.day, mes, lt.year, lt.hour, lt.min }),
         'R' => relTime(a, st.secs - @divTrunc(sys.nowMs(), 1000)),
-        else => std.fmt.allocPrint(a, "{d} de {s} de {d} {d:0>2}:{d:0>2}", .{ lt.day, mes, lt.year, lt.hour, lt.min }),
+        else => i18n.allocPrint(a, "{d} de {s} de {d} {d:0>2}:{d:0>2}", .{ lt.day, mes, lt.year, lt.hour, lt.min }),
     } catch null;
 }
 
@@ -1162,17 +1163,18 @@ fn relTime(a: std.mem.Allocator, diff: i64) ![]const u8 {
     const d: u64 = @abs(diff);
     const U = struct { secs: u64, um: []const u8, varios: []const u8 };
     const units = [_]U{
-        .{ .secs = 365 * 86400, .um = "ano", .varios = "anos" },
-        .{ .secs = 30 * 86400, .um = "mês", .varios = "meses" },
-        .{ .secs = 86400, .um = "dia", .varios = "dias" },
-        .{ .secs = 3600, .um = "hora", .varios = "horas" },
-        .{ .secs = 60, .um = "minuto", .varios = "minutos" },
+        .{ .secs = 365 * 86400, .um = i18n.tr("ano"), .varios = i18n.tr("anos") },
+        .{ .secs = 30 * 86400, .um = i18n.tr("mês"), .varios = i18n.tr("meses") },
+        .{ .secs = 86400, .um = i18n.tr("dia"), .varios = i18n.tr("dias") },
+        .{ .secs = 3600, .um = i18n.tr("hora"), .varios = i18n.tr("horas") },
+        .{ .secs = 60, .um = i18n.tr("minuto"), .varios = i18n.tr("minutos") },
     };
     for (units) |u| if (d >= u.secs) {
         const n = d / u.secs;
-        return std.fmt.allocPrint(a, "{s}{d} {s}", .{ if (diff >= 0) "em " else "há ", n, if (n == 1) u.um else u.varios });
+        const unit = if (n == 1) u.um else u.varios;
+        return if (diff >= 0) i18n.allocPrint(a, "em {d} {s}", .{ n, unit }) else i18n.allocPrint(a, "há {d} {s}", .{ n, unit });
     };
-    return a.dupe(u8, if (diff >= 0) "em alguns segundos" else "agora há pouco");
+    return a.dupe(u8, if (diff >= 0) i18n.tr("em alguns segundos") else i18n.tr("agora há pouco"));
 }
 
 const MdOpts = struct {
@@ -1342,7 +1344,7 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
         },
         .mention_role => {
             // <%id>: nome e cor (ou gradiente) do cargo
-            var name: []const u8 = "@cargo";
+            var name: []const u8 = i18n.tr("@cargo");
             var p: Paint = .{ .solid = t.get(.accent) };
             if (roleById(app, sp.ref)) |r| {
                 name = std.fmt.allocPrint(a, "@{s}", .{r.name}) catch name;
@@ -1400,7 +1402,7 @@ fn drawChat(app: *App, r: Rect) void {
     const pad: i32 = t.layout.padding;
     inner = inner.insetX(pad);
     if (ch == null) {
-        const msg = "escolha um canal (Ctrl+K)";
+        const msg = i18n.tr("escolha um canal (Ctrl+K)");
         _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(msg.len)), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = t.get(.tertiary_foreground) });
         return;
     }
@@ -1420,7 +1422,7 @@ fn drawChat(app: *App, r: Rect) void {
         if (t.border != .none) g.separator(r, sep.y, .{ .border = t.border, .fg = if (chat_focus) t.tuiColor(.border_focus) else t.tuiColor(.border) });
     }
     if (!ch.?.hasChat()) {
-        const msg = "canal de voz antigo — sem chat de texto";
+        const msg = i18n.tr("canal de voz antigo — sem chat de texto");
         _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(width.strWidth(msg))), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         return;
     }
@@ -1446,11 +1448,11 @@ fn drawChat(app: *App, r: Rect) void {
     if (extra > 0) {
         const er = bottom.takeTop(1);
         if (app.editing != null) {
-            _ = g.text(er.x, er.y, "✎ editando mensagem — Enter salva · Esc cancela", .{ .fg = t.get(.warning) });
+            _ = g.text(er.x, er.y, i18n.tr("✎ editando mensagem — Enter salva · Esc cancela"), .{ .fg = t.get(.warning) });
         } else if (app.reply_to) |rid| {
             const rm = app.store.message(app.sel_channel.?, rid);
             const who = if (rm) |m| authorName(app, m, if (app.currentServer()) |s| s._id else null) else "?";
-            _ = g.text(er.x, er.y, std.fmt.allocPrint(a, "{s} respondendo a {s}{s} — Esc cancela", .{ t.glyph(.reply), who, if (app.reply_mention) " (com menção)" else "" }) catch "", .{ .fg = t.get(.accent) });
+            _ = g.text(er.x, er.y, i18n.allocPrint(a, "{s} respondendo a {s}{s} — Esc cancela", .{ t.glyph(.reply), who, if (app.reply_mention) i18n.tr(" (com menção)") else "" }) catch "", .{ .fg = t.get(.accent) });
         }
     }
     if (staged.len > 0) drawStaged(app, bottom.takeTop(st_rows), staged);
@@ -1459,7 +1461,7 @@ fn drawChat(app: *App, r: Rect) void {
     g.fill(bottom, in_bg);
     _ = g.text(bottom.x, bottom.y, t.glyph(.prompt), .{ .fg = if (insert) t.tuiColor(.mode_insert) else t.get(.tertiary_foreground), .style = .{ .bold = true }, .bg = in_bg, .max = 2 });
     var place_buf: [96]u8 = undefined;
-    const placeholder = std.fmt.bufPrint(&place_buf, "mensagem para {s}", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
+    const placeholder = i18n.bufPrint(&place_buf, "mensagem para {s}", .{if (ch) |cc| app.store.channelName(cc) else ""}) catch "";
     app.input.render(g, .{ .x = bottom.x + 2, .y = bottom.y, .w = in_w, .h = in_rows }, .{
         .fg = t.get(.foreground),
         .bg = in_bg,
@@ -1502,7 +1504,7 @@ fn drawStaged(app: *App, r: Rect, list: []const appm.Staged) void {
             const k = std.fmt.bufPrint(&kb, "local-{s}", .{st.idSlice()}) catch "";
             const muted: grid_mod.Grid.TextOpts = .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = w };
             if (!st.image) {
-                _ = g.text(x, r.y, "(arquivo)", muted);
+                _ = g.text(x, r.y, i18n.tr("(arquivo)"), muted);
             } else switch (app.media.lookupKey(k)) {
                 .ready => |im| {
                     const cells = media.attachmentCells(im.w, im.h, app.font.cell_w, app.font.cell_h, thumb_h, w);
@@ -1515,8 +1517,8 @@ fn drawStaged(app: *App, r: Rect, list: []const appm.Staged) void {
                         .total_w = cells.cols,
                     });
                 },
-                .loading => _ = g.text(x, r.y, "gerando prévia…", muted),
-                .failed => |why| _ = g.text(x, r.y, std.fmt.allocPrint(a, "sem prévia: {s}", .{why}) catch "", muted),
+                .loading => _ = g.text(x, r.y, i18n.tr("gerando prévia…"), muted),
+                .failed => |why| _ = g.text(x, r.y, i18n.allocPrint(a, "sem prévia: {s}", .{why}) catch "", muted),
                 else => {},
             }
         }
@@ -1529,7 +1531,7 @@ fn drawStaged(app: *App, r: Rect, list: []const appm.Staged) void {
         app.addHit(.{ .x = bx - 1, .y = name_y, .w = 3, .h = 1 }, .{ .unstage = i });
     }
     var hb: [128]u8 = undefined;
-    const hint = std.fmt.bufPrint(&hb, "{d}/{d} anexos · Enter envia com o texto · Backspace no campo vazio tira o último", .{ list.len, appm.max_attachments }) catch "";
+    const hint = i18n.bufPrint(&hb, "{d}/{d} anexos · Enter envia com o texto · Backspace no campo vazio tira o último", .{ list.len, appm.max_attachments }) catch "";
     _ = g.text(r.x, r.y + r.h - 1, hint, .{ .fg = t.get(.tertiary_foreground), .max = r.w });
 }
 
@@ -1543,7 +1545,7 @@ fn drawCommandHint(app: *App, area: Rect, bottom_y: i32) void {
     const inf = commands.info(cmd);
     const g = &app.grid;
     const t = &app.theme;
-    const line = std.fmt.allocPrint(app.fa(), " /{s} <{s}> — {s}{s}{s} · Enter executa ", .{ inf.slash, inf.arg orelse "nada", inf.label, if (inf.key.len > 0) " · " else "", inf.key }) catch return;
+    const line = i18n.allocPrint(app.fa(), " /{s} <{s}> — {s}{s}{s} · Enter executa ", .{ inf.name(), inf.arg orelse i18n.tr("nada"), inf.label, if (inf.key.len > 0) " · " else "", inf.key }) catch return;
     const w: i32 = @intCast(@min(width.strWidth(line), @as(usize, @intCast(@max(area.w, 0)))));
     const r: Rect = .{ .x = area.x, .y = bottom_y - 1, .w = w, .h = 1 };
     g.occlude(r);
@@ -1567,7 +1569,7 @@ fn drawCompletion(app: *App, area: Rect, bottom_y: i32) void {
     const box: Rect = .{ .x = area.x, .y = bottom_y - h, .w = w, .h = h };
     const bg = t.get(.secondary_background);
     g.occlude(box);
-    g.box(box, .{ .border = if (t.border == .none) .single else t.border, .fg = t.tuiColor(.border_focus), .bg = bg, .title = if (is_cmd) "comandos" else "completar", .title_right = if (is_cmd) "Enter executa · Tab completa · Esc" else "Tab/Enter · Esc", .bold_title = false });
+    g.box(box, .{ .border = if (t.border == .none) .single else t.border, .fg = t.tuiColor(.border_focus), .bg = bg, .title = if (is_cmd) i18n.tr("comandos") else i18n.tr("completar"), .title_right = if (is_cmd) i18n.tr("Enter executa · Tab completa · Esc") else i18n.tr("Tab/Enter · Esc"), .bold_title = false });
     const sid = if (app.currentChannel()) |ch| ch.server else null;
     for (items, 0..) |it, i| {
         const y = box.y + 1 + @as(i32, @intCast(i));
@@ -1654,21 +1656,21 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     const y = r.y;
     const State = struct { glyph: []const u8, text: []const u8, col: Color, button: []const u8 };
     const st: State = if (here and app.voice_connected)
-        .{ .glyph = "●", .text = "na chamada", .col = t.get(.success), .button = "Sair · Alt+L" }
+        .{ .glyph = "●", .text = i18n.tr("na chamada"), .col = t.get(.success), .button = i18n.tr("Sair · Alt+L") }
     else if (here)
-        .{ .glyph = "…", .text = "conectando à chamada", .col = t.get(.warning), .button = "Cancelar · Alt+L" }
+        .{ .glyph = "…", .text = i18n.tr("conectando à chamada"), .col = t.get(.warning), .button = i18n.tr("Cancelar · Alt+L") }
     else if (failed)
-        .{ .glyph = "✗", .text = app.voice_error orelse "falhou", .col = t.get(.@"error"), .button = "Tentar de novo · Alt+J" }
+        .{ .glyph = "✗", .text = app.voice_error orelse i18n.tr("falhou"), .col = t.get(.@"error"), .button = i18n.tr("Tentar de novo · Alt+J") }
     else if (app.voice_channel != null)
-        .{ .glyph = t.glyph(.channel_voice), .text = "chamada de voz", .col = t.get(.tertiary_foreground), .button = "Trocar para cá · Alt+J" }
+        .{ .glyph = t.glyph(.channel_voice), .text = i18n.tr("chamada de voz"), .col = t.get(.tertiary_foreground), .button = i18n.tr("Trocar para cá · Alt+J") }
     else
-        .{ .glyph = t.glyph(.channel_voice), .text = "chamada de voz", .col = t.get(.tertiary_foreground), .button = "Entrar · Alt+J" };
+        .{ .glyph = t.glyph(.channel_voice), .text = i18n.tr("chamada de voz"), .col = t.get(.tertiary_foreground), .button = i18n.tr("Entrar · Alt+J") };
 
     const btn = std.fmt.allocPrint(a, " {s} ", .{st.button}) catch "";
     const btn_w: i32 = @intCast(width.strWidth(btn));
     const btn_x = r.x + r.w - btn_w;
     // botão da tela da call (cartões, menu dos participantes)
-    const call_btn = " Ver call · Tab ";
+    const call_btn = i18n.tr(" Ver call · Tab ");
     const call_w: i32 = @intCast(width.strWidth(call_btn));
     const call_x = btn_x - call_w - 1;
     const lim = call_x - 1;
@@ -1676,23 +1678,23 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     x += g.text(x, y, st.text, .{ .fg = st.col, .style = .{ .bold = here or failed }, .max = lim - x });
     if (here and app.voice_connected) {
         if (app.voice_deafened) {
-            x += g.text(x, y, " · ensurdecido", .{ .fg = t.get(.@"error"), .max = lim - x });
+            x += g.text(x, y, i18n.tr(" · ensurdecido"), .{ .fg = t.get(.@"error"), .max = lim - x });
         } else if (app.pttMode()) {
             if (app.voice_ptt_held) {
-                x += g.text(x, y, " · falando", .{ .fg = t.get(.success), .style = .{ .bold = true }, .max = lim - x });
+                x += g.text(x, y, i18n.tr(" · falando"), .{ .fg = t.get(.success), .style = .{ .bold = true }, .max = lim - x });
             } else {
-                const hint = std.fmt.allocPrint(a, " · segure {s} para falar", .{app.cfg.ptt_key}) catch "";
+                const hint = i18n.allocPrint(a, " · segure {s} para falar", .{app.cfg.ptt_key}) catch "";
                 x += g.text(x, y, hint, .{ .fg = t.get(.tertiary_foreground), .max = lim - x });
             }
         } else if (app.voice_muted) {
-            x += g.text(x, y, " · mudo", .{ .fg = t.get(.@"error"), .max = lim - x });
+            x += g.text(x, y, i18n.tr(" · mudo"), .{ .fg = t.get(.@"error"), .max = lim - x });
         }
         if (app.voice) |v| if (lim - x > 8) {
             x += g.text(x, y, "  mic ", .{ .fg = t.get(.tertiary_foreground) });
             x += g.text(x, y, micBar(v), .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
         };
     } else if (!here and !failed and parts.len > 0) {
-        const n = std.fmt.allocPrint(a, " · {d} na chamada", .{parts.len}) catch "";
+        const n = i18n.allocPrint(a, " · {d} na chamada", .{parts.len}) catch "";
         x += g.text(x, y, n, .{ .fg = t.get(.tertiary_foreground), .max = lim - x });
     }
     // botão: destacado quando o painel tem foco (Enter aciona)
@@ -1710,7 +1712,7 @@ fn drawVoicePanel(app: *App, r: Rect, ch: *const model.Channel) void {
     if (r.h < 2) return;
     const y2 = y + 1;
     if (parts.len == 0) {
-        _ = g.text(r.x + 2, y2, "ninguém na chamada", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
+        _ = g.text(r.x + 2, y2, i18n.tr("ninguém na chamada"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
         return;
     }
     const server_id = if (app.currentServer()) |s| s._id else null;
@@ -1764,14 +1766,14 @@ fn drawTyping(app: *App, r: Rect) void {
         if (std.mem.eql(u8, ty.user, app.store.self_id)) continue;
         if (n > 0) names.appendSlice(a, ", ") catch {};
         if (n == 3) {
-            names.appendSlice(a, "e outros") catch {};
+            names.appendSlice(a, i18n.tr("e outros")) catch {};
             break;
         }
         names.appendSlice(a, app.store.displayName(ty.user, if (app.currentServer()) |s| s._id else null)) catch {};
         n += 1;
     }
     if (n == 0) return;
-    const s = std.fmt.allocPrint(a, " {s} {s} digitando ", .{ t.glyph(.typing), names.items }) catch return;
+    const s = i18n.allocPrint(a, " {s} {s} digitando ", .{ t.glyph(.typing), names.items }) catch return;
     _ = g.text(r.x + 1, r.y, s, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = r.w - 2 });
 }
 
@@ -1871,7 +1873,7 @@ fn drawMessages(app: *App, r: Rect) void {
     const server_id = if (app.currentServer()) |s| s._id else null;
     const cm = if (app.sel_channel) |id| app.store.messages.get(id) else null;
     if (msgs.len == 0) {
-        const s = if (cm != null and cm.?.loading) "carregando…" else "nenhuma mensagem ainda — diga oi!";
+        const s = if (cm != null and cm.?.loading) i18n.tr("carregando…") else i18n.tr("nenhuma mensagem ainda — diga oi!");
         _ = g.text(r.x + @divTrunc(r.w - @as(i32, @intCast(width.strWidth(s))), 2), r.y + @divTrunc(r.h, 2), s, .{ .fg = t.get(.tertiary_foreground) });
         return;
     }
@@ -1903,12 +1905,12 @@ fn drawMessages(app: *App, r: Rect) void {
         layoutMessage(app, &rb, m, server_id, header, ts_w);
         layoutReactions(app, &rb, m, msgs.len - 1 - i);
         var rows = rb.finish();
-        // separador "novas" antes da primeira mensagem não lida (como o NEW do for-web)
+        // separador "novas" antes da primeira mensagem não lida
         if (app.unreadMarkFor(app.sel_channel)) |mark| {
             const newer = model.ulidLess(mark, m._id);
             const prev_old = if (prev) |p| !model.ulidLess(mark, p._id) else true;
             if (newer and prev_old and !std.mem.eql(u8, m.author, app.store.self_id)) {
-                const line = std.fmt.allocPrint(a, "──── novas mensagens {s}", .{dashes(a, text_w - 22)}) catch "──── novas";
+                const line = i18n.allocPrint(a, "──── novas mensagens {s}", .{dashes(a, text_w - 22)}) catch i18n.tr("──── novas");
                 var with_div = a.alloc(VRow, rows.len + 1) catch rows;
                 if (with_div.len == rows.len + 1) {
                     const segs: []Seg = a.alloc(Seg, 1) catch &.{};
@@ -1996,7 +1998,7 @@ fn drawMessages(app: *App, r: Rect) void {
                     g.image(.{ .key = ik, .rect = .{ .x = x, .y = y, .w = im.cols, .h = 1 }, .band = im.band, .bands = im.bands, .total_w = im.cols });
                     img_hits.append(app.fa(), .{ .rect = .{ .x = x, .y = y, .w = im.cols, .h = 1 }, .action = .{ .image = .{ .msg = msgs.len - 1 - b.idx, .n = im.n } } }) catch {};
                 } else if (im.band == 0) {
-                    _ = g.text(x, y, "carregando imagem…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = im.cols });
+                    _ = g.text(x, y, i18n.tr("carregando imagem…"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = im.cols });
                 };
                 for (row.segs) |sg| {
                     if (sg.hit) |h| img_hits.append(app.fa(), .{ .rect = .{ .x = x, .y = y, .w = segWidth(sg), .h = 1 }, .action = h.* }) catch {};
@@ -2029,7 +2031,7 @@ fn drawMessages(app: *App, r: Rect) void {
         if (y < r.y) break;
     }
     if (cm != null and cm.?.loading and app.scroll >= app.max_scroll - 1) {
-        _ = g.text(r.x + 2, r.y, " carregando histórico… ", .{ .fg = t.get(.tertiary_foreground), .bg = t.get(.primary_background), .style = .{ .italic = true } });
+        _ = g.text(r.x + 2, r.y, i18n.tr(" carregando histórico… "), .{ .fg = t.get(.tertiary_foreground), .bg = t.get(.primary_background), .style = .{ .italic = true } });
     }
 
     // barra de rolagem
@@ -2066,10 +2068,10 @@ fn drawStatus(app: *App, r: Rect) void {
     x += g.text(x, r.y, if (insert) " INSERT " else " NORMAL ", .{ .fg = mode_bg.contrasting(), .bg = mode_bg, .style = .{ .bold = true } });
     x += 1;
     const st: struct { []const u8, Color } = switch (app.conn_state) {
-        .ready => .{ "conectado", t.get(.success) },
-        .connecting, .authenticating => .{ "conectando", t.get(.warning) },
-        .reconnecting => .{ "reconectando", t.get(.warning) },
-        .offline => .{ "offline", t.get(.@"error") },
+        .ready => .{ i18n.tr("conectado"), t.get(.success) },
+        .connecting, .authenticating => .{ i18n.tr("conectando"), t.get(.warning) },
+        .reconnecting => .{ i18n.tr("reconectando"), t.get(.warning) },
+        .offline => .{ i18n.tr("offline"), t.get(.@"error") },
     };
     x += g.text(x, r.y, "●", .{ .fg = st[1], .bg = bg });
     x += g.text(x + 1, r.y, st[0], .{ .fg = fg, .bg = bg }) + 2;
@@ -2083,10 +2085,10 @@ fn drawStatus(app: *App, r: Rect) void {
         app.addHit(.{ .x = x0, .y = r.y, .w = x - x0, .h = 1 }, .{ .accounts = {} });
     }
     if (app.voice_channel) |vc| {
-        const name = if (app.store.channels.get(vc)) |ch| app.store.channelName(ch) else "voz";
+        const name = if (app.store.channels.get(vc)) |ch| app.store.channelName(ch) else i18n.tr("voz");
         const vg = if (app.voice_deafened) t.glyph(.voice_deafened) else if (app.voice_muted) t.glyph(.voice_muted) else t.glyph(.voice_speaking);
         const vcol = if (!app.voice_connected) t.get(.warning) else if (app.voice_muted) t.get(.@"error") else t.get(.success);
-        const s = std.fmt.allocPrint(a, " {s} {s}{s} ", .{ vg, name, if (!app.voice_connected) " (conectando)" else if (app.voice_muted) " (mudo)" else "" }) catch "";
+        const s = std.fmt.allocPrint(a, " {s} {s}{s} ", .{ vg, name, if (!app.voice_connected) i18n.tr(" (conectando)") else if (app.voice_muted) i18n.tr(" (mudo)") else "" }) catch "";
         x += g.text(x, r.y, s, .{ .fg = vcol.contrasting(), .bg = vcol, .style = .{ .bold = true } }) + 1;
         // medidor do microfone + "o servidor te ouve" (vem do LiveKit)
         if (app.voice) |v| {
@@ -2094,13 +2096,13 @@ fn drawStatus(app: *App, r: Rect) void {
             x += g.text(x, r.y, micBar(v), .{ .fg = if (app.voice_muted) t.get(.tertiary_foreground) else t.get(.success), .bg = t.get(.block) });
             x += 1;
             if (app.voice_speaking.contains(app.store.self_id)) {
-                x += g.text(x, r.y, "◉ te ouvindo", .{ .fg = t.get(.success), .bg = bg }) + 1;
+                x += g.text(x, r.y, i18n.tr("◉ te ouvindo"), .{ .fg = t.get(.success), .bg = bg }) + 1;
             }
         }
     }
     if (app.voice_channel == null) if (app.voice_error) |ve| {
         // motivo da última falha de voz: fica até a próxima tentativa
-        const s = std.fmt.allocPrint(a, " ✗ voz: {s} ", .{ve}) catch "";
+        const s = i18n.allocPrint(a, " ✗ voz: {s} ", .{ve}) catch "";
         x += g.text(x, r.y, s, .{ .fg = t.get(.@"error").contrasting(), .bg = t.get(.@"error"), .style = .{ .bold = true }, .max = @divTrunc(r.x + r.w - x, 2) }) + 1;
     };
     // À direita, o único lugar dos atalhos gerais (o resto está no menu, ^P):
@@ -2109,15 +2111,15 @@ fn drawStatus(app: *App, r: Rect) void {
     const L = &t.layout;
     const Chip = struct { txt: []const u8, on: bool, act: appm.HitAction };
     const chip_list = [_]Chip{
-        .{ .txt = "servidores", .on = L.show_servers, .act = .{ .panel = .servers } },
-        .{ .txt = "canais", .on = L.show_channels, .act = .{ .panel = .channels } },
-        .{ .txt = "membros", .on = L.show_members, .act = .{ .panel = .members } },
+        .{ .txt = i18n.tr("servidores"), .on = L.show_servers, .act = .{ .panel = .servers } },
+        .{ .txt = i18n.tr("canais"), .on = L.show_channels, .act = .{ .panel = .channels } },
+        .{ .txt = i18n.tr("membros"), .on = L.show_members, .act = .{ .panel = .members } },
     };
     const Hint = struct { txt: []const u8, act: appm.HitAction };
     const hint_list = [_]Hint{
-        .{ .txt = "^K ir para", .act = .{ .command = .switcher } },
-        .{ .txt = "^P menu", .act = .{ .open_palette = {} } },
-        .{ .txt = "F1 ajuda", .act = .{ .command = .help } },
+        .{ .txt = i18n.tr("^K ir para"), .act = .{ .command = .switcher } },
+        .{ .txt = i18n.tr("^P menu"), .act = .{ .open_palette = {} } },
+        .{ .txt = i18n.tr("F1 ajuda"), .act = .{ .command = .help } },
     };
     var hw: i32 = 0;
     for (chip_list) |ch| hw += @as(i32, @intCast(width.strWidth(ch.txt))) + 4;
@@ -2177,7 +2179,18 @@ fn drawOtherAccounts(app: *App, x0: i32, y: i32, bg: Color) i32 {
 /// Botão de ação: a tecla (como aparece) e o que ela faz. Clicável quando
 /// tem `press`. As dicas das janelas são listas disto: quebram em linhas (nada
 /// de "…") e o mouse faz o mesmo que o teclado.
-pub const Act = struct { k: []const u8, label: []const u8, press: ?appm.Press = null, danger: bool = false };
+/// `fixed`: o rótulo é uma constante em português; quem desenha traduz.
+pub const Act = struct {
+    k: []const u8,
+    label: []const u8,
+    press: ?appm.Press = null,
+    danger: bool = false,
+    fixed: bool = false,
+
+    fn text(a: Act) []const u8 {
+        return if (a.fixed) i18n.dyn(a.label) else a.label;
+    }
+};
 
 /// Botão de uma letra (a tecla mostrada é a própria letra).
 pub fn actCh(comptime ch: u8, label: []const u8) Act {
@@ -2186,17 +2199,17 @@ pub fn actCh(comptime ch: u8, label: []const u8) Act {
 pub fn actKey(code: c.SDL_Keycode, k: []const u8, label: []const u8) Act {
     return .{ .k = k, .label = label, .press = .{ .code = code } };
 }
-pub const act_esc_close: Act = .{ .k = "Esc", .label = "fecha", .press = .{ .code = c.SDLK_ESCAPE } };
-pub const act_esc_back: Act = .{ .k = "Esc", .label = "volta", .press = .{ .code = c.SDLK_ESCAPE } };
-pub const act_esc_cancel: Act = .{ .k = "Esc", .label = "cancela", .press = .{ .code = c.SDLK_ESCAPE } };
-pub const act_enter_again: Act = .{ .k = "Enter", .label = "confirma", .press = .{ .code = c.SDLK_RETURN }, .danger = true };
-pub const act_nav: Act = .{ .k = "↑↓", .label = "escolhe" };
+pub const act_esc_close: Act = .{ .k = "Esc", .label = "fecha", .press = .{ .code = c.SDLK_ESCAPE }, .fixed = true };
+pub const act_esc_back: Act = .{ .k = "Esc", .label = "volta", .press = .{ .code = c.SDLK_ESCAPE }, .fixed = true };
+pub const act_esc_cancel: Act = .{ .k = "Esc", .label = "cancela", .press = .{ .code = c.SDLK_ESCAPE }, .fixed = true };
+pub const act_enter_again: Act = .{ .k = "Enter", .label = "confirma", .press = .{ .code = c.SDLK_RETURN }, .danger = true, .fixed = true };
+pub const act_nav: Act = .{ .k = "↑↓", .label = "escolhe", .fixed = true };
 
 const act_gap = 2;
 pub const ActPos = struct { x: i32, row: i32 };
 
 fn actWidth(a: Act) i32 {
-    return @intCast(width.strWidth(a.k) + 2 + (if (a.label.len > 0) width.strWidth(a.label) + 1 else 0));
+    return @intCast(width.strWidth(a.k) + 2 + (if (a.label.len > 0) width.strWidth(a.text()) + 1 else 0));
 }
 
 /// Onde cada botão cai numa área de `w` colunas (linha e coluna, a partir de 0).
@@ -2246,7 +2259,7 @@ pub fn drawActsBg(app: *App, area: Rect, acts: []const Act, bg: Color) i32 {
         const kbg: ?Color = if (a.danger) t.get(.@"error") else if (clickable) t.get(.block) else null;
         var cx = x;
         cx += g.text(cx, y, std.fmt.allocPrint(app.fa(), " {s} ", .{a.k}) catch a.k, .{ .fg = kfg, .bg = kbg, .style = .{ .bold = clickable } });
-        if (a.label.len > 0) cx += 1 + g.text(cx + 1, y, a.label, .{ .fg = if (a.danger) t.get(.@"error") else t.get(.tertiary_foreground), .bg = bg });
+        if (a.label.len > 0) cx += 1 + g.text(cx + 1, y, a.text(), .{ .fg = if (a.danger) t.get(.@"error") else t.get(.tertiary_foreground), .bg = bg });
         if (a.press) |pr| app.addHit(.{ .x = x, .y = y, .w = cx - x, .h = 1 }, .{ .key = pr });
     }
     return rows;
@@ -2316,19 +2329,19 @@ fn pickerItems(app: *App) []PickItem {
             }
             for (app.store.servers.items, 0..) |s, i| {
                 const sc = fuzzy(s.name, q) orelse continue;
-                items.append(a, .{ .label = std.fmt.allocPrint(a, "▣ {s}", .{s.name}) catch s.name, .sub = "servidor", .kind = .{ .server = i }, .score = sc + 2 }) catch {};
+                items.append(a, .{ .label = std.fmt.allocPrint(a, "▣ {s}", .{s.name}) catch s.name, .sub = i18n.tr("servidor"), .kind = .{ .server = i }, .score = sc + 2 }) catch {};
             }
         },
         .palette => for (std.enums.values(appm.App.Command)) |cmd| {
             const inf = commands.info(cmd);
             if (inf.slash_only) continue;
             // acha também pelo /nome
-            const hay = std.fmt.allocPrint(a, "{s} /{s}", .{ inf.label, inf.slash }) catch inf.label;
+            const hay = std.fmt.allocPrint(a, "{s} /{s}", .{ inf.label, inf.name() }) catch inf.label;
             const sc = fuzzy(hay, q) orelse continue;
-            const sub = if (inf.key.len > 0 and inf.slash.len > 0)
-                std.fmt.allocPrint(a, "/{s} · {s}", .{ inf.slash, inf.key }) catch ""
-            else if (inf.slash.len > 0)
-                std.fmt.allocPrint(a, "/{s}", .{inf.slash}) catch ""
+            const sub = if (inf.key.len > 0 and inf.name().len > 0)
+                std.fmt.allocPrint(a, "/{s} · {s}", .{ inf.name(), inf.key }) catch ""
+            else if (inf.name().len > 0)
+                std.fmt.allocPrint(a, "/{s}", .{inf.name()}) catch ""
             else
                 inf.key;
             items.append(a, .{ .label = inf.label, .sub = sub, .kind = .{ .command = cmd }, .score = sc }) catch {};
@@ -2350,9 +2363,9 @@ fn drawPicker(app: *App) void {
     const g = &app.grid;
     const t = &app.theme;
     const title: []const u8 = switch (app.overlay) {
-        .switcher => "ir para…",
-        .palette => "comandos",
-        else => "links e anexos da mensagem",
+        .switcher => i18n.tr("ir para…"),
+        .palette => i18n.tr("comandos"),
+        else => i18n.tr("links e anexos da mensagem"),
     };
     const inner = overlayBox(app, @min(84, g.w - 4), @min(26, g.h - 4), title);
     var y = inner.y;
@@ -2360,7 +2373,7 @@ fn drawPicker(app: *App) void {
         _ = g.text(inner.x, y, t.glyph(.prompt), .{ .fg = t.get(.accent), .style = .{ .bold = true } });
         app.overlay_input.render(g, .{ .x = inner.x + 2, .y = y, .w = inner.w - 2, .h = 1 }, .{
             .fg = t.get(.foreground),
-            .placeholder = "digite para filtrar…",
+            .placeholder = i18n.tr("digite para filtrar…"),
             .placeholder_fg = t.get(.tertiary_foreground),
         });
         y += 2;
@@ -2380,7 +2393,7 @@ fn drawPicker(app: *App) void {
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .list_item = i });
         y += 1;
     }
-    if (items.len == 0) _ = g.text(inner.x + 2, y, "nada encontrado", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+    if (items.len == 0) _ = g.text(inner.x + 2, y, i18n.tr("nada encontrado"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
 }
 
 pub fn activatePicker(app: *App) void {
@@ -2413,9 +2426,9 @@ fn drawConfirm(app: *App) void {
     g.cursor = null;
     const txt = app.confirm_text[0..app.confirm_len];
     const lines = grid_mod.wrap(app.fa(), txt, 60) catch &.{};
-    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5, "confirmar");
+    const inner = overlayBox(app, 66, @as(i32, @intCast(lines.len)) + 5, i18n.tr("confirmar"));
     for (lines, 0..) |ln, i| _ = g.text(inner.x + 1, inner.y + @as(i32, @intCast(i)), ln, .{ .fg = t.get(.foreground), .max = inner.w - 2 });
-    _ = drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ actKey(c.SDLK_RETURN, "Enter / s", "sim"), actKey(c.SDLK_ESCAPE, "Esc / n", "não") });
+    _ = drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ actKey(c.SDLK_RETURN, i18n.tr("Enter / s"), i18n.tr("sim")), actKey(c.SDLK_ESCAPE, i18n.tr("Esc / n"), i18n.tr("não")) });
 }
 
 fn drawPrompt(app: *App) void {
@@ -2428,7 +2441,7 @@ fn drawPrompt(app: *App) void {
         .bg = t.tuiColor(.input_bg),
         .placeholder_fg = t.get(.tertiary_foreground),
     });
-    _ = drawActs(app, .{ .x = inner.x, .y = inner.y + 2, .w = inner.w, .h = 1 }, &.{ actKey(c.SDLK_RETURN, "Enter", "confirma"), act_esc_cancel, .{ .k = "Ctrl+V", .label = "cola" } });
+    _ = drawActs(app, .{ .x = inner.x, .y = inner.y + 2, .w = inner.w, .h = 1 }, &.{ actKey(c.SDLK_RETURN, "Enter", i18n.tr("confirma")), act_esc_cancel, .{ .k = "Ctrl+V", .label = i18n.tr("cola") } });
 }
 
 fn drawProfile(app: *App) void {
@@ -2459,7 +2472,7 @@ fn drawProfile(app: *App) void {
     const cut = bio_rows.len > room;
     if (cut) {
         const last = room - 1;
-        const more: []const Seg = a.dupe(Seg, &.{.{ .text = "… (a bio continua: aumente a janela)", .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }}) catch &.{};
+        const more: []const Seg = a.dupe(Seg, &.{.{ .text = i18n.tr("… (a bio continua: aumente a janela)"), .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } }}) catch &.{};
         if (a.dupe(VRow, bio_rows[0..room])) |rows2| {
             rows2[last] = .{ .segs = more };
             bio_rows = rows2;
@@ -2467,7 +2480,7 @@ fn drawProfile(app: *App) void {
     }
     const nbio: i32 = @intCast(@min(bio_rows.len, room));
     const h: i32 = 4 + 2 + role_rows + 2 + @max(nbio, 1) + 2;
-    const inner = overlayBox(app, 64, h + 2, "perfil");
+    const inner = overlayBox(app, 64, h + 2, i18n.tr("perfil"));
     var y = inner.y;
 
     // avatar grande (8×4 células ≈ quadrado) ou iniciais
@@ -2501,12 +2514,12 @@ fn drawProfile(app: *App) void {
         if (usr.status) |st| if (st.text) |stx| if (stx.len > 0) {
             _ = g.text(tx, y + 3, std.fmt.allocPrint(a, "“{s}”", .{stx}) catch "", .{ .fg = t.get(.secondary_foreground), .style = .{ .italic = true }, .max = tw });
         };
-    } else _ = g.text(tx, y + 1, "(usuário não carregado)", .{ .fg = t.get(.tertiary_foreground) });
+    } else _ = g.text(tx, y + 1, i18n.tr("(usuário não carregado)"), .{ .fg = t.get(.tertiary_foreground) });
     y += 5;
 
     // cargos como chips coloridos
     if (roles.len > 0) {
-        _ = g.text(inner.x + 1, y, "CARGOS", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+        _ = g.text(inner.x + 1, y, i18n.tr("CARGOS"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
         y += 1;
         var x = inner.x + 1;
         const chip_bg = t.get(.block).over(t.get(.secondary_background));
@@ -2522,12 +2535,12 @@ fn drawProfile(app: *App) void {
         y += 2;
     }
 
-    _ = g.text(inner.x + 1, y, "SOBRE", .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
+    _ = g.text(inner.x + 1, y, i18n.tr("SOBRE"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .bold = true } });
     y += 1;
     if (app.profile_loading) {
-        _ = g.text(inner.x + 1, y, "carregando…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        _ = g.text(inner.x + 1, y, i18n.tr("carregando…"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
     } else if (nbio == 0) {
-        _ = g.text(inner.x + 1, y, "(sem bio)", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        _ = g.text(inner.x + 1, y, i18n.tr("(sem bio)"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
     } else for (bio_rows[0..@intCast(nbio)], 0..) |row, i| {
         var x = inner.x + 1 + row.indent;
         const yy = y + @as(i32, @intCast(i));
@@ -2542,7 +2555,7 @@ fn drawProfile(app: *App) void {
         }
     }
     const own = std.mem.eql(u8, uid, app.store.self_id);
-    const pacts = [_]Act{ actKey(c.SDLK_RETURN, "Enter", "enviar DM"), act_esc_close };
+    const pacts = [_]Act{ actKey(c.SDLK_RETURN, "Enter", i18n.tr("enviar DM")), act_esc_close };
     _ = drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, if (own) pacts[1..] else &pacts);
 }
 
@@ -2550,10 +2563,10 @@ fn drawProfile(app: *App) void {
 
 fn activityLabel(a: ?[]const u8) []const u8 {
     const s = a orelse return "";
-    if (std.mem.eql(u8, s, "high")) return "muito ativo";
-    if (std.mem.eql(u8, s, "medium")) return "ativo";
-    if (std.mem.eql(u8, s, "low")) return "pouco ativo";
-    if (std.mem.eql(u8, s, "no")) return "parado";
+    if (std.mem.eql(u8, s, "high")) return i18n.tr("muito ativo");
+    if (std.mem.eql(u8, s, "medium")) return i18n.tr("ativo");
+    if (std.mem.eql(u8, s, "low")) return i18n.tr("pouco ativo");
+    if (std.mem.eql(u8, s, "no")) return i18n.tr("parado");
     return "";
 }
 
@@ -2591,7 +2604,7 @@ fn drawDiscover(app: *App, area: Rect) void {
         const lbl = std.fmt.allocPrint(a, " {s} ", .{k.label()}) catch "";
         x += g.text(x, inner.y, lbl, .{ .fg = if (on) t.get(.accent).contrasting() else t.get(.secondary_foreground), .bg = if (on) t.get(.accent) else null, .style = .{ .bold = on } }) + 1;
     }
-    _ = g.textRight(inner.x + inner.w - 1, inner.y, "Tab aba · ↑↓ escolhe · Enter · F5 recarrega · Ctrl+O navegador · Esc", .{ .fg = t.get(.tertiary_foreground) });
+    _ = g.textRight(inner.x + inner.w - 1, inner.y, i18n.tr("Tab aba · ↑↓ escolhe · Enter · F5 recarrega · Ctrl+O navegador · Esc"), .{ .fg = t.get(.tertiary_foreground) });
     _ = inner.takeTop(2);
 
     // ---- busca
@@ -2600,7 +2613,7 @@ fn drawDiscover(app: *App, area: Rect) void {
     app.overlay_input.render(g, .{ .x = sr.x + 2, .y = sr.y, .w = @min(60, sr.w - 2), .h = 1 }, .{
         .fg = t.get(.foreground),
         .bg = t.tuiColor(.input_bg),
-        .placeholder = "buscar por nome, tag ou descrição",
+        .placeholder = i18n.tr("buscar por nome, tag ou descrição"),
         .placeholder_fg = t.get(.tertiary_foreground),
         .focused = true,
     });
@@ -2611,7 +2624,7 @@ fn drawDiscover(app: *App, area: Rect) void {
         if (tags.len > 0) {
             var tx = sr.x + 2;
             const ty = sr.y + 1;
-            tx += g.text(tx, ty, "tags: ", .{ .fg = t.get(.tertiary_foreground) });
+            tx += g.text(tx, ty, i18n.tr("tags: "), .{ .fg = t.get(.tertiary_foreground) });
             for (tags[0..@min(tags.len, 12)]) |tg| {
                 if (tx + @as(i32, @intCast(width.strWidth(tg))) + 3 > sr.x + sr.w) break;
                 tx += g.text(tx, ty, tg, .{ .fg = t.get(.secondary_foreground) }) + 1;
@@ -2624,14 +2637,14 @@ fn drawDiscover(app: *App, area: Rect) void {
     _ = inner.takeTop(1);
 
     const e = ev_opt orelse {
-        const msg: []const u8 = if (app.disc_error[ti]) |err| std.fmt.allocPrint(a, "não carregou: {s} (F5 tenta de novo)", .{err}) catch "erro" else "carregando do stt.gg…";
+        const msg: []const u8 = if (app.disc_error[ti]) |err| i18n.allocPrint(a, "não carregou: {s} (F5 tenta de novo)", .{err}) catch i18n.tr("erro") else i18n.tr("carregando do stt.gg…");
         _ = g.text(inner.x + @divTrunc(inner.w - @as(i32, @intCast(width.strWidth(msg))), 2), inner.y + @divTrunc(inner.h, 2), msg, .{ .fg = if (app.disc_error[ti] != null) t.get(.@"error") else t.get(.tertiary_foreground) });
         return;
     };
     const d = e.kind.discover_data;
     const items = app.discoverItems(a);
     if (items.len == 0) {
-        _ = g.text(inner.x + 2, inner.y + 1, "nada encontrado", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        _ = g.text(inner.x + 2, inner.y + 1, i18n.tr("nada encontrado"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         return;
     }
     app.disc_sel = @min(app.disc_sel, items.len - 1);
@@ -2655,12 +2668,12 @@ fn drawDiscover(app: *App, area: Rect) void {
             .servers => blk: {
                 const s = d.servers[idx];
                 drawThumb(app, lx, y, .icons, s.icon, s._id, s.name);
-                break :blk .{ s.name, std.fmt.allocPrint(a, "{d} membros", .{s.members}) catch "", plainLine(a, s.description) };
+                break :blk .{ s.name, i18n.allocPrint(a, "{d} membros", .{s.members}) catch "", plainLine(a, s.description) };
             },
             .bots => blk: {
                 const b = d.bots[idx];
                 drawThumb(app, lx, y, .avatars, b.avatar, b._id, b.username);
-                break :blk .{ b.username, std.fmt.allocPrint(a, "{d} servidores", .{b.servers}) catch "", plainLine(a, if (b.profile) |p| p.content else null) };
+                break :blk .{ b.username, i18n.allocPrint(a, "{d} servidores", .{b.servers}) catch "", plainLine(a, if (b.profile) |p| p.content else null) };
             },
             .themes => blk: {
                 const th = d.themes[idx];
@@ -2670,7 +2683,7 @@ fn drawDiscover(app: *App, area: Rect) void {
                 const back = if (vars) |v| (if (v.map.get("background")) |c2| color_mod.parseLenient(c2) else null) else null;
                 g.fill(.{ .x = lx, .y = y, .w = 2, .h = 1 }, back orelse bg);
                 _ = g.text(lx, y, "▐█", .{ .fg = accent orelse t.get(.accent), .bg = back orelse bg });
-                break :blk .{ th.name, std.fmt.allocPrint(a, "de {s}", .{th.creator orelse "?"}) catch "", plainLine(a, th.description) };
+                break :blk .{ th.name, i18n.allocPrint(a, "de {s}", .{th.creator orelse "?"}) catch "", plainLine(a, th.description) };
             },
         };
         lx += 3;
@@ -2701,10 +2714,10 @@ fn drawDiscover(app: *App, area: Rect) void {
                 else => {},
             };
             nm = s.name;
-            sub = std.fmt.allocPrint(a, "{d} membros{s}{s}", .{ s.members, if (s.activity != null) " · " else "", activityLabel(s.activity) }) catch "";
+            sub = i18n.allocPrint(a, "{d} membros{s}{s}", .{ s.members, if (s.activity != null) " · " else "", activityLabel(s.activity) }) catch "";
             body = s.description;
             tags = s.tags;
-            action = "Enter: ver convite e entrar";
+            action = i18n.tr("Enter: ver convite e entrar");
             id_for_colour = s._id;
         },
         .bots => {
@@ -2714,19 +2727,19 @@ fn drawDiscover(app: *App, area: Rect) void {
                 else => {},
             };
             nm = b.username;
-            sub = std.fmt.allocPrint(a, "em {d} servidores", .{b.servers}) catch "";
+            sub = i18n.allocPrint(a, "em {d} servidores", .{b.servers}) catch "";
             body = if (b.profile) |p| p.content else null;
             tags = b.tags;
-            action = "Enter: adicionar ao servidor selecionado";
+            action = i18n.tr("Enter: adicionar ao servidor selecionado");
             id_for_colour = b._id;
         },
         .themes => {
             const th = d.themes[idx];
             nm = th.name;
-            sub = std.fmt.allocPrint(a, "de {s}{s}{s}", .{ th.creator orelse "?", if (th.version != null) " · v" else "", th.version orelse "" }) catch "";
+            sub = i18n.allocPrint(a, "de {s}{s}{s}", .{ th.creator orelse "?", if (th.version != null) " · v" else "", th.version orelse "" }) catch "";
             body = th.description;
             tags = th.tags;
-            action = "Enter: instalar nos presets e aplicar";
+            action = i18n.tr("Enter: instalar nos presets e aplicar");
             id_for_colour = th.slug;
         },
     }
@@ -2792,7 +2805,7 @@ fn drawDiscover(app: *App, area: Rect) void {
 }
 
 fn presenceLabel(p: []const u8) []const u8 {
-    const m = [_][2][]const u8{ .{ "Online", "online" }, .{ "Idle", "ausente" }, .{ "Busy", "ocupado" }, .{ "Focus", "foco" }, .{ "Invisible", "invisível" }, .{ "Offline", "offline" } };
+    const m = [_][2][]const u8{ .{ "Online", i18n.tr("online") }, .{ "Idle", i18n.tr("ausente") }, .{ "Busy", i18n.tr("ocupado") }, .{ "Focus", i18n.tr("foco") }, .{ "Invisible", i18n.tr("invisível") }, .{ "Offline", i18n.tr("offline") } };
     for (m) |x| if (std.mem.eql(u8, x[0], p)) return x[1];
     return p;
 }
@@ -2802,54 +2815,62 @@ fn drawHelp(app: *App) void {
     const t = &app.theme;
     g.cursor = null;
     const rows = [_][2][]const u8{
-        .{ "Ctrl+K", "ir para canal/DM/servidor" },
-        .{ "Ctrl+P", "menu: todos os comandos (também clicável)" },
-        .{ "Alt+A", "contas: trocar, adicionar, abrir noutra janela" },
-        .{ "F2 / Ctrl+T", "editor de temas" },
-        .{ "F3 / F4", "áudio / configurações (/audio, /config)" },
-        .{ "Alt+↑/↓", "canal anterior/próximo" },
-        .{ "Alt+Shift+↑/↓", "servidor anterior/próximo" },
-        .{ "Alt+0..9", "DMs / servidor N" },
-        .{ "Tab", "input → mensagens → tela da call" },
-        .{ "Esc", "modo NORMAL / cancela resposta/edição" },
-        .{ "Enter / Shift+Enter", "enviar / nova linha" },
-        .{ "@nome %cargo #canal :emoji:", "completar (Tab/Enter escolhe, Esc fecha)" },
-        .{ "↑ (input vazio)", "editar sua última mensagem" },
-        .{ "PgUp / PgDn", "rolar histórico" },
-        .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
-        .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
-        .{ "Alt+E  /emoji", "escolher um emoji para a mensagem (botão 🙂 no campo)" },
-        .{ "clique numa reação", "pôr ou tirar a sua (o + escolhe outra)" },
-        .{ "v (NORMAL) / clique", "ver a imagem grande (←/→ outras do canal, o abre o original)" },
-        .{ "s  u (NORMAL)", "revelar spoiler  ir à mensagem respondida" },
-        .{ "P (NORMAL)  Ctrl+F", "fixar/desafixar  buscar (/buscar, /fixadas)" },
-        .{ "p (NORMAL) / clique", "perfil do autor / do membro" },
-        .{ "/ (no campo)", "lista de comandos com atalhos (Enter executa)" },
-        .{ "m / botão direito", "menu da mensagem (mostra a tecla de cada ação)" },
-        .{ "J/K  [ ]", "canal / servidor seguinte e anterior" },
-        .{ "arrastar o mouse", "selecionar texto e copiar (Ctrl+C copia de novo)" },
-        .{ "Ctrl+O  /anexar", "anexar (até 5); Enter envia com o texto (Backspace tira)" },
-        .{ "Ctrl+V / Ctrl+Shift+V", "colar imagem/arquivo (ou texto) / só texto" },
-        .{ "Ctrl+M / Alt+M", "mutar microfone" },
-        .{ "Alt+J  Alt+L", "entrar na voz do canal  sair da voz" },
-        .{ "Enter (tela da call)", "menu do participante escolhido" },
-        .{ "botão direito", "menu do participante / membro" },
-        .{ "botão direito (canal/servidor)", "notificações: nível e silenciar" },
-        .{ "Alt+D", "ensurdecer" },
-        .{ "F3  /audio", "áudio: microfone, saída, ganho, push-to-talk" },
-        .{ "←→↑↓ +/- 0 (tela da call)", "escolher alguém / volume / silenciar" },
-        .{ "M  F  X (tela da call)", "maximizar o cartão / foco nele / voltar à grade" },
-        .{ "duplo clique (cartão)", "maximizar / restaurar" },
-        .{ "P (transmitindo)", "liga/desliga a prévia do que você transmite" },
-        .{ "Alt+S  Alt+H  Alt+B", "recolher/mostrar servidores / canais / membros" },
-        .{ "Alt+Z", "só o chat (recolhe ou traz de volta todos os painéis)" },
-        .{ "Ctrl+Q", "sair" },
+        .{ "Ctrl+K", i18n.tr("ir para canal/DM/servidor") },
+        .{ "Ctrl+P", i18n.tr("menu: todos os comandos (também clicável)") },
+        .{ "Alt+A", i18n.tr("contas: trocar, adicionar, abrir noutra janela") },
+        .{ i18n.tr("F2 / Ctrl+T"), i18n.tr("editor de temas") },
+        .{ "F3 / F4", i18n.tr("áudio / configurações (/audio, /config)") },
+        .{ "Alt+↑/↓", i18n.tr("canal anterior/próximo") },
+        .{ "Alt+Shift+↑/↓", i18n.tr("servidor anterior/próximo") },
+        .{ "Alt+0..9", i18n.tr("DMs / servidor N") },
+        .{ "Tab", i18n.tr("input → mensagens → tela da call") },
+        .{ "Esc", i18n.tr("modo NORMAL / cancela resposta/edição") },
+        .{ i18n.tr("Enter / Shift+Enter"), i18n.tr("enviar / nova linha") },
+        .{ i18n.tr("@nome %cargo #canal :emoji:"), i18n.tr("completar (Tab/Enter escolhe, Esc fecha)") },
+        .{ i18n.tr("↑ (input vazio)"), i18n.tr("editar sua última mensagem") },
+        .{ "PgUp / PgDn", i18n.tr("rolar histórico") },
+        .{ i18n.tr("j/k ↑/↓ (NORMAL)"), i18n.tr("selecionar mensagem") },
+        .{ "r e d + y o", i18n.tr("responder editar apagar reagir copiar abrir link") },
+        .{ "Alt+E  /emoji", i18n.tr("escolher um emoji para a mensagem (botão 🙂 no campo)") },
+        .{ i18n.tr("clique numa reação"), i18n.tr("pôr ou tirar a sua (o + escolhe outra)") },
+        .{ i18n.tr("v (NORMAL) / clique"), i18n.tr("ver a imagem grande (←/→ outras do canal, o abre o original)") },
+        .{ i18n.tr("s  u (NORMAL)"), i18n.tr("revelar spoiler  ir à mensagem respondida") },
+        .{ i18n.tr("P (NORMAL)  Ctrl+F"), i18n.tr("fixar/desafixar  buscar (/buscar, /fixadas)") },
+        .{ i18n.tr("p (NORMAL) / clique"), i18n.tr("perfil do autor / do membro") },
+        .{ i18n.tr("/ (no campo)"), i18n.tr("lista de comandos com atalhos (Enter executa)") },
+        .{ i18n.tr("m / botão direito"), i18n.tr("menu da mensagem (mostra a tecla de cada ação)") },
+        .{ "J/K  [ ]", i18n.tr("canal / servidor seguinte e anterior") },
+        .{ i18n.tr("arrastar o mouse"), i18n.tr("selecionar texto e copiar (Ctrl+C copia de novo)") },
+        .{ i18n.tr("Ctrl+O  /anexar"), i18n.tr("anexar (até 5); Enter envia com o texto (Backspace tira)") },
+        .{ "Ctrl+V / Ctrl+Shift+V", i18n.tr("colar imagem/arquivo (ou texto) / só texto") },
+        .{ "Ctrl+M / Alt+M", i18n.tr("mutar microfone") },
+        .{ "Alt+J  Alt+L", i18n.tr("entrar na voz do canal  sair da voz") },
+        .{ i18n.tr("Enter (tela da call)"), i18n.tr("menu do participante escolhido") },
+        .{ i18n.tr("botão direito"), i18n.tr("menu do participante / membro") },
+        .{ i18n.tr("botão direito (canal/servidor)"), i18n.tr("notificações: nível e silenciar") },
+        .{ "Alt+D", i18n.tr("ensurdecer") },
+        .{ "F3  /audio", i18n.tr("áudio: microfone, saída, ganho, push-to-talk") },
+        .{ i18n.tr("←→↑↓ +/- 0 (tela da call)"), i18n.tr("escolher alguém / volume / silenciar") },
+        .{ i18n.tr("M  F  X (tela da call)"), i18n.tr("maximizar o cartão / foco nele / voltar à grade") },
+        .{ i18n.tr("duplo clique (cartão)"), i18n.tr("maximizar / restaurar") },
+        .{ i18n.tr("P (transmitindo)"), i18n.tr("liga/desliga a prévia do que você transmite") },
+        .{ "Alt+S  Alt+H  Alt+B", i18n.tr("recolher/mostrar servidores / canais / membros") },
+        .{ "Alt+Z", i18n.tr("só o chat (recolhe ou traz de volta todos os painéis)") },
+        .{ "Ctrl+Q", i18n.tr("sair") },
     };
-    const inner = overlayBox(app, 64, rows.len + 4, "atalhos");
-    for (rows, 0..) |row, i| {
+    var key_w: usize = 0;
+    for (rows) |row| key_w = @max(key_w, width.strWidth(row[0]));
+    const desc_x: i32 = @intCast(key_w + 3);
+    const inner = overlayBox(app, @min(104, g.w - 4), @min(rows.len + 4, g.h - 2), i18n.tr("atalhos"));
+    // janela baixa: rola (overlay_sel = primeira linha à vista)
+    const vis: usize = @intCast(@max(1, inner.h - 2));
+    const max_top = rows.len -| vis;
+    app.overlay_sel = @min(app.overlay_sel, max_top);
+    for (rows[app.overlay_sel..][0..@min(vis, rows.len)], 0..) |row, i| {
         const y = inner.y + @as(i32, @intCast(i));
         _ = g.text(inner.x + 1, y, row[0], .{ .fg = t.get(.accent), .style = .{ .bold = true } });
-        _ = g.text(inner.x + 24, y, row[1], .{ .fg = t.get(.foreground), .max = inner.w - 25 });
+        _ = g.text(inner.x + desc_x, y, row[1], .{ .fg = t.get(.foreground), .max = inner.w - desc_x - 1 });
     }
-    _ = g.text(inner.x + 1, inner.y + inner.h - 1, "qualquer tecla fecha", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+    const foot = if (max_top > 0) i18n.tr("↑↓ rola · outra tecla fecha") else i18n.tr("qualquer tecla fecha");
+    _ = g.text(inner.x + 1, inner.y + inner.h - 1, foot, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
 }

@@ -4,6 +4,7 @@
 //! a mensagem já tem, recentes, emojis dos servidores (o aberto primeiro) e as
 //! categorias unicode.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const appm = @import("../app.zig");
 const App = appm.App;
@@ -144,7 +145,7 @@ const Builder = struct {
 /// Emoji guardado (reação ou recente) → item da grade.
 fn known(app: *App, a: std.mem.Allocator, e: []const u8) ?Entry {
     if (app.store.emojis.get(e)) |x| return .{ .e = e, .names = a.dupe(u8, x.name) catch "", .custom = true };
-    if (emoji.byEmoji(e)) |x| return .{ .e = e, .names = x.names };
+    if (emoji.byEmoji(e)) |x| return .{ .e = e, .names = x.shownNames() };
     return null;
 }
 
@@ -207,12 +208,12 @@ fn build(app: *App) List {
         search(app, &b, q);
     } else {
         if (st.on_msg.len > 0) {
-            b.begin(if (st.only) "esta mensagem só aceita estas" else "nesta mensagem", .{ .emoji = "💬" });
+            b.begin(if (st.only) i18n.tr("esta mensagem só aceita estas") else i18n.tr("nesta mensagem"), .{ .emoji = "💬" });
             // emoji de um servidor em que não estou: sem nome, mas dá para somar
             for (st.on_msg) |e| b.add(known(app, a, e) orelse .{ .e = e, .custom = isCustomId(e) });
         }
         if (!st.only) {
-            b.begin("recentes", .{ .emoji = "🕒" });
+            b.begin(i18n.tr("recentes"), .{ .emoji = "🕒" });
             for (st.recents) |e| if (known(app, a, e)) |x| b.add(x);
             for (servers(app, a)) |s| {
                 b.begin(s.name, .{ .server = s });
@@ -224,11 +225,11 @@ fn build(app: *App) List {
                 // o ícone da seção é o primeiro emoji dela
                 if (!std.mem.eql(u8, x.section, section)) {
                     section = x.section;
-                    b.begin(section, .{ .emoji = x.emoji });
+                    b.begin(i18n.dyn(section), .{ .emoji = x.emoji });
                 }
                 // 🧑‍🚀 sairia só como 🧑, igual a dezenas de outros: fica para a
                 // busca, onde o nome diz qual é
-                if (!emoji.isSequence(x.emoji)) b.add(.{ .e = x.emoji, .names = x.names });
+                if (!emoji.isSequence(x.emoji)) b.add(.{ .e = x.emoji, .names = x.shownNames() });
             }
         }
     }
@@ -254,27 +255,29 @@ fn search(app: *App, b: *Builder, typed: []const u8) void {
     if (st.only) {
         for (st.on_msg) |e| {
             const x = known(app, a, e) orelse continue;
-            const it: emoji.Item = .{ .emoji = x.e, .names = x.names };
-            const m = it.match(if (x.custom) q_srv else q_uni) orelse continue;
-            found.append(a, .{ .e = x, .score = rank(m, q) }) catch break;
+            const score = if (x.custom)
+                matchScore(x.names, q_srv) orelse continue
+            else
+                rank((emoji.byEmoji(e) orelse continue).match(q_uni) orelse continue, q);
+            found.append(a, .{ .e = x, .score = score }) catch break;
         }
-        return flush(b, &found, "resultados", "🔍");
+        return flush(b, &found, i18n.tr("resultados"), "🔍");
     }
     for (servers(app, a)) |s| for (serverEmojis(app, a, s._id)) |x| {
         const sc = matchScore(x.names, q_srv) orelse matchScore(x.names, q_uni) orelse continue;
         found.append(a, .{ .e = x, .score = sc }) catch break;
     };
-    flush(b, &found, "dos servidores", "🏠");
+    flush(b, &found, i18n.tr("dos servidores"), "🏠");
     // emoji colado ou digitado pelo método de entrada vale como busca
     const pasted = !std.ascii.isAscii(q[0]);
     var it = emoji.iter();
     while (it.next()) |x| {
         const sc: u8 = if (pasted) (if (emoji.same(x.emoji, q)) 0 else continue) else rank(x.match(q_uni) orelse continue, q);
-        found.append(a, .{ .e = .{ .e = x.emoji, .names = x.names }, .score = sc }) catch break;
+        found.append(a, .{ .e = .{ .e = x.emoji, .names = x.shownNames() }, .score = sc }) catch break;
     }
     // fora da tabela (tom de pele, por exemplo): manda como veio
     if (pasted and found.items.len == 0 and q.len <= 64) found.append(a, .{ .e = .{ .e = a.dupe(u8, q) catch q }, .score = 0 }) catch {};
-    flush(b, &found, "resultados", "🔍");
+    flush(b, &found, i18n.tr("resultados"), "🔍");
 }
 
 fn flush(b: *Builder, found: *std.ArrayList(Found), title: []const u8, icon: []const u8) void {
@@ -362,7 +365,7 @@ pub fn draw(app: *App) void {
             app.closeOverlay();
             return app.setNotice("a mensagem foi apagada", .{}, true);
         };
-        title = std.fmt.allocPrint(a, "reagir a {s}", .{views.authorName(app, m, if (app.currentServer()) |s| s._id else null)}) catch title;
+        title = i18n.allocPrint(a, "reagir a {s}", .{views.authorName(app, m, if (app.currentServer()) |s| s._id else null)}) catch title;
     }
     const inner = views.overlayBox(app, @min(80, g.w - 2), @min(26, g.h - 2), title);
     st.box = .{ .x = inner.x - 2, .y = inner.y - 1, .w = inner.w + 4, .h = inner.h + 2 };
@@ -372,7 +375,7 @@ pub fn draw(app: *App) void {
     _ = g.text(inner.x, inner.y, t.glyph(.prompt), .{ .fg = t.get(.accent), .style = .{ .bold = true } });
     app.overlay_input.render(g, .{ .x = inner.x + 2, .y = inner.y, .w = inner.w - 2, .h = 1 }, .{
         .fg = t.get(.foreground),
-        .placeholder = "procurar pelo nome (coração, joia, heart…) ou colar um emoji",
+        .placeholder = i18n.tr("procurar pelo nome (coração, joia, heart…) ou colar um emoji"),
         .placeholder_fg = t.get(.tertiary_foreground),
     });
 
@@ -384,15 +387,15 @@ pub fn draw(app: *App) void {
 
     // rodapé: o escolhido (nome, de onde é, quem reagiu) e os botões
     var acts: std.ArrayList(views.Act) = .empty;
-    if (cur != null) acts.append(a, views.actKey(c.SDLK_RETURN, "Enter", if (st.target == .insert) "põe no campo" else if (mine) "tira a sua reação" else "reage")) catch {};
-    if (cur != null and st.target == .insert) acts.append(a, .{ .k = "Shift+Enter", .label = "põe e continua" }) catch {};
-    acts.append(a, .{ .k = "↑↓←→", .label = "escolhe" }) catch {};
-    if (list.sections.len > 1) acts.append(a, views.actKey(c.SDLK_TAB, "Tab", "próxima seção")) catch {};
+    if (cur != null) acts.append(a, views.actKey(c.SDLK_RETURN, "Enter", if (st.target == .insert) i18n.tr("põe no campo") else if (mine) i18n.tr("tira a sua reação") else i18n.tr("reage"))) catch {};
+    if (cur != null and st.target == .insert) acts.append(a, .{ .k = "Shift+Enter", .label = i18n.tr("põe e continua") }) catch {};
+    acts.append(a, .{ .k = "↑↓←→", .label = i18n.tr("escolhe") }) catch {};
+    if (list.sections.len > 1) acts.append(a, views.actKey(c.SDLK_TAB, "Tab", i18n.tr("próxima seção"))) catch {};
     acts.append(a, views.act_esc_close) catch {};
     const ar = views.drawActs(app, .{ .x = inner.x, .y = inner.y + 4, .w = inner.w, .h = inner.h - 4 }, acts.items);
     const info_y = inner.y + inner.h - ar - 1;
     if (cur) |x| drawInfo(app, .{ .x = inner.x, .y = info_y, .w = inner.w, .h = 1 }, x) else {
-        _ = g.text(inner.x, inner.y + 3, "nenhum emoji com esse nome", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = inner.w });
+        _ = g.text(inner.x, inner.y + 3, i18n.tr("nenhum emoji com esse nome"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = inner.w });
         return;
     }
 
@@ -486,7 +489,7 @@ fn drawInfo(app: *App, r: Rect, x: Entry) void {
         extra = std.fmt.allocPrint(a, "· {s}", .{whoReacted(app, a, rr.users)}) catch "";
     };
     if (extra.len == 0 and x.custom) if (app.store.emojis.get(x.e)) |se| if (app.store.server(se.server)) |sv| {
-        extra = std.fmt.allocPrint(a, "· de {s}", .{sv.name}) catch "";
+        extra = i18n.allocPrint(a, "· de {s}", .{sv.name}) catch "";
     };
     if (right - cx > 4) _ = g.text(cx, r.y, extra, .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = right - cx });
 }
@@ -508,7 +511,7 @@ fn whoReacted(app: *App, a: std.mem.Allocator, users: []const []const u8) []cons
     // eu primeiro, os outros na ordem em que reagiram
     var n: usize = 0;
     if (emoji.hasUser(users, app.store.self_id)) {
-        out.appendSlice(a, "você") catch {};
+        out.appendSlice(a, i18n.tr("você")) catch {};
         n = 1;
     }
     for (users) |u| {
@@ -518,7 +521,7 @@ fn whoReacted(app: *App, a: std.mem.Allocator, users: []const []const u8) []cons
         out.appendSlice(a, app.store.displayName(u, sid)) catch {};
         n += 1;
     }
-    if (users.len > n) out.appendSlice(a, std.fmt.allocPrint(a, " e mais {d}", .{users.len - n}) catch "") catch {};
+    if (users.len > n) out.appendSlice(a, i18n.allocPrint(a, " e mais {d}", .{users.len - n}) catch "") catch {};
     return out.items;
 }
 

@@ -117,5 +117,5 @@ No editor (F2 → aba Presets):
 | `u` / `Ctrl+Z` | desfazer |
 
 O formato Revite exportado é o mesmo que o Revite usa em *Configurações → Aparência →
-Exportar tema*, então dá para levar um tema feito no toca para o cliente web antigo
+Exportar tema*, então dá para levar um tema feito no toca para lá
 (e vice-versa).

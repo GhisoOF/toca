@@ -10,6 +10,7 @@
 //! transferência, o xclip/wl-paste espera o loop SDL responder, e chamar daqui
 //! da thread principal travaria até o tempo limite.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const sys = @import("util/sys.zig");
 const paths = @import("util/paths.zig");
 const ev = @import("events.zig");
@@ -76,8 +77,8 @@ fn run(gpa: std.mem.Allocator, sink: Sink, wayland: bool) void {
     const e = ev.Event.create(gpa) catch return;
     e.kind = resolve(gpa, e.alloc(), wayland) catch |err| .{ .notice = .{
         .text = switch (err) {
-            error.TooLarge => "imagem da área de transferência grande demais (máx. 20 MB)",
-            else => "não consegui ler a área de transferência",
+            error.TooLarge => i18n.tr("imagem da área de transferência grande demais (máx. 20 MB)"),
+            else => i18n.tr("não consegui ler a área de transferência"),
         },
         .err = true,
     } };

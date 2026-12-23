@@ -1,6 +1,6 @@
 //! Discover do Stoat (stt.gg).
 //!
-//! O for-web mostra o Discover como iframe do stt.gg. O site é um Next.js
+//! O site é um Next.js
 //! ("pages router"), que serve os mesmos dados em JSON em
 //! `/_next/data/{buildId}/discover/{servers|bots|themes}.json`. O `buildId`
 //! muda a cada deploy e vem na própria página (`"buildId":"…"`). Se mudar
@@ -12,6 +12,7 @@
 //!
 //! O cliente HTTP do stt.gg nunca leva o token de sessão (outro host).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const model = @import("model.zig");
 
 pub const Kind = enum {
@@ -21,9 +22,9 @@ pub const Kind = enum {
 
     pub fn label(k: Kind) []const u8 {
         return switch (k) {
-            .servers => "Servidores",
-            .bots => "Bots",
-            .themes => "Temas",
+            .servers => i18n.tr("Servidores"),
+            .bots => i18n.tr("Bots"),
+            .themes => i18n.tr("Temas"),
         };
     }
 };

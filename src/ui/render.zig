@@ -1,6 +1,6 @@
 //! Desenha a grade com SDL2. Caracteres de caixa (─│╭╮…) e blocos (█▌▀…)
 //! são desenhados à mão para ficarem contínuos independente da fonte e do
-//! espaçamento de linha — o mesmo truque que terminais como kitty usam.
+//! espaçamento de linha.
 const std = @import("std");
 const c = @import("c");
 const grid_mod = @import("grid.zig");

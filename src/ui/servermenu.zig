@@ -1,8 +1,9 @@
 //! Menu do servidor (botão direito no ícone, ou a tecla de menu na lista de
-//! servidores), como o ServerContextMenu do for-web: marcar como lido, criar
+//! servidores): marcar como lido, criar
 //! convite, configurações, copiar ID e sair. Cada item só aparece para quem
 //! pode usá-lo (perms.zig).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const Rect = @import("grid.zig").Rect;
@@ -61,7 +62,7 @@ fn items(app: *App, buf: *[max_items]Item) []const Item {
         buf[n] = .settings;
         n += 1;
     }
-    // pastas e ordem (folders.zig): sincronizadas com o for-web
+    // pastas e ordem (folders.zig): sincronizadas com a conta
     buf[n] = .move_folder;
     n += 1;
     if (app.store.sidebar.folderOf(sid) != null) {
@@ -96,16 +97,16 @@ pub fn open(app: *App, server_id: []const u8, ax: i32, ay: i32) void {
 
 fn label(it: Item) []const u8 {
     return switch (it) {
-        .mark_read => "Marcar como lido",
-        .notifications => "Notificações…",
-        .invite => "Criar convite",
-        .settings => "Configurações do servidor",
-        .move_folder => "Mover para pasta…",
-        .leave_folder => "Tirar da pasta",
-        .move_up => "Mover para cima",
-        .move_down => "Mover para baixo",
-        .copy_id => "Copiar ID",
-        .leave => "Sair do servidor…",
+        .mark_read => i18n.tr("Marcar como lido"),
+        .notifications => i18n.tr("Notificações…"),
+        .invite => i18n.tr("Criar convite"),
+        .settings => i18n.tr("Configurações do servidor"),
+        .move_folder => i18n.tr("Mover para pasta…"),
+        .leave_folder => i18n.tr("Tirar da pasta"),
+        .move_up => i18n.tr("Mover para cima"),
+        .move_down => i18n.tr("Mover para baixo"),
+        .copy_id => i18n.tr("Copiar ID"),
+        .leave => i18n.tr("Sair do servidor…"),
     };
 }
 
@@ -139,7 +140,7 @@ pub fn draw(app: *App) void {
         _ = g.text(inner.x + 2, ry, label(it), .{ .fg = fg, .bg = rbg, .style = .{ .bold = sel }, .max = inner.w - 2 });
         app.addHit(.{ .x = inner.x, .y = ry, .w = inner.w, .h = 1 }, .{ .menu_item = @intCast(i) });
     }
-    _ = g.text(inner.x, inner.y + inner.h - 1, "↑↓ · Enter · Esc fecha", .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
+    _ = g.text(inner.x, inner.y + inner.h - 1, i18n.tr("↑↓ · Enter · Esc fecha"), .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
 }
 
 fn activate(app: *App, it: Item) void {

@@ -9,6 +9,7 @@
 //! Quadros que o app não vai mostrar (atrasados) vão sem `output`: o
 //! decodificador precisa deles para os próximos, mas os pixels não voltam.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const linux = std.os.linux;
 const vp8 = @import("vp8.zig");
 const sandbox = @import("sandbox.zig");
@@ -310,6 +311,6 @@ pub fn selfCheck(gpa: std.mem.Allocator) !void {
             total += sys.monoMs() - t0;
             if (r != .shown) return error.NoFrame;
         }
-        std.debug.print("✓ {d}×{d}: {d} quadros no helper isolado, {d} ms por quadro (com a cópia pelo pipe)\n", .{ pic.w, pic.h, n, @divTrunc(total, n) });
+        i18n.debugPrint("✓ {d}×{d}: {d} quadros no helper isolado, {d} ms por quadro (com a cópia pelo pipe)\n", .{ pic.w, pic.h, n, @divTrunc(total, n) });
     }
 }

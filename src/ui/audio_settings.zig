@@ -3,6 +3,7 @@
 //! falar), tecla do push-to-talk e "entrar mudo". Tudo vale na hora — também
 //! no meio de uma call — e fica salvo no config.json.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const appm = @import("../app.zig");
 const App = appm.App;
@@ -172,7 +173,7 @@ pub fn draw(app: *App) void {
     const a = app.fa();
     const st = &app.asettings;
     g.cursor = null;
-    const inner = views.overlayBox(app, 70, @as(i32, @intCast(rows.len)) + 6, "áudio");
+    const inner = views.overlayBox(app, 70, @as(i32, @intCast(rows.len)) + 6, i18n.tr("áudio"));
     const label_w = 18;
     const val_x = inner.x + 1 + label_w;
     const val_w = inner.x + inner.w - val_x - 1;
@@ -201,50 +202,50 @@ pub fn draw(app: *App) void {
         if (row == .gain) {
             const lvl = if (app.voice) |v| v.inLevel() else st.meter.value();
             const muted_now = app.voice != null and app.voice_muted and !app.voice_ptt_held;
-            _ = g.text(inner.x + 3, y, "nível", .{ .fg = t.get(.tertiary_foreground) });
+            _ = g.text(inner.x + 3, y, i18n.tr("nível"), .{ .fg = t.get(.tertiary_foreground) });
             const no_mic = app.voice == null and st.meter.dev == 0;
             if (no_mic) {
-                _ = g.text(val_x, y, "sem microfone", .{ .fg = t.get(.@"error"), .style = .{ .italic = true } });
+                _ = g.text(val_x, y, i18n.tr("sem microfone"), .{ .fg = t.get(.@"error"), .style = .{ .italic = true } });
             } else {
                 // alinhado com a barra do ganho (depois do "◂ ")
                 const bx = val_x + 2;
                 const x2 = bx + drawBar(g, bx, y, levelFrac(lvl), bar_cells, if (muted_now) t.get(.tertiary_foreground) else t.get(.success), t.get(.block));
-                if (muted_now) _ = g.text(x2 + 1, y, "(mudo)", .{ .fg = t.get(.tertiary_foreground) });
+                if (muted_now) _ = g.text(x2 + 1, y, i18n.tr("(mudo)"), .{ .fg = t.get(.tertiary_foreground) });
             }
             y += 1;
         }
     }
     y += 1;
     if (st.capturing) {
-        _ = g.text(inner.x + 1, y, "aperte a tecla do push-to-talk agora", .{ .fg = t.get(.warning), .max = inner.w - 2 });
+        _ = g.text(inner.x + 1, y, i18n.tr("aperte a tecla do push-to-talk agora"), .{ .fg = t.get(.warning), .max = inner.w - 2 });
         y += 1;
     }
     const acts: []const views.Act = if (st.capturing)
         &.{views.act_esc_cancel}
     else
-        &.{ views.act_nav, views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", "ajusta"), views.actKey(c.SDLK_RETURN, "Enter", "muda a tecla do push-to-talk"), views.act_esc_close };
+        &.{ views.act_nav, views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", i18n.tr("ajusta")), views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("muda a tecla do push-to-talk")), views.act_esc_close };
     const ar = views.actRows(inner.w - 2, acts);
     y += views.drawActs(app, .{ .x = inner.x + 1, .y = y, .w = inner.w - 2, .h = ar }, acts);
-    const where = if (app.voice != null) "vale na hora, também nesta call" else "fora de call: o medidor usa o microfone escolhido";
+    const where = if (app.voice != null) i18n.tr("vale na hora, também nesta call") else i18n.tr("fora de call: o medidor usa o microfone escolhido");
     _ = g.text(inner.x + 1, y, where, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = inner.w - 2 });
 }
 
 fn label(row: Row) []const u8 {
     return switch (row) {
-        .mic => "Microfone",
-        .out => "Saída",
-        .gain => "Ganho do mic",
-        .volume => "Volume geral",
-        .mode => "Modo do mic",
-        .ptt_key => "Tecla (falar)",
-        .join_muted => "Entrar mudo",
+        .mic => i18n.tr("Microfone"),
+        .out => i18n.tr("Saída"),
+        .gain => i18n.tr("Ganho do mic"),
+        .volume => i18n.tr("Volume geral"),
+        .mode => i18n.tr("Modo do mic"),
+        .ptt_key => i18n.tr("Tecla (falar)"),
+        .join_muted => i18n.tr("Entrar mudo"),
     };
 }
 
 fn devName(a: std.mem.Allocator, list: []const [:0]const u8, cur: ?[]const u8) []const u8 {
-    const n = cur orelse return "padrão do sistema";
+    const n = cur orelse return i18n.tr("padrão do sistema");
     for (list) |d| if (std.mem.eql(u8, d, n)) return width.sanitize(a, n) catch n;
-    return std.fmt.allocPrint(a, "{s} (desconectado)", .{width.sanitize(a, n) catch n}) catch n;
+    return i18n.allocPrint(a, "{s} (desconectado)", .{width.sanitize(a, n) catch n}) catch n;
 }
 
 fn value(app: *App, a: std.mem.Allocator, row: Row) []const u8 {
@@ -253,8 +254,8 @@ fn value(app: *App, a: std.mem.Allocator, row: Row) []const u8 {
         .mic => devName(a, st.mics, app.cfg.mic_device),
         .out => devName(a, st.outs, app.cfg.out_device),
         .gain, .volume => "",
-        .mode => if (app.pttMode()) "aperte para falar" else "sempre aberto (M muta)",
-        .ptt_key => if (st.capturing) "…" else std.fmt.allocPrint(a, "{s}  [Enter troca]", .{app.cfg.ptt_key}) catch app.cfg.ptt_key,
-        .join_muted => if (app.cfg.join_muted) "sim" else "não",
+        .mode => if (app.pttMode()) i18n.tr("aperte para falar") else i18n.tr("sempre aberto (M muta)"),
+        .ptt_key => if (st.capturing) "…" else i18n.allocPrint(a, "{s}  [Enter troca]", .{app.cfg.ptt_key}) catch app.cfg.ptt_key,
+        .join_muted => if (app.cfg.join_muted) i18n.tr("sim") else i18n.tr("não"),
     };
 }

@@ -7,6 +7,7 @@
 //! tamanho maior (tag `attachments_full`; os bytes vêm do cache em disco).
 //! Enquanto ele não chega, mostra a versão do chat ampliada.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const model = @import("../net/model.zig");
@@ -75,7 +76,7 @@ fn step(app: *App, d: i32) void {
     const cur: i32 = @intCast(current(app, list) orelse 0);
     const n: i32 = @intCast(list.len);
     const next = std.math.clamp(cur + d, 0, n - 1);
-    if (next == cur) return app.setNotice("{s}", .{if (d < 0) "primeira imagem carregada do canal" else "última imagem do canal"}, false);
+    if (next == cur) return app.setNotice("{s}", .{if (d < 0) i18n.tr("primeira imagem carregada do canal") else i18n.tr("última imagem do canal")}, false);
     const it = list[@intCast(next)];
     show(app, it.file);
     // acompanha no chat (ao fechar, a mensagem da imagem fica selecionada)
@@ -145,7 +146,7 @@ pub fn draw(app: *App) void {
     g.fill(area, t.get(.background).mix(Color.black, 160));
     const list = items(app);
     const i = current(app, list) orelse {
-        _ = g.text(area.x + 2, area.y + 1, "a imagem saiu da lista do canal · Esc fecha", .{ .fg = t.get(.tertiary_foreground) });
+        _ = g.text(area.x + 2, area.y + 1, i18n.tr("a imagem saiu da lista do canal · Esc fecha"), .{ .fg = t.get(.tertiary_foreground) });
         return;
     };
     const f = list[i].file;
@@ -166,7 +167,7 @@ pub fn draw(app: *App) void {
     }) catch "";
     _ = g.text(area.x + 1, area.y, head, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = area.w - 2 });
     const views = @import("views.zig");
-    const acts = [_]views.Act{ views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", "outras imagens do canal"), views.actKey(c.SDLK_RETURN, "o / Enter", "abre o original no navegador"), views.act_esc_close };
+    const acts = [_]views.Act{ views.actKey(c.SDLK_LEFT, "←", ""), views.actKey(c.SDLK_RIGHT, "→", i18n.tr("outras imagens do canal")), views.actKey(c.SDLK_RETURN, "o / Enter", i18n.tr("abre o original no navegador")), views.act_esc_close };
     const ar = views.actRows(area.w - 2, &acts);
     _ = views.drawActsBg(app, .{ .x = area.x + 1, .y = area.y + area.h - ar, .w = area.w - 2, .h = ar }, &acts, app.theme.get(.background));
 
@@ -179,7 +180,7 @@ pub fn draw(app: *App) void {
     const key: ?[]const u8 = switch (app.media.lookup(.attachments_full, f._id)) {
         .ready => |r| r.key,
         .failed => |why| {
-            _ = g.text(x, y, std.fmt.allocPrint(a, "imagem não exibida: {s} — o abre no navegador", .{why}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = box.w });
+            _ = g.text(x, y, i18n.allocPrint(a, "imagem não exibida: {s} — o abre no navegador", .{why}) catch "", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = box.w });
             return;
         },
         // enquanto a grande não chega: a do chat (se já estiver pronta)
@@ -189,7 +190,7 @@ pub fn draw(app: *App) void {
         },
     };
     const k = key orelse {
-        _ = g.text(x, y, "carregando imagem…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = box.w });
+        _ = g.text(x, y, i18n.tr("carregando imagem…"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = box.w });
         return;
     };
     var row: i32 = 0;

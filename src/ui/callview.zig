@@ -1,7 +1,8 @@
 //! Tela da call (área do chat de um canal de voz, Tab alterna) e o menu de
 //! um participante (botão direito / Enter): volume, silenciar só para mim,
-//! perfil, mensagem, mencionar, copiar ID — como o menu de usuário do for-web.
+//! perfil, mensagem, mencionar, copiar ID.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const perms = @import("../perms.zig");
 const sys = @import("../util/sys.zig");
 const moderation = @import("moderation.zig");
@@ -97,7 +98,7 @@ fn items(app: *App, uid: []const u8, buf: *[max_items]Item) []const Item {
     };
     buf[n] = .copy_id;
     n += 1;
-    // moderação: só o que o servidor vai aceitar (perms.zig, como o for-web)
+    // moderação: só o que o servidor vai aceitar (perms.zig)
     if (app.currentServer()) |sv| {
         const now = sys.nowMs();
         const me_id = app.store.self_id;
@@ -139,26 +140,26 @@ fn label(app: *App, it: Item, uid: []const u8) []const u8 {
     return switch (it) {
         .watch => blk: {
             const screen = app.userTrack(uid, true) != null;
-            break :blk if (app.isMaximized(uid, screen)) "Restaurar a grade" else if (screen) "Maximizar a transmissão" else "Maximizar a câmera";
+            break :blk if (app.isMaximized(uid, screen)) i18n.tr("Restaurar a grade") else if (screen) i18n.tr("Maximizar a transmissão") else i18n.tr("Maximizar a câmera");
         },
-        .volume => "Volume",
-        .silence => if (app.userVolume(uid) == 0) "Tirar o silêncio" else "Silenciar para mim",
-        .profile => "Ver perfil",
-        .message => "Mandar mensagem",
-        .mention => "Mencionar",
-        .search_msgs => "Mensagens no servidor",
-        .copy_id => "Copiar ID",
+        .volume => i18n.tr("Volume"),
+        .silence => if (app.userVolume(uid) == 0) i18n.tr("Tirar o silêncio") else i18n.tr("Silenciar para mim"),
+        .profile => i18n.tr("Ver perfil"),
+        .message => i18n.tr("Mandar mensagem"),
+        .mention => i18n.tr("Mencionar"),
+        .search_msgs => i18n.tr("Mensagens no servidor"),
+        .copy_id => i18n.tr("Copiar ID"),
         .friend => blk: {
             const r = if (app.store.users.get(uid)) |u| u.relationship orelse "None" else "None";
             const eq = std.mem.eql;
-            break :blk if (eq(u8, r, "Friend")) "Desfazer amizade" else if (eq(u8, r, "Incoming")) "Aceitar pedido de amizade" else if (eq(u8, r, "Outgoing")) "Cancelar pedido de amizade" else "Adicionar amigo";
+            break :blk if (eq(u8, r, "Friend")) i18n.tr("Desfazer amizade") else if (eq(u8, r, "Incoming")) i18n.tr("Aceitar pedido de amizade") else if (eq(u8, r, "Outgoing")) i18n.tr("Cancelar pedido de amizade") else i18n.tr("Adicionar amigo");
         },
-        .block => if (app.store.users.get(uid)) |u| (if (std.mem.eql(u8, u.relationship orelse "", "Blocked")) "Desbloquear" else "Bloquear") else "Bloquear",
-        .roles => "Cargos…",
-        .timeout => "Castigar…",
-        .untimeout => "Tirar o castigo",
-        .kick => "Expulsar…",
-        .ban => "Banir…",
+        .block => if (app.store.users.get(uid)) |u| (if (std.mem.eql(u8, u.relationship orelse "", "Blocked")) i18n.tr("Desbloquear") else i18n.tr("Bloquear")) else i18n.tr("Bloquear"),
+        .roles => i18n.tr("Cargos…"),
+        .timeout => i18n.tr("Castigar…"),
+        .untimeout => i18n.tr("Tirar o castigo"),
+        .kick => i18n.tr("Expulsar…"),
+        .ban => i18n.tr("Banir…"),
     };
 }
 
@@ -215,7 +216,7 @@ pub fn draw(app: *App) void {
         }
         app.addHit(.{ .x = inner.x, .y = ry, .w = inner.w, .h = 1 }, .{ .menu_item = @intCast(i) });
     }
-    const hint = if (its[m.sel] == .volume) "←→ volume · 0 silencia · Esc" else "↑↓ · Enter · Esc fecha";
+    const hint = if (its[m.sel] == .volume) i18n.tr("←→ volume · 0 silencia · Esc") else i18n.tr("↑↓ · Enter · Esc fecha");
     _ = g.text(inner.x, inner.y + inner.h - 1, hint, .{ .fg = t.get(.tertiary_foreground), .bg = bg, .max = inner.w });
 }
 
@@ -295,7 +296,7 @@ fn activate(app: *App, it: Item) void {
                 .request;
             var nb: [80]u8 = undefined;
             const name = std.fmt.bufPrint(&nb, "{s}#{s}", .{ u.username[0..@min(u.username.len, 64)], u.discriminator[0..@min(u.discriminator.len, 8)] }) catch return;
-            // o pedido vai por nome#1234 (como o for-web); o resto por id
+            // o pedido vai por nome#1234; o resto por id
             app.relate(op, if (op == .request) name else uid, name);
         },
         .copy_id => {
@@ -487,19 +488,19 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
 
     // ---- topo: estado da call
     const st_txt, const st_col = if (here and app.voice_connected)
-        .{ "● na chamada", t.get(.success) }
+        .{ i18n.tr("● na chamada"), t.get(.success) }
     else if (here)
-        .{ "… conectando à chamada", t.get(.warning) }
+        .{ i18n.tr("… conectando à chamada"), t.get(.warning) }
     else
-        .{ "chamada de voz — você não está nela", t.get(.tertiary_foreground) };
+        .{ i18n.tr("chamada de voz — você não está nela"), t.get(.tertiary_foreground) };
     var x = r.x;
     x += g.text(x, r.y, st_txt, .{ .fg = st_col, .style = .{ .bold = here } });
-    const cnt = std.fmt.allocPrint(a, " · {d} {s}", .{ parts.len, if (parts.len == 1) "pessoa" else "pessoas" }) catch "";
+    const cnt = std.fmt.allocPrint(a, " · {d} {s}", .{ parts.len, if (parts.len == 1) i18n.tr("pessoa") else i18n.tr("pessoas") }) catch "";
     x += g.text(x, r.y, cnt, .{ .fg = t.get(.tertiary_foreground), .max = r.x + r.w - x });
 
     // ---- foco: só o cartão, na área toda
     if (maxi != null and app.call_focus) {
-        const hint = " sair do foco · F ";
+        const hint = i18n.tr(" sair do foco · F ");
         const hw: i32 = @intCast(width.strWidth(hint));
         _ = g.text(r.x + r.w - hw, r.y, hint, .{ .fg = t.get(.accent), .bg = t.get(.block), .style = .{ .bold = true } });
         app.addHit(.{ .x = r.x + r.w - hw, .y = r.y, .w = hw, .h = 1 }, .{ .call_button = .focus });
@@ -512,7 +513,7 @@ pub fn drawStage(app: *App, r: Rect, ch: *const model.Channel) void {
     drawBar(app, .{ .x = r.x, .y = r.y + r.h - 1, .w = r.w, .h = 1 }, here);
     const area: Rect = .{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 3 };
     if (ts.len == 0) {
-        const msg = "ninguém na chamada — Alt+J para entrar";
+        const msg = i18n.tr("ninguém na chamada — Alt+J para entrar");
         _ = g.text(area.x + @divTrunc(area.w - @as(i32, @intCast(width.strWidth(msg))), 2), area.y + @divTrunc(area.h, 2), msg, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
         app.call_cols = 1;
         return;
@@ -604,14 +605,14 @@ fn personStatus(app: *App, p_id: []const u8, buf: *[64]u8) struct { []const u8, 
     const speaking = app.voice_speaking.contains(p_id);
     const vol = app.userVolume(p_id);
     if (me and app.inVoiceHere()) {
-        if (app.voice_deafened) return .{ "ensurdecido", t.get(.@"error") };
-        if (app.voice_muted) return .{ "mudo", t.get(.@"error") };
-        return .{ if (speaking) "falando" else "você", if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
+        if (app.voice_deafened) return .{ i18n.tr("ensurdecido"), t.get(.@"error") };
+        if (app.voice_muted) return .{ i18n.tr("mudo"), t.get(.@"error") };
+        return .{ if (speaking) i18n.tr("falando") else i18n.tr("você"), if (speaking) t.get(.success) else t.get(.tertiary_foreground) };
     }
-    if (vol == 0) return .{ "silenciado para você", t.get(.@"error") };
-    if (speaking) return .{ "falando", t.get(.success) };
-    if (vol != 100) return .{ std.fmt.bufPrint(buf, "volume {d}%", .{vol}) catch "", t.get(.tertiary_foreground) };
-    return .{ if (me) "você" else "", t.get(.tertiary_foreground) };
+    if (vol == 0) return .{ i18n.tr("silenciado para você"), t.get(.@"error") };
+    if (speaking) return .{ i18n.tr("falando"), t.get(.success) };
+    if (vol != 100) return .{ i18n.bufPrint(buf, "volume {d}%", .{vol}) catch "", t.get(.tertiary_foreground) };
+    return .{ if (me) i18n.tr("você") else "", t.get(.tertiary_foreground) };
 }
 
 fn centered(app: *App, r: Rect, y: i32, s: []const u8, fg: Color, bg: Color, italic: bool) void {
@@ -653,12 +654,12 @@ fn drawTile(app: *App, r: Rect, tl: Tile, index: usize, sid: ?[]const u8, chosen
         });
     } else if (has_track and body.h >= 1) {
         const msg, const bad = switch (v.state) {
-            .off => .{ "prévia desligada · P liga", false },
-            .need_join => .{ "entre na call para assistir · Alt+J", false },
-            .unsupported => .{ "codec que o toca ainda não mostra (só VP8)", true },
-            .limit => .{ "vídeos demais ao mesmo tempo — maximize este (M)", true },
-            .failed => .{ "o decodificador de vídeo caiu", true },
-            else => .{ if (body.h >= 2) "carregando o vídeo…" else "▶ vídeo", false },
+            .off => .{ i18n.tr("prévia desligada · P liga"), false },
+            .need_join => .{ i18n.tr("entre na call para assistir · Alt+J"), false },
+            .unsupported => .{ i18n.tr("codec que o toca ainda não mostra (só VP8)"), true },
+            .limit => .{ i18n.tr("vídeos demais ao mesmo tempo — maximize este (M)"), true },
+            .failed => .{ i18n.tr("o decodificador de vídeo caiu"), true },
+            else => .{ if (body.h >= 2) i18n.tr("carregando o vídeo…") else i18n.tr("▶ vídeo"), false },
         };
         g.fill(body, Color.black);
         centered(app, body, body.y + @divTrunc(body.h, 2), msg, if (bad) t.get(.@"error") else t.get(.tertiary_foreground), Color.black, true);
@@ -669,8 +670,8 @@ fn drawTile(app: *App, r: Rect, tl: Tile, index: usize, sid: ?[]const u8, chosen
     // ---- rodapé: quem é e o estado
     if (tl.screen) {
         const extra = if (v.state == .ready and inner.w >= 44) (std.fmt.allocPrint(a, " · {d}×{d} · {d} fps", .{ v.w, v.h, v.fps }) catch "") else "";
-        const who = if (isSelf(app, tl.uid)) "sua tela" else (std.fmt.allocPrint(a, "tela de {s}", .{name[0..@min(name.len, 64)]}) catch "tela");
-        const txt = std.fmt.allocPrint(a, "▣ {s}{s}{s}", .{ who, extra, if (maxed and app.call_focus) " · em foco" else if (maxed) " · maximizado" else "" }) catch "";
+        const who = if (isSelf(app, tl.uid)) i18n.tr("sua tela") else (i18n.allocPrint(a, "tela de {s}", .{name[0..@min(name.len, 64)]}) catch i18n.tr("tela"));
+        const txt = std.fmt.allocPrint(a, "▣ {s}{s}{s}", .{ who, extra, if (maxed and app.call_focus) i18n.tr(" · em foco") else if (maxed) i18n.tr(" · maximizado") else "" }) catch "";
         centered(app, inner, foot_y, txt, t.get(.accent), bg, false);
         return;
     }
@@ -729,32 +730,32 @@ fn drawBar(app: *App, r: Rect, here: bool) void {
     var n: usize = 0;
     if (selected(app)) |tl| {
         const maxed = app.isMaximized(tl.uid, tl.screen);
-        list[n] = .{ .b = .maximize, .txt = if (maxed) "Restaurar · M" else "Maximizar · M", .icon = if (maxed) "Restaurar" else "Maximizar", .fg = t.get(.accent), .on = maxed };
-        list[n + 1] = .{ .b = .focus, .txt = "Foco · F", .icon = "Foco", .fg = t.get(.accent), .extra = true };
+        list[n] = .{ .b = .maximize, .txt = if (maxed) i18n.tr("Restaurar · M") else i18n.tr("Maximizar · M"), .icon = if (maxed) i18n.tr("Restaurar") else i18n.tr("Maximizar"), .fg = t.get(.accent), .on = maxed };
+        list[n + 1] = .{ .b = .focus, .txt = i18n.tr("Foco · F"), .icon = i18n.tr("Foco"), .fg = t.get(.accent), .extra = true };
         n += 2;
     }
     if (here) {
-        list[n] = .{ .b = .mic, .txt = if (app.voice_muted) "× Desmutar · Ctrl+M" else "◉ Mutar · Ctrl+M", .icon = if (app.voice_muted) "× Mic" else "◉ Mic", .fg = if (app.voice_muted) t.get(.@"error") else t.get(.foreground), .on = app.voice_muted };
-        list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) "Ouvir · Alt+D" else "Ensurdecer · Alt+D", .icon = if (app.voice_deafened) "Ouvir" else "Surdo", .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
+        list[n] = .{ .b = .mic, .txt = if (app.voice_muted) i18n.tr("× Desmutar · Ctrl+M") else i18n.tr("◉ Mutar · Ctrl+M"), .icon = if (app.voice_muted) i18n.tr("× Mic") else i18n.tr("◉ Mic"), .fg = if (app.voice_muted) t.get(.@"error") else t.get(.foreground), .on = app.voice_muted };
+        list[n + 1] = .{ .b = .deafen, .txt = if (app.voice_deafened) i18n.tr("Ouvir · Alt+D") else i18n.tr("Ensurdecer · Alt+D"), .icon = if (app.voice_deafened) i18n.tr("Ouvir") else i18n.tr("Surdo"), .fg = if (app.voice_deafened) t.get(.@"error") else t.get(.foreground), .on = app.voice_deafened };
         const sharing = app.sharingScreen();
-        list[n + 2] = .{ .b = .share, .txt = if (sharing) "■ Parar tela · Alt+T" else if (app.screenOpening()) "Escolhendo…" else "▣ Transmitir tela · Alt+T", .icon = if (sharing) "■ Tela" else "▣ Tela", .fg = t.get(.accent), .on = sharing };
+        list[n + 2] = .{ .b = .share, .txt = if (sharing) i18n.tr("■ Parar tela · Alt+T") else if (app.screenOpening()) i18n.tr("Escolhendo…") else i18n.tr("▣ Transmitir tela · Alt+T"), .icon = if (sharing) i18n.tr("■ Tela") else i18n.tr("▣ Tela"), .fg = t.get(.accent), .on = sharing };
         const cam = app.cameraOn();
-        list[n + 3] = .{ .b = .camera, .txt = if (cam) "■ Câmera · Alt+C" else "◉ Câmera · Alt+C", .icon = if (cam) "■ Câm" else "Câm", .fg = t.get(.accent), .on = cam };
+        list[n + 3] = .{ .b = .camera, .txt = if (cam) i18n.tr("■ Câmera · Alt+C") else i18n.tr("◉ Câmera · Alt+C"), .icon = if (cam) i18n.tr("■ Câm") else i18n.tr("Câm"), .fg = t.get(.accent), .on = cam };
         n += 4;
         // transmitindo: liga/desliga a prévia (lembrada no config.json)
         if (sharing or cam) {
-            list[n] = .{ .b = .preview, .txt = if (app.cfg.screen_preview) "Prévia: ligada · P" else "Prévia: desligada · P", .icon = "Prévia", .fg = t.get(.secondary_foreground), .on = app.cfg.screen_preview };
+            list[n] = .{ .b = .preview, .txt = if (app.cfg.screen_preview) i18n.tr("Prévia: ligada · P") else i18n.tr("Prévia: desligada · P"), .icon = i18n.tr("Prévia"), .fg = t.get(.secondary_foreground), .on = app.cfg.screen_preview };
             n += 1;
         }
     }
-    list[n] = .{ .b = .audio, .txt = "Áudio · F3", .icon = "Áudio", .fg = t.get(.foreground), .extra = true };
+    list[n] = .{ .b = .audio, .txt = i18n.tr("Áudio · F3"), .icon = i18n.tr("Áudio"), .fg = t.get(.foreground), .extra = true };
     n += 1;
     list[n] = if (here)
-        .{ .b = .leave, .txt = "Sair · Alt+L", .icon = "Sair", .fg = t.get(.@"error") }
+        .{ .b = .leave, .txt = i18n.tr("Sair · Alt+L"), .icon = i18n.tr("Sair"), .fg = t.get(.@"error") }
     else
-        .{ .b = .join, .txt = "Entrar · Alt+J", .icon = "Entrar", .fg = t.get(.success) };
+        .{ .b = .join, .txt = i18n.tr("Entrar · Alt+J"), .icon = i18n.tr("Entrar"), .fg = t.get(.success) };
     n += 1;
-    list[n] = .{ .b = .chat, .txt = "Chat · Tab", .icon = "Chat", .fg = t.get(.secondary_foreground), .extra = true };
+    list[n] = .{ .b = .chat, .txt = i18n.tr("Chat · Tab"), .icon = i18n.tr("Chat"), .fg = t.get(.secondary_foreground), .extra = true };
     n += 1;
     // o maior nível em que todos cabem: 0 completo, 1 sem atalho, 2 palavra
     // curta, 3 palavra curta sem os botões `extra` (Chat/Áudio/Tela cheia)

@@ -55,7 +55,7 @@ pub const Color = struct {
         return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
     }
 
-    /// Mesmo critério do Revite (`getContrastingColour`): preto ou branco.
+    /// Cor de texto legível sobre esta: preto ou branco.
     pub fn contrasting(c: Color) Color {
         return if (c.luminance() > 0.4) black else white;
     }

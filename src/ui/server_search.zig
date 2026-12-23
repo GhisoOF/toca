@@ -9,6 +9,7 @@
 //! mensagem continua funcionando no meio da busca. Limites: `max_pages` por
 //! canal e `max_results` no total (a tela diz até onde olhou).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const ev = @import("../events.zig");
@@ -76,7 +77,7 @@ pub fn free(app: *App) void {
 pub fn command(app: *App, arg: []const u8) void {
     const sv = app.currentServer() orelse return app.setNotice("abra um servidor primeiro", .{}, true);
     const t = std.mem.trim(u8, arg, " ");
-    if (t.len == 0) return app.openPrompt(.server_search, "Mensagens de quem? (@membro [texto])", "@");
+    if (t.len == 0) return app.openPrompt(.server_search, i18n.tr("Mensagens de quem? (@membro [texto])"), "@");
     var who = t;
     var rest: []const u8 = "";
     if (std.mem.startsWith(u8, t, "<@")) {
@@ -283,21 +284,21 @@ pub fn draw(app: *App) void {
     const who = app.store.displayName(st.author(), sid);
     const srv = if (app.store.server(sid)) |sv| sv.name else "?";
     const title = if (st.query_len > 0)
-        std.fmt.allocPrint(a, "mensagens de {s} com \"{s}\" em {s}", .{ who, st.query(), srv }) catch "busca"
+        i18n.allocPrint(a, "mensagens de {s} com \"{s}\" em {s}", .{ who, st.query(), srv }) catch i18n.tr("busca")
     else
-        std.fmt.allocPrint(a, "mensagens de {s} em {s}", .{ who, srv }) catch "busca";
+        i18n.allocPrint(a, "mensagens de {s} em {s}", .{ who, srv }) catch i18n.tr("busca");
     const inner = views.overlayBox(app, 100, h, title);
 
     // progresso
     const total = st.channels.items.len;
     const status = if (st.running) blk: {
         const cname = if (st.ci < total) (if (app.store.channels.get(st.channels.items[st.ci])) |cc| app.store.channelName(cc) else "?") else "";
-        break :blk std.fmt.allocPrint(a, "procurando em #{s} ({d}/{d} canais, {d} mensagens olhadas)…", .{ cname, st.ci + 1, total, st.scanned }) catch "";
-    } else std.fmt.allocPrint(a, "{d} canais, {d} mensagens olhadas{s}{s}", .{
+        break :blk i18n.allocPrint(a, "procurando em #{s} ({d}/{d} canais, {d} mensagens olhadas)…", .{ cname, st.ci + 1, total, st.scanned }) catch "";
+    } else i18n.allocPrint(a, "{d} canais, {d} mensagens olhadas{s}{s}", .{
         total,
         st.scanned,
-        if (st.truncated) (if (st.query_len > 0) " · até 300 mais recentes por canal" else " · até as 1000 mais recentes de cada canal") else "",
-        if (st.skipped > 0) " · canais sem acesso pulados" else "",
+        if (st.truncated) (if (st.query_len > 0) i18n.tr(" · até 300 mais recentes por canal") else i18n.tr(" · até as 1000 mais recentes de cada canal")) else "",
+        if (st.skipped > 0) i18n.tr(" · canais sem acesso pulados") else "",
     }) catch "";
     _ = g.text(inner.x + 1, inner.y, status, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = st.running }, .max = inner.w - 2 });
 
@@ -305,7 +306,7 @@ pub fn draw(app: *App) void {
     const top = inner.y + 2;
     const avail = inner.y + inner.h - 1 - top;
     if (list.len == 0) {
-        _ = g.text(inner.x + 1, top, if (st.running) "nada ainda…" else "nenhuma mensagem encontrada", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
+        _ = g.text(inner.x + 1, top, if (st.running) i18n.tr("nada ainda…") else i18n.tr("nenhuma mensagem encontrada"), .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
     } else {
         const per: usize = 3;
         const rows: usize = @intCast(@max(1, @divTrunc(avail, @as(i32, per))));
@@ -328,11 +329,11 @@ pub fn draw(app: *App) void {
             x += views.drawPainted(g, x, y, name, p, .{ .fg = t.get(.foreground), .style = .{ .bold = true }, .max = 28 });
             const lt = sys.localTime(model.ulidTimestamp(m._id) orelse 0);
             _ = g.text(x + 2, y, std.fmt.allocPrint(a, "{d:0>2}/{d:0>2}/{d} {d:0>2}:{d:0>2}", .{ lt.day, lt.mon, lt.year, lt.hour, lt.min }) catch "", .{ .fg = t.tuiColor(.timestamp) });
-            const body = if (m.content) |ct| views.plainInline(app, a, ct, sid) else if (m.attachments) |at| (std.fmt.allocPrint(a, "[{d} anexo(s)]", .{at.len}) catch "") else "";
+            const body = if (m.content) |ct| views.plainInline(app, a, ct, sid) else if (m.attachments) |at| (i18n.allocPrint(a, "[{d} anexo(s)]", .{at.len}) catch "") else "";
             _ = g.text(inner.x + 2, y + 1, body, .{ .fg = if (is_sel) t.get(.foreground) else t.get(.secondary_foreground), .max = inner.w - 3 });
             app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 2 }, .{ .list_item = i });
             y += @intCast(per);
         }
     }
-    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ .{ .k = std.fmt.allocPrint(a, "{d}", .{list.len}) catch "", .label = "resultado(s)" }, views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", "vai até a mensagem"), views.act_esc_close });
+    _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - 1, .w = inner.w - 2, .h = 1 }, &.{ .{ .k = std.fmt.allocPrint(a, "{d}", .{list.len}) catch "", .label = i18n.tr("resultado(s)") }, views.act_nav, views.actKey(c.SDLK_RETURN, "Enter", i18n.tr("vai até a mensagem")), views.act_esc_close });
 }

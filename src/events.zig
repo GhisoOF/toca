@@ -106,8 +106,8 @@ pub const Kind = union(enum) {
     profile: struct { user: []const u8, bio: ?[]const u8 },
     /// `GET /sync/unreads` (o Ready não traz isso por padrão)
     unreads: []const model.ChannelUnread,
-    /// chave `notifications` das configurações sincronizadas (JSON em texto,
-    /// formato do for-web): `/sync/settings/fetch` ou `UserSettingsUpdate`
+    /// chave `notifications` das configurações sincronizadas (JSON em
+    /// texto): `/sync/settings/fetch` ou `UserSettingsUpdate`
     notif_settings: []const u8,
     /// configurações sincronizadas que chegaram (`UserSettingsUpdate` ou a
     /// busca depois do Ready): JSON em texto de cada chave que veio

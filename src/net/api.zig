@@ -1,5 +1,6 @@
 //! Cliente REST do Stoat (bloqueante — usado só pela thread de trabalho).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const Io = std.Io;
 const http = std.http;
 const model = @import("model.zig");
@@ -342,8 +343,7 @@ pub const Client = struct {
         return self.json(void, arena, .PUT, try self.url(&b, "/channels/{s}/ack/{s}", .{ channel, id }), null);
     }
 
-    /// Lista de membros com os offline (o for-web também pede tudo em
-    /// servidores de até ~1000 pessoas). Num servidor enorme a resposta passa
+    /// Lista de membros com os offline. Num servidor enorme a resposta passa
     /// do limite: aí cai para só os online.
     /// `online_only`: servidor grande (a lista com offline passa de MBs e o
     /// backend demora segundos para montar).
@@ -368,7 +368,7 @@ pub const Client = struct {
     }
 
     /// Uma chave das configurações sincronizadas (`/sync/settings/fetch`).
-    /// Devolve o texto guardado (JSON do for-web) ou null se não existe.
+    /// Devolve o texto guardado (JSON) ou null se não existe.
     pub fn fetchSetting(self: *Client, arena: std.mem.Allocator, key: []const u8) !?[]const u8 {
         var b: [1024]u8 = undefined;
         const body = try std.json.Stringify.valueAlloc(arena, .{ .keys = &[_][]const u8{key} }, .{});
@@ -420,8 +420,8 @@ pub const Client = struct {
         return self.json(void, arena, .POST, try self.url(&b, "/sync/settings/set?timestamp={d}", .{timestamp_ms}), body);
     }
 
-    /// Último lido e menções pendentes de cada canal (o for-web chama isto
-    /// logo depois do Ready: `ChannelUnreadCollection.sync`).
+    /// Último lido e menções pendentes de cada canal (pedido logo depois do
+    /// Ready).
     pub fn syncUnreads(self: *Client, arena: std.mem.Allocator) ![]const model.ChannelUnread {
         var b: [1024]u8 = undefined;
         return self.json([]const model.ChannelUnread, arena, .GET, try self.url(&b, "/sync/unreads", .{}), null);
@@ -461,7 +461,6 @@ pub const Client = struct {
     }
 
     // ------------------------------------------------------------ moderação e servidor
-    // (rotas em stoatchat crates/delta/src/routes/servers e invites)
 
     /// Expulsar: DELETE /servers/{s}/members/{u}
     pub fn kickMember(self: *Client, arena: std.mem.Allocator, server: []const u8, user: []const u8) !void {
@@ -722,12 +721,12 @@ test "percent encode" {
 /// Erros conhecidos do `join_call` do Stoat em texto legível.
 pub fn voiceErrorText(api_type: []const u8) ?[]const u8 {
     const map = [_]struct { []const u8, []const u8 }{
-        .{ "LiveKitUnavailable", "servidor de voz indisponível nesta instância" },
-        .{ "NotAVoiceChannel", "este canal não é de voz" },
-        .{ "AlreadyConnected", "você já está nesta chamada em outro dispositivo" },
-        .{ "UnknownNode", "nó de voz desconhecido" },
-        .{ "MissingPermission", "sem permissão para entrar neste canal de voz" },
-        .{ "NotFound", "canal de voz não encontrado" },
+        .{ "LiveKitUnavailable", i18n.tr("servidor de voz indisponível nesta instância") },
+        .{ "NotAVoiceChannel", i18n.tr("este canal não é de voz") },
+        .{ "AlreadyConnected", i18n.tr("você já está nesta chamada em outro dispositivo") },
+        .{ "UnknownNode", i18n.tr("nó de voz desconhecido") },
+        .{ "MissingPermission", i18n.tr("sem permissão para entrar neste canal de voz") },
+        .{ "NotFound", i18n.tr("canal de voz não encontrado") },
     };
     for (map) |m| if (std.mem.startsWith(u8, api_type, m[0])) return m[1];
     return null;

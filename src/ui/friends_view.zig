@@ -1,8 +1,9 @@
-//! Amigos (Friends.tsx do for-web): abas Amigos, Pedidos e Bloqueados.
+//! Amigos: abas Amigos, Pedidos e Bloqueados.
 //! Enter abre a DM (ou aceita o pedido), `x` desfaz/recusa/cancela/desbloqueia,
 //! `b` bloqueia, `n` manda pedido por nome#1234, Espaço marca amigos e `g`
 //! cria um grupo com os marcados. O estado chega pelo Bonfire (UserRelationship).
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const c = @import("c");
 const App = @import("../app.zig").App;
 const model = @import("../net/model.zig");
@@ -139,10 +140,10 @@ pub fn onText(app: *App, txt: []const u8) void {
     if (txt.len != 1) return;
     const st = &app.friends;
     switch (txt[0]) {
-        'n', '+' => app.openPrompt(.add_friend, "Pedido de amizade (nome#1234)", ""),
+        'n', '+' => app.openPrompt(.add_friend, i18n.tr("Pedido de amizade (nome#1234)"), ""),
         'g' => {
             if (st.marked_n == 0) return app.setNotice("marque amigos com Espaço antes de criar o grupo", .{}, true);
-            app.openPrompt(.group_name, "Nome do grupo", "");
+            app.openPrompt(.group_name, i18n.tr("Nome do grupo"), "");
         },
         ' ' => if (selected(app)) |u| {
             if (!std.mem.eql(u8, rel(u), "Friend")) return;
@@ -188,15 +189,15 @@ pub fn draw(app: *App) void {
     const st = &app.friends;
     g.cursor = null;
     const b = g.bounds();
-    const inner = views.overlayBox(app, 80, @max(10, @min(b.h - 6, 30)), "amigos");
+    const inner = views.overlayBox(app, 80, @max(10, @min(b.h - 6, 30)), i18n.tr("amigos"));
     const n = counts(app);
     // abas
     var x = inner.x + 1;
     for (std.enums.values(Tab), 0..) |tab, i| {
         const name = switch (tab) {
-            .friends => "Amigos",
-            .pending => "Pedidos",
-            .blocked => "Bloqueados",
+            .friends => i18n.tr("Amigos"),
+            .pending => i18n.tr("Pedidos"),
+            .blocked => i18n.tr("Bloqueados"),
         };
         const lbl = std.fmt.allocPrint(a, " {s} ({d}) ", .{ name, n[i] }) catch name;
         const on = tab == st.tab;
@@ -209,9 +210,9 @@ pub fn draw(app: *App) void {
     const max_rows: usize = @intCast(@max(1, inner.h - 4));
     const first = if (st.sel >= max_rows) st.sel + 1 - max_rows else 0;
     if (l.len == 0) _ = g.text(inner.x + 2, y, switch (st.tab) {
-        .friends => "nenhum amigo ainda — n manda um pedido (nome#1234)",
-        .pending => "nenhum pedido",
-        .blocked => "ninguém bloqueado",
+        .friends => i18n.tr("nenhum amigo ainda — n manda um pedido (nome#1234)"),
+        .pending => i18n.tr("nenhum pedido"),
+        .blocked => i18n.tr("ninguém bloqueado"),
     }, .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true } });
     for (l[first..@min(l.len, first + max_rows)], first..) |u, i| {
         const sel = i == st.sel;
@@ -227,18 +228,18 @@ pub fn draw(app: *App) void {
         cx += g.text(cx, y, u.name(), .{ .fg = t.get(.foreground), .style = .{ .bold = sel }, .max = 28 });
         cx += g.text(cx + 1, y, std.fmt.allocPrint(a, "{s}#{s}", .{ u.username, u.discriminator }) catch "", .{ .fg = t.get(.tertiary_foreground), .max = 30 }) + 1;
         const r = rel(u);
-        const tag: []const u8 = if (std.mem.eql(u8, r, "Incoming")) "quer ser seu amigo · Enter aceita · x recusa" else if (std.mem.eql(u8, r, "Outgoing")) "pedido enviado · x cancela" else "";
+        const tag: []const u8 = if (std.mem.eql(u8, r, "Incoming")) i18n.tr("quer ser seu amigo · Enter aceita · x recusa") else if (std.mem.eql(u8, r, "Outgoing")) i18n.tr("pedido enviado · x cancela") else "";
         if (tag.len > 0) _ = g.textRight(inner.x + inner.w - 1, y, tag, .{ .fg = t.get(.warning) });
         app.addHit(.{ .x = inner.x, .y = y, .w = inner.w, .h = 1 }, .{ .list_item = i });
         y += 1;
     }
     const K = views.actKey;
     const C = views.actCh;
-    const tabs = [_]views.Act{ K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", "abas") };
+    const tabs = [_]views.Act{ K(c.SDLK_LEFT, "←", ""), K(c.SDLK_RIGHT, "→", i18n.tr("abas")) };
     const acts: []const views.Act = switch (st.tab) {
-        .friends => &(tabs ++ [_]views.Act{ K(c.SDLK_RETURN, "Enter", "DM"), views.Act{ .k = "Espaço", .label = "marca", .press = .{ .char = ' ' } }, C('g', "grupo com os marcados"), C('x', "desfaz a amizade"), C('b', "bloqueia"), C('n', "novo pedido"), views.act_esc_close }),
-        .pending => &(tabs ++ [_]views.Act{ K(c.SDLK_RETURN, "Enter", "aceita"), C('x', "recusa/cancela"), C('b', "bloqueia"), C('n', "novo pedido"), views.act_esc_close }),
-        .blocked => &(tabs ++ [_]views.Act{ C('x', "desbloqueia"), C('n', "novo pedido"), views.act_esc_close }),
+        .friends => &(tabs ++ [_]views.Act{ K(c.SDLK_RETURN, "Enter", "DM"), views.Act{ .k = i18n.tr("Espaço"), .label = i18n.tr("marca"), .press = .{ .char = ' ' } }, C('g', i18n.tr("grupo com os marcados")), C('x', i18n.tr("desfaz a amizade")), C('b', i18n.tr("bloqueia")), C('n', i18n.tr("novo pedido")), views.act_esc_close }),
+        .pending => &(tabs ++ [_]views.Act{ K(c.SDLK_RETURN, "Enter", i18n.tr("aceita")), C('x', i18n.tr("recusa/cancela")), C('b', i18n.tr("bloqueia")), C('n', i18n.tr("novo pedido")), views.act_esc_close }),
+        .blocked => &(tabs ++ [_]views.Act{ C('x', i18n.tr("desbloqueia")), C('n', i18n.tr("novo pedido")), views.act_esc_close }),
     };
     const ar = views.actRows(inner.w - 2, acts);
     _ = views.drawActs(app, .{ .x = inner.x + 1, .y = inner.y + inner.h - ar, .w = inner.w - 2, .h = ar }, acts);
