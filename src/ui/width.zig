@@ -1,10 +1,42 @@
 //! Largura de caracteres na grade (estilo wcwidth) e higienização de texto.
 const std = @import("std");
 
+/// Símbolo pedido em versão emoji (seguido de U+FE0F, como em ❤️ e ✌️): o
+/// `Iter` devolve os dois juntos como um código só, acima do último do Unicode
+/// (0x10FFFF), para a grade reservar 2 células e a fonte usar a colorida.
+const emoji_variant: u21 = 0x110000;
+
+pub fn isEmojiVariant(cp: u21) bool {
+    return cp >= emoji_variant;
+}
+
+/// Codepoint de verdade (desfaz a marca de versão emoji).
+pub fn baseCp(cp: u21) u21 {
+    return if (cp >= emoji_variant) cp - emoji_variant else cp;
+}
+
+/// UTF-8 de um código do `Iter` (a versão emoji volta com o U+FE0F).
+pub fn encode(cp: u21, buf: *[8]u8) ![]const u8 {
+    const n = try std.unicode.utf8Encode(baseCp(cp), buf[0..4]);
+    if (!isEmojiVariant(cp)) return buf[0..n];
+    @memcpy(buf[n..][0..vs16.len], vs16);
+    return buf[0 .. n + vs16.len];
+}
+
+/// U+FE0F (seletor de variação 16) em UTF-8.
+pub const vs16 = "\u{FE0F}";
+
+/// Símbolos que viram emoji com U+FE0F (os que já são largos não precisam;
+/// dígitos, # e * ficam de fora: 1️⃣ é uma ligadura que a grade não desenha).
+fn takesVariant(cp: u21) bool {
+    return (in(cp, 0x203C, 0x3299) or in(cp, 0x1F000, 0x1FAFF)) and !isDangerous(cp) and width(cp) == 1;
+}
+
 /// 0 = não ocupa célula (combinantes, seletores de variação, ZWJ)
 /// 1 = normal, 2 = largo (CJK, emoji).
 pub fn width(cp: u21) u2 {
     if (cp < 0x300) return 1;
+    if (isEmojiVariant(cp)) return 2;
     if (isZero(cp)) return 0;
     if (isWide(cp)) return 2;
     return 1;
@@ -79,6 +111,10 @@ pub const Iter = struct {
             return 0xFFFD;
         };
         self.i += n;
+        if (std.mem.startsWith(u8, self.s[self.i..], vs16) and takesVariant(cp)) {
+            self.i += vs16.len;
+            return emoji_variant + cp;
+        }
         return cp;
     }
 };
@@ -90,10 +126,10 @@ pub fn sanitizeMax(a: std.mem.Allocator, s: []const u8, max: usize) ![]const u8 
     var it: Iter = .{ .s = s };
     while (it.next()) |cp| {
         const ch: u21 = if (isDangerous(cp) or cp < 0x20) '?' else cp;
-        var tmp: [4]u8 = undefined;
-        const l = std.unicode.utf8Encode(ch, &tmp) catch continue;
-        if (out.items.len + l > max) break;
-        try out.appendSlice(a, tmp[0..l]);
+        var tmp: [8]u8 = undefined;
+        const u = encode(ch, &tmp) catch continue;
+        if (out.items.len + u.len > max) break;
+        try out.appendSlice(a, u);
     }
     return out.items;
 }
@@ -136,4 +172,26 @@ test "larguras" {
     try std.testing.expect(isDangerous(0x202E));
     try std.testing.expect(isDangerous(0x1B));
     try std.testing.expectEqual(@as(usize, 5), strWidth("ab中\u{202e}c"));
+}
+
+test "versão emoji (U+FE0F)" {
+    const t = std.testing;
+    try t.expectEqual(@as(usize, 1), strWidth("❤"));
+    try t.expectEqual(@as(usize, 2), strWidth("❤️"));
+    try t.expectEqual(@as(usize, 2), strWidth("✅")); // já é largo sem o seletor
+    try t.expectEqual(@as(usize, 1), strWidth("1️⃣"));
+    var it: Iter = .{ .s = "❤️a" };
+    const cp = it.next().?;
+    try t.expect(isEmojiVariant(cp));
+    try t.expectEqual(@as(u21, 0x2764), baseCp(cp));
+    try t.expectEqual(@as(?u21, 'a'), it.next());
+    var b: [8]u8 = undefined;
+    try t.expectEqualStrings("❤️", try encode(cp, &b));
+    try t.expectEqualStrings("ç", try encode('ç', &b));
+    // o seletor não esconde um caractere perigoso
+    var bad: Iter = .{ .s = "\u{2066}\u{FE0F}" };
+    try t.expect(isDangerous(bad.next().?));
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings("a❤️", try sanitize(arena.allocator(), "a❤️"));
 }

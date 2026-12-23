@@ -232,6 +232,7 @@ pub const WireMessage = struct {
     mentions: ?[]const []const u8 = null,
     replies: ?[]const []const u8 = null,
     reactions: ?std.json.ArrayHashMap([]const []const u8) = null,
+    interactions: ?Interactions = null,
     masquerade: ?Masquerade = null,
     webhook: ?Webhook = null,
     pinned: ?bool = null,
@@ -242,6 +243,13 @@ pub const WireMessage = struct {
 pub const Reaction = struct {
     emoji: []const u8,
     users: []const []const u8,
+};
+
+/// Reações que o autor (em geral um bot) deixou prontas na mensagem: aparecem
+/// mesmo com zero. `restrict_reactions`: só elas valem.
+pub const Interactions = struct {
+    reactions: ?[]const []const u8 = null,
+    restrict_reactions: bool = false,
 };
 
 /// Mensagem guardada no store (sem mapas — fácil de copiar/liberar).
@@ -257,6 +265,7 @@ pub const Message = struct {
     mentions: ?[]const []const u8 = null,
     replies: ?[]const []const u8 = null,
     reactions: []const Reaction = &.{},
+    interactions: ?Interactions = null,
     masquerade: ?Masquerade = null,
     webhook: ?Webhook = null,
     pinned: bool = false,
@@ -288,6 +297,7 @@ pub fn flattenMessage(arena: std.mem.Allocator, w: WireMessage) !Message {
         .mentions = w.mentions,
         .replies = w.replies,
         .reactions = reactions,
+        .interactions = w.interactions,
         .masquerade = w.masquerade,
         .webhook = w.webhook,
         .pinned = w.pinned orelse false,
@@ -382,7 +392,12 @@ pub const ChannelVoiceState = struct {
 pub const Emoji = struct {
     _id: []const u8,
     name: []const u8 = "",
+    parent: ?EmojiParent = null,
 };
+
+/// Dono do emoji: {"type":"Server","id":…} ou {"type":"Detached"} (apagado,
+/// mas ainda aparece nas mensagens antigas).
+pub const EmojiParent = struct { type: []const u8 = "", id: []const u8 = "" };
 
 pub const Ready = struct {
     users: []const User = &.{},
@@ -512,8 +527,8 @@ test "ulid" {
 test "parse mensagem com reações e campos novos" {
     const gpa = std.testing.allocator;
     const js =
-        \\{"_id":"01H","channel":"c","author":"u","content":"oi","reactions":{"👍":["a","b"]},
-        \\ "campo_novo_da_api":123,"interactions":{}}
+        \\{"_id":"01H","channel":"c","author":"u","content":"oi","reactions":{"👍":["a","b"]},"interactions":{"reactions":["👍","👎"],"restrict_reactions":true},
+        \\ "campo_novo_da_api":123}
     ;
     const p = try std.json.parseFromSlice(WireMessage, gpa, js, .{ .ignore_unknown_fields = true });
     defer p.deinit();
@@ -521,4 +536,6 @@ test "parse mensagem com reações e campos novos" {
     defer arena.deinit();
     const m = try flattenMessage(arena.allocator(), p.value);
     try std.testing.expectEqual(@as(usize, 2), m.reactions[0].users.len);
+    try std.testing.expect(m.interactions.?.restrict_reactions);
+    try std.testing.expectEqualStrings("👎", m.interactions.?.reactions.?[1]);
 }

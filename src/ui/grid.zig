@@ -303,9 +303,9 @@ pub fn wrap(a: std.mem.Allocator, s: []const u8, w: usize) ![]const []const u8 {
     var col: usize = 0;
     var last_space: ?usize = null;
     while (i < s.len) {
-        const n = std.unicode.utf8ByteSequenceLength(s[i]) catch 1;
-        const end = @min(i + n, s.len);
-        const cp = std.unicode.utf8Decode(s[i..end]) catch 0xFFFD;
+        var it: width.Iter = .{ .s = s, .i = i };
+        const cp = it.next() orelse break;
+        const end = it.i;
         if (cp == '\n') {
             try lines.append(a, s[start..i]);
             i = end;
@@ -350,6 +350,10 @@ test "wrap" {
     try std.testing.expectEqualStrings("fim", l[2]);
     const l2 = try wrap(arena.allocator(), "abcdefghij", 4);
     try std.testing.expectEqual(@as(usize, 3), l2.len);
+    // ❤️ ocupa 2 células e não é partido no meio
+    const l3 = try wrap(arena.allocator(), "abc❤️", 4);
+    try std.testing.expectEqual(@as(usize, 2), l3.len);
+    try std.testing.expectEqualStrings("❤️", l3[1]);
 }
 
 test "grid text descarta bidi e respeita largura" {

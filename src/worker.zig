@@ -750,7 +750,9 @@ pub const Worker = struct {
                 return;
             },
             .react => |x| {
-                try api.react(a, x.channel, x.id, x.emoji, x.add);
+                api.react(a, x.channel, x.id, x.emoji, x.add) catch |err| {
+                    if (reactError(err)) |why| self.notice(why, "", true) else self.notice("reação", if (err == error.HttpError) api_mod.Client.lastError() else @errorName(err), true);
+                };
                 return;
             },
             .fetch_notif => {
@@ -1090,6 +1092,19 @@ const UploadProgress = struct {
         self.worker.sink.post(e);
     }
 };
+
+/// Recusas de reação (message_react.rs do backend). Curtas: dividem a barra de
+/// status com os atalhos. null = outro erro.
+fn reactError(err: anyerror) ?[]const u8 {
+    const t = api_mod.Client.lastError();
+    const eq = std.mem.eql;
+    if (err == error.RateLimited) return "muitas reações; espere um pouco";
+    if (err != error.HttpError) return null; // rede: não há resposta do servidor
+    if (eq(u8, t, "MissingPermission")) return "sem permissão para essa reação aqui";
+    if (eq(u8, t, "InvalidOperation")) return "o servidor não aceita essa reação";
+    if (eq(u8, t, "NotFound")) return "a mensagem ou o emoji não existe mais";
+    return null;
+}
 
 fn failText(a: std.mem.Allocator, err: anyerror) ![]const u8 {
     const detail = api_mod.Client.lastError();

@@ -3,6 +3,7 @@
 //! CJK, símbolos) e negrito/itálico sintéticos quando a família não tem.
 const std = @import("std");
 const c = @import("c");
+const width = @import("width.zig");
 
 pub const Error = error{ FreeTypeInit, FontNotFound, FontLoad, Atlas } || std.mem.Allocator.Error;
 
@@ -220,8 +221,7 @@ pub const Font = struct {
     }
 
     fn isEmoji(cp: u21) bool {
-        const w = @import("width.zig").width(cp);
-        return w == 2 and (cp >= 0x1F000 or (cp >= 0x2300 and cp < 0x2C00));
+        return width.width(cp) == 2 and (cp >= 0x1F000 or (cp >= 0x2300 and cp < 0x2C00));
     }
 
     fn emojiFace(self: *Font) ?Face {
@@ -237,9 +237,10 @@ pub const Font = struct {
         return self.emoji;
     }
 
-    fn faceFor(self: *Font, cp: u21, style: u2) ?Face {
+    /// `want_emoji`: símbolo pedido em versão emoji (❤️), que é texto por padrão.
+    fn faceFor(self: *Font, cp: u21, style: u2, want_emoji: bool) ?Face {
         // emoji: prefere a fonte colorida mesmo que a principal tenha um glifo P&B
-        if (isEmoji(cp)) if (self.emojiFace()) |ef| if (c.FT_Get_Char_Index(ef.face, cp) != 0) return ef;
+        if (isEmoji(cp) or want_emoji) if (self.emojiFace()) |ef| if (c.FT_Get_Char_Index(ef.face, cp) != 0) return ef;
         const m = self.main[style];
         if (c.FT_Get_Char_Index(m.face, cp) != 0) return m;
         if (style != 0 and c.FT_Get_Char_Index(self.main[0].face, cp) != 0) {
@@ -305,9 +306,10 @@ pub const Font = struct {
         return g;
     }
 
-    fn render(self: *Font, cp: u21, style: u2, wide: bool) !Glyph {
+    fn render(self: *Font, cell_cp: u21, style: u2, wide: bool) !Glyph {
+        const cp = width.baseCp(cell_cp);
         const empty: Glyph = .{ .page = 0, .x = 0, .y = 0, .w = 0, .h = 0, .ox = 0, .oy = 0, .dw = 0, .dh = 0, .color = false, .empty = true };
-        const f = self.faceFor(cp, style) orelse self.faceFor(0xFFFD, 0) orelse return empty;
+        const f = self.faceFor(cp, style, width.isEmojiVariant(cell_cp)) orelse self.faceFor(0xFFFD, 0, false) orelse return empty;
         const idx = c.FT_Get_Char_Index(f.face, cp);
         var flags: i32 = c.FT_LOAD_DEFAULT | c.FT_LOAD_TARGET_LIGHT;
         if (f.color) flags |= c.FT_LOAD_COLOR;
@@ -322,8 +324,7 @@ pub const Font = struct {
         const bh: u32 = bm.rows;
         if (bw == 0 or bh == 0) return empty;
         const is_color = bm.pixel_mode == c.FT_PIXEL_MODE_BGRA;
-        const spot = try self.reserve(bw, bh);
-        const pix = try self.gpa.alloc(u32, bw * bh);
+        var pix = try self.gpa.alloc(u32, bw * bh);
         defer self.gpa.free(pix);
         const pitch: i32 = bm.pitch;
         var y: u32 = 0;
@@ -359,9 +360,6 @@ pub const Font = struct {
                 pix[y * bw + x] = px;
             }
         }
-        const rect: c.SDL_Rect = .{ .x = @intCast(spot.x), .y = @intCast(spot.y), .w = @intCast(bw), .h = @intCast(bh) };
-        _ = c.SDL_UpdateTexture(self.pages.items[spot.page], &rect, pix.ptr, @intCast(bw * 4));
-
         var dw: i32 = @intCast(bw);
         var dh: i32 = @intCast(bh);
         var ox: i32 = slot.*.bitmap_left;
@@ -379,12 +377,28 @@ pub const Font = struct {
             ox = @divTrunc(max_w - dw, 2);
             oy = @divTrunc(max_h - dh, 2);
         }
+        // Emoji vem num tamanho só (136×128 na Noto): vai para o atlas já no
+        // tamanho da tela. Inteiros cabiam uns 780 nas 16 páginas (~64 MB); o
+        // seletor mostra mais de mil e, com o atlas cheio, nem letra nova saía.
+        var aw = bw;
+        var ah = bh;
+        if (dw > 0 and dh > 0 and dw < bw and dh < bh) {
+            aw = @intCast(dw);
+            ah = @intCast(dh);
+            const small = try self.gpa.alloc(u32, aw * ah);
+            shrink(pix, bw, bh, small, aw, ah);
+            self.gpa.free(pix);
+            pix = small;
+        }
+        const spot = try self.reserve(aw, ah);
+        const rect: c.SDL_Rect = .{ .x = @intCast(spot.x), .y = @intCast(spot.y), .w = @intCast(aw), .h = @intCast(ah) };
+        _ = c.SDL_UpdateTexture(self.pages.items[spot.page], &rect, pix.ptr, @intCast(aw * 4));
         return .{
             .page = spot.page,
             .x = @intCast(spot.x),
             .y = @intCast(spot.y),
-            .w = @intCast(bw),
-            .h = @intCast(bh),
+            .w = @intCast(aw),
+            .h = @intCast(ah),
             .ox = @intCast(std.math.clamp(ox, -512, 512)),
             .oy = @intCast(std.math.clamp(oy, -512, 512)),
             .dw = @intCast(@max(0, dw)),
@@ -394,3 +408,43 @@ pub const Font = struct {
         };
     }
 };
+
+/// Reduz uma imagem ARGB (alpha reto) pela média de cada área. A cor pesa pelo
+/// alpha: pixel transparente não escurece a borda.
+fn shrink(src: []const u32, sw: u32, sh: u32, dst: []u32, dw: u32, dh: u32) void {
+    var y: u32 = 0;
+    while (y < dh) : (y += 1) {
+        const y0 = y * sh / dh;
+        const y1 = @max(y0 + 1, (y + 1) * sh / dh);
+        var x: u32 = 0;
+        while (x < dw) : (x += 1) {
+            const x0 = x * sw / dw;
+            const x1 = @max(x0 + 1, (x + 1) * sw / dw);
+            var a: u32 = 0;
+            var rgb: [3]u32 = @splat(0);
+            var sy = y0;
+            while (sy < y1) : (sy += 1) for (src[sy * sw + x0 .. sy * sw + x1]) |px| {
+                const pa = px >> 24;
+                a += pa;
+                rgb[0] += ((px >> 16) & 0xFF) * pa;
+                rgb[1] += ((px >> 8) & 0xFF) * pa;
+                rgb[2] += (px & 0xFF) * pa;
+            };
+            const n = (y1 - y0) * (x1 - x0);
+            dst[y * dw + x] = if (a == 0) 0 else ((a / n) << 24) | ((rgb[0] / a) << 16) | ((rgb[1] / a) << 8) | (rgb[2] / a);
+        }
+    }
+}
+
+test "shrink: média por área, sem escurecer a borda" {
+    const red = 0xFFFF0000;
+    // 4×2 → 2×1: a esquerda toda vermelha, a direita metade transparente
+    const src = [_]u32{ red, red, red, 0, red, red, 0, red };
+    var out: [2]u32 = undefined;
+    shrink(&src, 4, 2, &out, 2, 1);
+    try std.testing.expectEqual(@as(u32, red), out[0]);
+    try std.testing.expectEqual(@as(u32, 0x7FFF0000), out[1]);
+    // tudo transparente continua transparente
+    shrink(&.{ 0, 0, 0, 0 }, 2, 2, out[0..1], 1, 1);
+    try std.testing.expectEqual(@as(u32, 0), out[0]);
+}

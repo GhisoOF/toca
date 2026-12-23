@@ -10,9 +10,7 @@ const std = @import("std");
 const model = @import("../net/model.zig");
 const Store = @import("../store.zig").Store;
 const commands = @import("../commands.zig");
-
-/// Tabela de emojis unicode (gerada do for-web; ver o cabeçalho do arquivo).
-const emoji_tsv = @embedFile("../data/emoji.tsv");
+const emoji = @import("emoji.zig");
 
 pub const max_items = 8;
 /// a lista de comandos (/) mostra mais itens
@@ -54,7 +52,7 @@ pub const Item = struct {
 /// Texto legível inserido pelo autocompletar → formato do fio.
 pub const Mapping = struct { display: []u8, raw: []u8 };
 
-fn isWordByte(b: u8) bool {
+pub fn isWordByte(b: u8) bool {
     return std.ascii.isAlphanumeric(b) or b == '_' or b >= 0x80;
 }
 
@@ -111,7 +109,7 @@ pub fn findToken(text: []const u8, cursor: usize) ?Token {
 
 /// 0 = começa com a busca, 1 = uma palavra dentro começa com ela,
 /// 2 = contém; null = não serve. Sem diferença de maiúsculas (ASCII).
-fn matchScore(name: []const u8, q: []const u8) ?u8 {
+pub fn matchScore(name: []const u8, q: []const u8) ?u8 {
     if (q.len == 0 or name.len < q.len) return null;
     if (std.ascii.startsWithIgnoreCase(name, q)) return 0;
     const pos = std.ascii.findIgnoreCase(name, q) orelse return null;
@@ -188,22 +186,14 @@ pub fn collect(a: std.mem.Allocator, store: *Store, server_id: ?[]const u8, chan
             // do servidor (imagem) e unicode; o do servidor vem antes no empate
             var eit = store.emojis.map.iterator();
             while (eit.next()) |e| {
-                const s = matchScore(e.value_ptr.*, tok.query) orelse continue;
-                top.offer(.{ .kind = .emoji, .label = e.value_ptr.*, .insert = e.value_ptr.*, .ref = e.key_ptr.*, .score = s });
+                const name = e.value_ptr.name;
+                const s = matchScore(name, tok.query) orelse continue;
+                top.offer(.{ .kind = .emoji, .label = name, .insert = name, .ref = e.key_ptr.*, .score = s });
             }
-            var lines = std.mem.splitScalar(u8, emoji_tsv, '\n');
-            while (lines.next()) |line| {
-                if (line.len == 0 or line[0] == '#') continue;
-                const tab = std.mem.findScalar(u8, line, '\t') orelse continue;
-                var names = std.mem.splitScalar(u8, line[tab + 1 ..], ' ');
-                var best: ?u8 = null;
-                var best_name: []const u8 = "";
-                while (names.next()) |n| if (matchScore(n, tok.query)) |s| if (best == null or s < best.?) {
-                    best = s;
-                    best_name = n;
-                };
-                if (best) |s| top.offer(.{ .kind = .emoji, .label = best_name, .detail = line[0..tab], .insert = line[0..tab], .score = s });
-            }
+            var it = emoji.iter();
+            while (it.next()) |x| if (x.match(tok.query)) |m| {
+                top.offer(.{ .kind = .emoji, .label = m.name, .detail = x.emoji, .insert = x.emoji, .score = m.score });
+            };
         },
     }
     const out = try a.alloc(Item, top.n);

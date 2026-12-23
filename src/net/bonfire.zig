@@ -287,7 +287,8 @@ fn toKindInner(a: std.mem.Allocator, t: []const u8, v: std.json.Value, comptime 
     if (eq(u8, t, "ServerCreate")) {
         const s = try P(model.Server, a, field(v, "server"));
         const chans = P([]const model.Channel, a, field(v, "channels")) catch &.{};
-        return .{ .server_create = .{ .server = try model.flattenServer(a, s), .channels = chans } };
+        const emojis = P([]const model.Emoji, a, field(v, "emojis")) catch &.{};
+        return .{ .server_create = .{ .server = try model.flattenServer(a, s), .channels = chans, .emojis = emojis } };
     }
     if (eq(u8, t, "ServerUpdate")) return .{ .server_update = .{ .id = try strField(a, v, "id"), .data = try P(ev.PartialServer, a, field(v, "data")), .clear = try clearList(a, v) } };
     if (eq(u8, t, "ServerDelete")) return .{ .server_delete = try strField(a, v, "id") };

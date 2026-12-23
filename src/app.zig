@@ -24,6 +24,8 @@ const notifmenu = @import("ui/notifmenu.zig");
 const msgmenu = @import("ui/msgmenu.zig");
 const settings_view = @import("ui/settings_view.zig");
 const search_view = @import("ui/search_view.zig");
+const emoji = @import("ui/emoji.zig");
+const emojipicker = @import("ui/emojipicker.zig");
 const imageview = @import("ui/imageview.zig");
 const textsel = @import("ui/textsel.zig");
 const foldermenu = @import("ui/foldermenu.zig");
@@ -140,10 +142,20 @@ pub const HitAction = union(enum) {
     folder: usize,
     /// "✕" de um anexo pendente acima do campo: tira esse anexo
     unstage: usize,
+    // os textos dos três abaixo vivem no arena do frame: valem até o próximo
+    // desenho, mesmo que um evento mude a mensagem antes do clique
+    /// reação embaixo da mensagem (`msg` como msg_sel): põe/tira a minha
+    reaction: struct { msg: usize, id: []const u8, e: []const u8 },
+    /// "+" depois das reações: abre o seletor para esta mensagem
+    react_add: struct { msg: usize, id: []const u8 },
+    /// emoji na grade do seletor
+    emoji: struct { idx: usize, e: []const u8 },
+    /// ícone de uma seção do seletor
+    emoji_section: usize,
 };
 pub const Hit = struct { rect: Rect, action: HitAction };
 
-pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, bots, msg_menu, image_view, folder_menu, server_search };
+pub const OverlayKind = enum { none, switcher, palette, editor, confirm, prompt, links, help, profile, discover, audio, user_menu, moderate, server_menu, server_settings, accounts, notif_menu, settings, search, friends, account, bots, msg_menu, image_view, folder_menu, server_search, emoji_picker };
 
 pub const ConfirmAction = union(enum) {
     open_url: []u8,
@@ -198,7 +210,6 @@ pub const PromptAction = union(enum) {
     member_menu: void,
     /// senha/código para apagar o servidor ou passar a posse (mascarado)
     server_password: void,
-    react: void,
     status_text: void,
     preset_save: void,
     preset_rename: void,
@@ -369,6 +380,9 @@ pub const App = struct {
     overlay: OverlayKind = .none,
     overlay_input: Input,
     overlay_sel: usize = 0,
+    /// seletor de emoji (overlay .emoji_picker) e o que `cfg.recent_emojis` aponta
+    epick: emojipicker.State = .{},
+    recent_emojis: [emojipicker.max_recent][]const u8 = undefined,
     confirm: ?ConfirmAction = null,
     /// anexos pendentes acima do campo (todos do mesmo canal)
     staged: std.ArrayList(Staged) = .empty,
@@ -622,6 +636,7 @@ pub const App = struct {
         self.voice_speaking.deinit(g);
         self.voice_videos.deinit(g); // esvaziado em leaveVoice
         self.freeConfirm();
+        self.epick.deinit();
         self.cfg_arena.deinit();
         c.SDL_DestroyRenderer(self.ren);
         c.SDL_DestroyWindow(self.window);
@@ -2222,11 +2237,11 @@ pub const App = struct {
         var it: width.Iter = .{ .s = name };
         while (it.next()) |cp| {
             if (width.isDangerous(cp)) continue;
-            var tmp: [4]u8 = undefined;
-            const l = std.unicode.utf8Encode(cp, &tmp) catch continue;
-            if (n + l > nb.len) break;
-            @memcpy(nb[n..][0..l], tmp[0..l]);
-            n += l;
+            var tmp: [8]u8 = undefined;
+            const u = width.encode(cp, &tmp) catch continue;
+            if (n + u.len > nb.len) break;
+            @memcpy(nb[n..][0..u.len], u);
+            n += u.len;
         }
         const safe = if (n > 0) nb[0..n] else "arquivo";
         var st: Staged = .{
@@ -2369,24 +2384,68 @@ pub const App = struct {
         self.worker.submit(j);
     }
 
-    fn react(self: *App, emoji: []const u8) void {
-        const m = self.selectedMessage() orelse return;
-        const e = std.mem.trim(u8, emoji, " :");
-        if (e.len == 0 or e.len > 64) return;
-        // :nome: de emoji do servidor -> id
-        var target = e;
-        var it = self.store.emojis.map.iterator();
-        while (it.next()) |x| if (std.mem.eql(u8, x.value_ptr.*, e)) {
-            target = x.key_ptr.*;
-        };
-        var have = false;
-        for (m.reactions) |r| if (std.mem.eql(u8, r.emoji, target)) for (r.users) |u| if (std.mem.eql(u8, u, self.store.self_id)) {
-            have = true;
-        };
+    /// Põe ou tira a minha reação `e` (emoji unicode ou id de emoji do servidor).
+    /// A tela muda quando o servidor confirma pelo Bonfire.
+    pub fn toggleReaction(self: *App, channel: []const u8, id: []const u8, e: []const u8) void {
+        const m = self.store.message(channel, id) orelse return self.setNotice("a mensagem não existe mais", .{}, true);
+        if (m.pending or m.failed) return self.setNotice("essa mensagem ainda não chegou ao servidor", .{}, true);
+        // se já está na mensagem, usa a chave de lá: ❤ e ❤️ são a mesma reação
+        // na tela, mas para o servidor só o texto idêntico soma ou tira
+        const list = emoji.shown(self.fa(), m) catch m.reactions;
+        const there: ?*const model.Reaction = for (list) |*r| {
+            if (emoji.same(r.emoji, e)) break r;
+        } else null;
+        const have = if (there) |r| emoji.hasUser(r.users, self.store.self_id) else false;
+        if (there == null and m.reactions.len >= emoji.max_reactions) return self.setNotice("essa mensagem já tem {d} reações diferentes, o máximo do Stoat", .{emoji.max_reactions}, true);
         const j = self.worker.newJob() catch return;
         const a = j.alloc();
-        j.kind = .{ .react = .{ .channel = a.dupe(u8, m.channel) catch return, .id = a.dupe(u8, m._id) catch return, .emoji = a.dupe(u8, target) catch return, .add = !have } };
+        j.kind = .{ .react = .{
+            .channel = a.dupe(u8, channel) catch return,
+            .id = a.dupe(u8, id) catch return,
+            .emoji = a.dupe(u8, if (there) |r| r.emoji else e) catch return,
+            .add = !have,
+        } };
         self.worker.submit(j);
+        if (!have) self.noteEmoji(e);
+    }
+
+    /// Emoji escolhido no seletor → no cursor do campo.
+    pub fn insertEmoji(self: *App, e: []const u8) void {
+        const in = &self.input;
+        if (self.store.emojis.get(e)) |x| {
+            const a = self.fa();
+            const display = std.fmt.allocPrint(a, ":{s}:", .{x.name}) catch return;
+            const raw = std.fmt.allocPrint(a, ":{s}:", .{e}) catch return;
+            // colado numa palavra, o :nome: não seria trocado pelo id no envio
+            if (in.cur > 0 and complete.isWordByte(in.buf.items[in.cur - 1])) in.insert(" ");
+            in.insert(display);
+            self.addCompMap(display, raw);
+        } else {
+            if (emoji.needsSeparator(e)) in.insert("\u{200C}");
+            in.insert(e);
+        }
+        self.noteEmoji(e);
+        self.noteTyping();
+        self.comp_key = 0;
+        self.dirty = true;
+    }
+
+    /// Emoji usado: vai para o começo dos recentes (gravados ao sair).
+    fn noteEmoji(self: *App, e: []const u8) void {
+        const old = self.cfg.recent_emojis orelse &.{};
+        var list: [emojipicker.max_recent][]const u8 = undefined;
+        list[0] = for (old) |x| {
+            if (std.mem.eql(u8, x, e)) break x;
+        } else self.cfg_arena.allocator().dupe(u8, e) catch return;
+        var n: usize = 1;
+        for (old) |x| {
+            if (n == list.len) break;
+            if (emoji.same(x, e)) continue;
+            list[n] = x;
+            n += 1;
+        }
+        self.recent_emojis = list;
+        self.cfg.recent_emojis = self.recent_emojis[0..n];
     }
 
     fn startEditLast(self: *App) void {
@@ -3267,7 +3326,6 @@ pub const App = struct {
                 self.friends.marked_n = 0;
                 self.setNotice("criando o grupo…", .{}, false);
             },
-            .react => self.react(txt),
             .folder_move => foldermenu.onPrompt(self, false, txt),
             .folder_rename => foldermenu.onPrompt(self, true, txt),
             .server_search => server_search.command(self, txt),
@@ -3432,7 +3490,7 @@ pub const App = struct {
         };
     }
 
-    fn hitAt(self: *App, x: i32, y: i32) ?HitAction {
+    pub fn hitAt(self: *App, x: i32, y: i32) ?HitAction {
         var i = self.hits.items.len;
         while (i > 0) {
             i -= 1;
@@ -3495,6 +3553,7 @@ pub const App = struct {
             }
             self.dirty = true;
         }
+        if (self.overlay == .emoji_picker) emojipicker.hover(self, cell.x, cell.y);
         const over_text = self.tsel.dragging or (self.overlay == .none and blk: {
             const h = self.hitAt(cell.x, cell.y) orelse break :blk false;
             break :blk h == .message;
@@ -3550,6 +3609,7 @@ pub const App = struct {
             return self.closeOverlay();
         }
         if (self.overlay == .image_view) return imageview.click(self, cell.x, cell.y);
+        if (self.overlay == .emoji_picker) return if (!right) emojipicker.click(self, cell.x, cell.y);
         if (self.overlay == .server_settings) {
             const h = self.hitAt(cell.x, cell.y) orelse return;
             if (h == .list_item) {
@@ -3602,6 +3662,15 @@ pub const App = struct {
                 if (right) return msgmenu.open(self, im.msg, cell.x + 1, cell.y);
                 imageview.openAt(self, im.msg, im.n);
             },
+            .reaction => |r| {
+                if (right) return msgmenu.open(self, r.msg, cell.x + 1, cell.y);
+                if (self.sel_channel) |ch| self.toggleReaction(ch, r.id, r.e);
+            },
+            .react_add => |r| {
+                if (right) return msgmenu.open(self, r.msg, cell.x + 1, cell.y);
+                emojipicker.openReact(self, r.id);
+            },
+            .emoji, .emoji_section => {}, // tratados em emojipicker.click
             .input => self.focusInput(),
             .completion => |i| {
                 self.focusInput();
@@ -3695,6 +3764,7 @@ pub const App = struct {
         }
         if (self.overlay == .user_menu) return callview.onWheel(self, dy);
         if (self.overlay == .image_view) return imageview.wheel(self, dy);
+        if (self.overlay == .emoji_picker) return emojipicker.wheel(self, dy);
         // listas em janelas (configurações, bots, amigos…): a roda anda na
         // seleção, em vez de rolar o chat que está atrás
         if (self.overlay != .none and self.overlay != .help) {
@@ -3811,6 +3881,7 @@ pub const App = struct {
             c.SDLK_h => return self.togglePanel(.channels),
             c.SDLK_b => return self.togglePanel(.members),
             c.SDLK_z => return self.toggleZen(),
+            c.SDLK_e => return emojipicker.openInsert(self),
             else => {},
         };
         switch (key) {
@@ -3914,6 +3985,7 @@ pub const App = struct {
                 .msg_menu => msgmenu.onText(self, txt),
                 .account => account_view.onText(self, txt),
                 .bots => bots_view.onText(self, txt),
+                .emoji_picker => emojipicker.onText(self, txt),
                 else => {},
             }
             return;
@@ -3957,7 +4029,7 @@ pub const App = struct {
                     self.openConfirm(.{ .delete_message = .{ .channel = ch, .id = id } }, "Apagar esta mensagem?", .{});
                 }
             },
-            '+' => if (self.selectedMessage() != null) self.openPrompt(.react, "Reagir com (emoji ou :nome:)", ""),
+            '+' => if (self.selectedMessage()) |m| emojipicker.openReact(self, m._id) else self.setNotice("escolha a mensagem (↑↓) para reagir", .{}, false),
             'y' => if (self.tsel.active) {
                 self.tsel.copy_pending = true;
             } else self.copySelected(),
@@ -4152,6 +4224,7 @@ pub const App = struct {
             .settings => settings_view.onKey(self, key),
             .search => search_view.onKey(self, key),
             .image_view => imageview.onKey(self, key),
+            .emoji_picker => emojipicker.onKey(self, key, ctrl, shift),
             .folder_menu => foldermenu.onKey(self, key),
             .server_search => server_search.onKey(self, key),
             .account => account_view.onKey(self, key),
@@ -4251,6 +4324,7 @@ pub const App = struct {
             .server_settings => if (self.currentServer()) |sv| serversettings.open(self, sv._id) else self.setNotice("abra um servidor primeiro", .{}, true),
             .notif_channel => if (self.sel_channel) |ch| notifmenu.open(self, .channel, ch, 30, 6),
             .notif_server => if (self.currentServer()) |sv| notifmenu.open(self, .server, sv._id, 30, 6) else self.setNotice("abra um servidor primeiro", .{}, true),
+            .emoji => emojipicker.openInsert(self),
             .shrug => {}, // tratado no envio (sendInput)
             .help => self.openOverlay(.help),
             .accounts => accounts_view.open(self),

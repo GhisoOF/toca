@@ -42,6 +42,9 @@ pub const Config = struct {
     ptt_key: []const u8 = "Right Ctrl",
     /// ao transmitir a tela, mostrar a prévia (o que os outros veem)
     screen_preview: bool = true,
+    /// últimos emojis usados (seletor), do mais novo para o mais velho:
+    /// o emoji unicode ou o id do emoji do servidor
+    recent_emojis: ?[]const []const u8 = null,
     /// volume local por usuário (id → %), só os diferentes de 100
     user_volumes: ?std.json.ArrayHashMap(u16) = null,
     /// imagens: "on" (mostra), "click" (placeholder até Enter/clique), "off"

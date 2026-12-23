@@ -17,6 +17,7 @@ const members_mod = @import("members.zig");
 const discover = @import("../net/discover.zig");
 pub const Paint = paint_mod.Paint;
 const voice = @import("../voice/session.zig");
+const emoji = @import("emoji.zig");
 const markdown = @import("markdown.zig");
 const editor = @import("editor.zig");
 const model = @import("../net/model.zig");
@@ -60,6 +61,7 @@ pub fn draw(app: *App) void {
         .search => @import("search_view.zig").draw(app),
         .image_view => @import("imageview.zig").draw(app),
         .folder_menu => @import("foldermenu.zig").draw(app),
+        .emoji_picker => @import("emojipicker.zig").draw(app),
         .server_search => @import("server_search.zig").draw(app),
         .friends => @import("friends_view.zig").draw(app),
         .account => @import("account_view.zig").draw(app),
@@ -639,11 +641,11 @@ fn upperAscii(buf: []u8, s: []const u8) []const u8 {
         if (cp < 128) {
             cp = std.ascii.toUpper(@intCast(cp));
         } else if (cp >= 0xE0 and cp <= 0xFE and cp != 0xF7) cp -= 0x20;
-        var tmp: [4]u8 = undefined;
-        const l = std.unicode.utf8Encode(cp, &tmp) catch continue;
-        if (n + l > buf.len) break;
-        @memcpy(buf[n..][0..l], tmp[0..l]);
-        n += l;
+        var tmp: [8]u8 = undefined;
+        const u = width.encode(cp, &tmp) catch continue;
+        if (n + u.len > buf.len) break;
+        @memcpy(buf[n..][0..u.len], u);
+        n += u.len;
     }
     return buf[0..n];
 }
@@ -652,7 +654,8 @@ fn upperAscii(buf: []u8, s: []const u8) []const u8 {
 
 /// `img`: chave de uma imagem pronta que ocupa as colunas do texto (só espaços).
 /// `deco`: enfeite visual (barra de citação) que não entra no texto copiado.
-const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{}, img: ?[]const u8 = null, deco: bool = false };
+/// `hit`: o que o clique neste trecho faz (senão, seleciona a mensagem).
+const Seg = struct { text: []const u8, fg: Color, bg: ?Color = null, style: Style = .{}, img: ?[]const u8 = null, deco: bool = false, hit: ?*const appm.HitAction = null };
 /// Faixa de um anexo de imagem: esta linha mostra a faixa `band` de `bands`.
 const ImgRow = struct { key: ?[]const u8, cols: i32, band: u16, bands: u16, n: u16 = 0 };
 /// `wrap`: a linha continua na próxima por quebra automática (copiar junta
@@ -800,7 +803,7 @@ pub fn fmtTime(app: *App, buf: []u8, id: []const u8) []const u8 {
     return w.buffered();
 }
 
-fn authorName(app: *App, m: *const model.Message, server_id: ?[]const u8) []const u8 {
+pub fn authorName(app: *App, m: *const model.Message, server_id: ?[]const u8) []const u8 {
     if (m.masquerade) |mq| if (mq.name) |n| return n;
     if (m.webhook) |wh| return wh.name;
     return app.store.displayName(m.author, server_id);
@@ -1050,19 +1053,48 @@ fn layoutMessage(app: *App, rb: *RowBuilder, m: *const model.Message, server_id:
             rb.row_bg = null;
         }
     }
-    if (m.reactions.len > 0) {
-        for (m.reactions) |r| {
-            var mine = false;
-            for (r.users) |u| if (std.mem.eql(u8, u, app.store.self_id)) {
-                mine = true;
-            };
-            const label = if (app.store.emojis.get(r.emoji)) |nm| std.fmt.allocPrint(a, ":{s}:", .{nm.*}) catch r.emoji else r.emoji;
-            const s = std.fmt.allocPrint(a, " {s} {d} ", .{ label, r.users.len }) catch "";
-            rb.push(.{ .text = s, .fg = if (mine) t.get(.accent) else t.get(.secondary_foreground), .bg = t.get(.block).over(t.get(.primary_background)), .style = .{ .bold = mine } });
-            rb.push(.{ .text = " ", .fg = dim });
-        }
-        rb.newline();
+}
+
+/// Reações embaixo da mensagem: clicar põe ou tira a minha, e o "+" do fim
+/// abre o seletor. `idx`: a mensagem como `App.msg_sel`.
+fn layoutReactions(app: *App, rb: *RowBuilder, m: *const model.Message, idx: usize) void {
+    if (m.system != null) return;
+    const list = emoji.shown(rb.a, m) catch return;
+    if (list.len == 0) return;
+    const t = &app.theme;
+    const a = rb.a;
+    const bg = t.get(.block).over(t.get(.primary_background));
+    const id = a.dupe(u8, m._id) catch return;
+    for (list) |r| {
+        const mine = emoji.hasUser(r.users, app.store.self_id);
+        const fg = if (mine) t.get(.accent) else t.get(.secondary_foreground);
+        const hit = a.create(appm.HitAction) catch return;
+        hit.* = .{ .reaction = .{ .msg = idx, .id = id, .e = a.dupe(u8, r.emoji) catch return } };
+        const base: Seg = .{ .text = " ", .fg = fg, .bg = bg, .style = .{ .bold = mine }, .hit = hit };
+        var face = base;
+        face.text = r.emoji;
+        if (@import("emojipicker.zig").isCustomId(r.emoji)) switch (app.media.lookup(.emojis, r.emoji)) {
+            .ready => |im| {
+                face.text = "  ";
+                face.img = im.key;
+            },
+            else => face.text = if (app.store.emojis.get(r.emoji)) |x| std.fmt.allocPrint(a, ":{s}:", .{x.name}) catch ":emoji:" else ":emoji:",
+        };
+        var count = base;
+        count.text = std.fmt.allocPrint(a, " {d} ", .{r.users.len}) catch return;
+        // a reação vai inteira para a linha de baixo se não couber
+        if (rb.col > 0 and segWidth(base) + segWidth(face) + segWidth(count) > rb.avail()) rb.newline();
+        for ([_]Seg{ base, face, count }) |sg| pushRaw(rb, sg);
+        pushRaw(rb, .{ .text = " ", .fg = fg });
     }
+    // mensagem restrita às reações prontas: não há outra para escolher
+    if (if (m.interactions) |i| !i.restrict_reactions else true) {
+        const hit = a.create(appm.HitAction) catch return;
+        hit.* = .{ .react_add = .{ .msg = idx, .id = id } };
+        if (rb.avail() < 3) rb.newline();
+        pushRaw(rb, .{ .text = " + ", .fg = t.get(.tertiary_foreground), .bg = bg, .hit = hit });
+    }
+    rb.newline();
 }
 
 fn truncateCols(s: []const u8, max: usize) []const u8 {
@@ -1091,7 +1123,7 @@ pub fn plainInline(app: *App, a: std.mem.Allocator, src: []const u8, server_id: 
             .mention_user => std.fmt.allocPrint(a, "@{s}", .{app.store.displayName(sp.ref, server_id)}) catch sp.text,
             .mention_channel => if (app.store.channels.get(sp.ref)) |ch| std.fmt.allocPrint(a, "#{s}", .{app.store.channelName(ch)}) catch sp.text else sp.text,
             .mention_role => if (roleById(app, sp.ref)) |r| std.fmt.allocPrint(a, "@{s}", .{r.name}) catch sp.text else "@cargo",
-            .emoji => if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.*}) catch sp.text else sp.text,
+            .emoji => if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.name}) catch sp.text else sp.text,
         };
         out.appendSlice(a, piece) catch return src;
     }
@@ -1324,7 +1356,7 @@ fn pushSpan(app: *App, rb: *RowBuilder, sp: markdown.Span, body_fg: Color, quote
                 .ready => |r| return rb.pushImage(r.key, 2, null),
                 else => {},
             }
-            const name = if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.*}) catch sp.text else ":emoji:";
+            const name = if (app.store.emojis.get(sp.ref)) |n| std.fmt.allocPrint(a, ":{s}:", .{n.name}) catch sp.text else ":emoji:";
             rb.push(.{ .text = name, .fg = t.get(.warning) });
         },
         .link => {
@@ -1394,7 +1426,9 @@ fn drawChat(app: *App, r: Rect) void {
     }
 
     // ---- input
-    const in_w = inner.w - 3;
+    // botão do seletor de emoji na ponta direita do campo
+    const emoji_btn: i32 = if (inner.w >= 40) 4 else 0;
+    const in_w = inner.w - 3 - emoji_btn;
     const in_rows: i32 = @intCast(std.math.clamp(app.input.rows(in_w), 1, 8));
     var extra: i32 = 0;
     if (app.reply_to != null or app.editing != null) extra = 1;
@@ -1434,6 +1468,11 @@ fn drawChat(app: *App, r: Rect) void {
         .focused = insert and app.overlay == .none,
     });
     app.addHit(bottom, .{ .input = {} });
+    if (emoji_btn > 0) {
+        const bx = bottom.x + bottom.w - emoji_btn;
+        _ = g.text(bx + 1, bottom.y, "🙂", .{ .fg = t.get(.foreground), .bg = in_bg });
+        app.addHit(.{ .x = bx, .y = bottom.y, .w = emoji_btn, .h = 1 }, .{ .command = .emoji });
+    }
 
     // ---- mensagens
     drawMessages(app, inner);
@@ -1862,6 +1901,7 @@ fn drawMessages(app: *App, r: Rect) void {
         if (server_id) |sid| if (m.system == null and m.masquerade == null) app.requestMember(sid, m.author);
         var rb: RowBuilder = .{ .a = a, .w = text_w, .indent = 0 };
         layoutMessage(app, &rb, m, server_id, header, ts_w);
+        layoutReactions(app, &rb, m, msgs.len - 1 - i);
         var rows = rb.finish();
         // separador "novas" antes da primeira mensagem não lida (como o NEW do for-web)
         if (app.unreadMarkFor(app.sel_channel)) |mark| {
@@ -1941,7 +1981,7 @@ fn drawMessages(app: *App, r: Rect) void {
         };
         var k = b.rows.len;
         const block_bottom = y;
-        // linhas de imagem: clique abre o visualizador (hit por cima do da mensagem)
+        // cliques que ficam por cima do da mensagem: imagem (visualizador) e reações
         var img_hits: std.ArrayList(appm.Hit) = .empty;
         while (k > 0) {
             k -= 1;
@@ -1959,8 +1999,10 @@ fn drawMessages(app: *App, r: Rect) void {
                     _ = g.text(x, y, "carregando imagem…", .{ .fg = t.get(.tertiary_foreground), .style = .{ .italic = true }, .max = im.cols });
                 };
                 for (row.segs) |sg| {
+                    if (sg.hit) |h| img_hits.append(app.fa(), .{ .rect = .{ .x = x, .y = y, .w = segWidth(sg), .h = 1 }, .action = h.* }) catch {};
                     if (sg.img) |ik| {
                         const cols: i32 = @intCast(sg.text.len);
+                        if (sg.bg) |b2| g.fill(.{ .x = x, .y = y, .w = cols, .h = 1 }, b2);
                         if (x + cols <= r.x + 1 + text_w) g.image(.{ .key = ik, .rect = .{ .x = x, .y = y, .w = cols, .h = 1 } });
                         x += cols;
                         continue;
@@ -2776,6 +2818,8 @@ fn drawHelp(app: *App) void {
         .{ "PgUp / PgDn", "rolar histórico" },
         .{ "j/k ↑/↓ (NORMAL)", "selecionar mensagem" },
         .{ "r e d + y o", "responder editar apagar reagir copiar abrir link" },
+        .{ "Alt+E  /emoji", "escolher um emoji para a mensagem (botão 🙂 no campo)" },
+        .{ "clique numa reação", "pôr ou tirar a sua (o + escolhe outra)" },
         .{ "v (NORMAL) / clique", "ver a imagem grande (←/→ outras do canal, o abre o original)" },
         .{ "s  u (NORMAL)", "revelar spoiler  ir à mensagem respondida" },
         .{ "P (NORMAL)  Ctrl+F", "fixar/desafixar  buscar (/buscar, /fixadas)" },

@@ -64,7 +64,7 @@ pub const Kind = union(enum) {
     group_member: struct { id: []const u8, user: []const u8, join: bool },
     typing: struct { channel: []const u8, user: []const u8, start: bool },
     channel_ack: struct { channel: []const u8, message_id: []const u8 },
-    server_create: struct { server: model.StoredServer, channels: []const model.Channel },
+    server_create: struct { server: model.StoredServer, channels: []const model.Channel, emojis: []const model.Emoji = &.{} },
     server_update: struct { id: []const u8, data: PartialServer, clear: []const []const u8 },
     server_delete: []const u8,
     member_update: struct { id: model.MemberId, data: PartialMember, clear: []const []const u8 },

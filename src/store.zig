@@ -82,6 +82,9 @@ pub const ChannelMessages = struct {
 
 pub const Typing = struct { user: []const u8, until_ms: i64 };
 
+/// `server`: dono do emoji (vazio = de nenhum servidor que ainda o tenha).
+pub const StoredEmoji = struct { name: []const u8, server: []const u8 = "" };
+
 pub const Store = struct {
     gpa: std.mem.Allocator,
     self_id: []const u8 = "",
@@ -102,7 +105,8 @@ pub const Store = struct {
     notif: notif_prefs.Prefs = .{},
     /// pastas e ordem dos servidores (folders.zig, chaves sincronizadas)
     sidebar: folders.Sidebar = .{},
-    emojis: OwnedMap([]const u8) = .{},
+    /// emojis dos servidores, por id
+    emojis: OwnedMap(StoredEmoji) = .{},
     typing: std.StringHashMapUnmanaged(std.ArrayList(Typing)) = .empty,
     voice: OwnedMap([]const model.VoiceParticipant) = .{},
     /// incrementa a cada mudança — a UI usa para saber se precisa redesenhar
@@ -408,7 +412,7 @@ pub const Store = struct {
                 for (r.servers) |s| try self.servers.append(g, try deep.clone(g, model.StoredServer, try model.flattenServer(tmp.allocator(), s)));
                 for (r.flat_servers) |s| try self.servers.append(g, try deep.clone(g, model.StoredServer, s));
                 for (r.members) |m| try self.putMember(m);
-                for (r.emojis) |e| try self.emojis.put(g, e._id, e.name);
+                for (r.emojis) |e| try self.putEmoji(e);
                 for (r.channel_unreads) |u| {
                     if (u.last_id) |l| try self.unreads.put(g, u._id.channel, l);
                     const n = freshMentions(u);
@@ -497,6 +501,7 @@ pub const Store = struct {
             .server_create => |s| {
                 if (self.serverIndex(s.server._id) == null) try self.servers.append(g, try deep.clone(g, model.StoredServer, s.server));
                 for (s.channels) |c| try self.channels.put(g, c._id, c);
+                for (s.emojis) |e| try self.putEmoji(e);
             },
             .server_update => |u| if (self.server(u.id)) |s| {
                 if (u.data.name) |n| try deep.replace(g, []const u8, &s.name, n);
@@ -586,7 +591,7 @@ pub const Store = struct {
                 u.relationship = r.status;
                 try self.users.put(g, u._id, u);
             },
-            .emoji_create => |e| try self.emojis.put(g, e._id, e.name),
+            .emoji_create => |e| try self.putEmoji(e),
             .emoji_delete => |id| self.emojis.remove(g, id),
             .voice_join => |j| {
                 var list: std.ArrayList(model.VoiceParticipant) = .empty;
@@ -644,6 +649,11 @@ pub const Store = struct {
             .dm_opened => |c| try self.channels.put(g, c._id, c),
             else => {},
         }
+    }
+
+    fn putEmoji(self: *Store, e: model.Emoji) !void {
+        const sid = if (e.parent) |p| p.id else "";
+        try self.emojis.put(self.gpa, e._id, .{ .name = e.name, .server = sid });
     }
 
     fn applyReact(self: *Store, m: *model.Message, emoji: []const u8, user: []const u8, add: bool) !void {

@@ -54,12 +54,15 @@ pub const Input = struct {
         if (i == 0) return 0;
         var j = i - 1;
         while (j > 0 and (self.buf.items[j] & 0xC0) == 0x80) j -= 1;
+        // ❤️ = ❤ + U+FE0F: anda e apaga como um caractere só
+        if (j > 0 and std.mem.startsWith(u8, self.buf.items[j..], width.vs16)) return self.prevBoundary(j);
         return j;
     }
     fn nextBoundary(self: *const Input, i: usize) usize {
         if (i >= self.buf.items.len) return self.buf.items.len;
         const n = std.unicode.utf8ByteSequenceLength(self.buf.items[i]) catch 1;
-        return @min(self.buf.items.len, i + n);
+        const next = @min(self.buf.items.len, i + n);
+        return if (std.mem.startsWith(u8, self.buf.items[next..], width.vs16)) next + width.vs16.len else next;
     }
 
     pub fn left(self: *Input) void {
@@ -234,6 +237,14 @@ test "input edição" {
     in.insert("\xff"); // UTF-8 inválido é recusado
     try std.testing.expectEqualStrings("lá lino", in.slice());
     try std.testing.expectEqual(@as(usize, 2), in.rows(4));
+    // emoji com U+FE0F é um caractere só para o cursor e o Backspace
+    in.set("a❤️b");
+    in.left();
+    in.left();
+    try std.testing.expectEqual(@as(usize, 1), in.cur);
+    in.right();
+    in.backspace();
+    try std.testing.expectEqualStrings("ab", in.slice());
 }
 
 /// Tecla morta ' + c: fora de locale pt_* a tabela Compose do X dá "ć";

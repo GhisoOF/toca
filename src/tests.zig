@@ -17,11 +17,14 @@ test {
     _ = @import("net/bonfire.zig");
     _ = @import("store.zig");
     _ = @import("ui/complete.zig");
+    _ = @import("ui/emoji.zig");
+    _ = @import("ui/emojipicker.zig");
     _ = @import("notif_prefs.zig");
     _ = @import("folders.zig");
     _ = @import("notify.zig");
     _ = @import("commands.zig");
     _ = @import("ui/width.zig");
+    _ = @import("ui/font.zig");
     _ = @import("ui/grid.zig");
     _ = @import("ui/input.zig");
     _ = @import("ui/markdown.zig");

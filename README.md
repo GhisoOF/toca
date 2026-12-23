@@ -26,7 +26,8 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - login com e-mail/senha e 2FA (TOTP ou código de recuperação); sessão salva em `0600`
 - servidores, categorias, canais de texto e voz, DMs, grupos e notas salvas
 - histórico com rolagem infinita, mensagens agrupadas, respostas, edição, exclusão,
-  reações (unicode e emoji do servidor), anexos (envio e abertura), embeds
+  reações (unicode e emoji do servidor; clique numa para pôr ou tirar a sua, `+` escolhe
+  outra; as que um bot deixa prontas aparecem mesmo com zero), anexos (envio e abertura), embeds
 - markdown do Stoat (o mesmo do cliente oficial, em mensagens, embeds e bios de perfil):
   **negrito**, *itálico*, `código`, blocos ```, citações (aninhadas), ~~riscado~~,
   ||spoiler|| (`s` revela), títulos (`#`…`######` e sublinhados), listas, linha horizontal, **tabelas**,
@@ -66,6 +67,11 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - autocompletar no campo como no cliente oficial: `@` membros, `%` cargos, `#` canais e
   `:` emojis (unicode e do servidor), a partir do 2º caractere. O campo mostra `@Ana` e o
   envio troca pelo formato do Stoat (`<@id>`, `<%id>`, `<#id>`, `:id:`)
+- **seletor de emoji** para reagir e para escrever: busca pelo nome (em inglês, como no
+  cliente oficial) ou por um emoji colado, recentes, emojis dos servidores (o aberto
+  primeiro) e categorias unicode. Os compostos (🧑‍🚀, 👩‍👧) só aparecem na busca, e bandeiras
+  aparecem como as duas letras do país: a grade desenha um símbolo por vez. No envio e nos
+  outros clientes saem normais
 - lista de membros agrupada como no Stoat: um grupo por cargo com *hoist* (ordem do
   rank, com a cor do cargo no cabeçalho), depois online e offline; quem não veio no
   Ready (ex.: offline) é buscado sob demanda quando aparece no chat, para ter cor
@@ -290,6 +296,9 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | `↑` com input vazio | editar sua última mensagem |
 | NORMAL: `j k g G` | mover seleção |
 | NORMAL: `r e d + y o` | responder, editar, apagar, reagir, copiar, abrir links/anexos |
+| `Alt+E` / `/emoji` / botão 🙂 no campo | escolher um emoji para a mensagem (`Shift+Enter` põe e continua escolhendo) |
+| seletor de emoji | digitar busca; `↑↓←→` anda, `Tab`/`Shift+Tab` troca de seção (ou clique no ícone), `PgUp/PgDn`, `Enter`/clique escolhe, `Esc` fecha |
+| clique numa reação | põe ou tira a sua; o `+` do fim abre o seletor |
 | `/` no campo | lista de comandos com descrição e atalho: `Enter` executa, `Tab` completa (para os que recebem argumento, ex. `/buscar texto`) |
 | botão direito na mensagem / NORMAL: `m` | menu da mensagem com o atalho de cada ação |
 | barra de status, à direita | o único lugar dos atalhos gerais, todos clicáveis: chaves `▣ servidores` `▣ canais` `▣ membros` (recolhem/mostram cada painel), `^K ir para`, `^P menu` (todos os comandos, com o atalho de cada um) e `F1 ajuda` |
@@ -376,6 +385,9 @@ Notificações…). Eles vão para as configurações sincronizadas do Stoat (ch
 silenciado fica apagado e sem contador. `notify_sound` pede o som de mensagem ao servidor de
 notificações (dica `sound-name`; quem toca é ele, conforme o tema de sons do sistema). Clicar na notificação abre o canal (e troca de
 conta, se for de outra).
+
+`recent_emojis`: os últimos 36 emojis usados (seção "recentes" do seletor), gravados ao
+sair. Ficam só neste computador.
 
 `media`: `"on"` mostra imagens, `"click"` mostra avatares/ícones/emojis mas deixa os
 anexos ocultos até você clicar ou selecionar a mensagem e apertar `v` (que também abre a imagem grande), `"off"` não baixa nada. `media_cache_mb` é o teto do cache de previews (`~/.cache/toca/media/`).

@@ -6,7 +6,7 @@ houver um livekit-server --dev local, devolve tokens de voz válidos.
 
 uso: python3 tests/mock_server.py [--port 14702] [--livekit ws://127.0.0.1:7880]
 """
-import argparse, asyncio, json, random, string, time
+import argparse, asyncio, json, os, random, string, time
 from aiohttp import web, WSMsgType
 
 CROCK = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -41,6 +41,10 @@ C_ZIG = "01HCHZIG000000000000000000"
 DM_JUDY = "01HDMJUDY00000000000000000"
 
 EMOJI_SOL = "01HEMOJISOL000000000000000"
+EMOJI_ZIG = "01HEMOJIZIG000000000000000"  # do outro servidor (Zig Brasil)
+SERVER_EMOJIS = {EMOJI_SOL: ("sol", SRV), EMOJI_ZIG: ("zig_lagarto", SRV2)}
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src/data/emoji.tsv"), encoding="utf8") as f:
+    UNICODE_EMOJIS = {ln.split("\t")[0].replace("\ufe0f", "") for ln in f if "\t" in ln and ln[0] != "#"}
 
 
 def mfile(fid, tag, name, w=None, h=None, ctype="image/webp", size=2000, animated=None):
@@ -129,6 +133,9 @@ seed(C_OFF, JUDY, "bom dia :%s: (emoji do servidor)" % EMOJI_SOL, 45)
 # embed de texto de bot (como o da Judy): markdown e menções de cargo na descrição
 seed(C_OFF, JUDY, None, 44, embeds=[{"type": "Text", "title": "Cargos da casa",
      "description": "**Equipe:** <%%%s> e <%%%s>\nfale com <@%s> no <#%s>\n> dúvidas? :%s:" % (R_ADM, R_MOD, ANA, C_REGRAS, EMOJI_SOL)}])
+# votação de bot: só valem as reações que ela escolheu (aparecem mesmo com zero)
+seed(C_OFF, JUDY, "Votação: pizza ou hambúrguer?", 43, reactions={"🍕": [ANA]},
+     interactions={"reactions": ["🍕", "🍔"], "restrict_reactions": True})
 seed(C_REGRAS, JUDY, "1. respeito\n2. sem spam\n3. ||nada de spoiler sem aviso||", 3000)
 # formatação completa do Stoat (support.stoat.chat, "Formatting your Messages")
 seed(C_OFF, ANA, "Guia rápido\n===\n### Listas\n- um item\n  - aninhado\n* outro\n1. primeiro\n2. segundo\n---\n"
@@ -297,10 +304,37 @@ async def delete(req):
     return web.Response(status=204)
 
 
+def reaction_ok(emoji):
+    """Como o `Emoji::can_use` do backend: id de emoji do servidor ou um unicode
+    da lista (sem contar o seletor FE0F). Nome (":joy:", "joy") não vale."""
+    if emoji in SERVER_EMOJIS:
+        return True
+    return emoji.replace("\ufe0f", "").removeprefix("\u200c") in UNICODE_EMOJIS
+
+
 async def react(req):
     cid, mid, emoji = req.match_info["cid"], req.match_info["mid"], req.match_info["emoji"]
-    t = "MessageReact" if req.method == "PUT" else "MessageUnreact"
-    await broadcast({"type": t, "id": mid, "channel_id": cid, "user_id": ME, "emoji_id": emoji})
+    m = next((m for m in MESSAGES.get(cid, []) if m["_id"] == mid), None)
+    add = req.method == "PUT"
+    print("REACT" if add else "UNREACT", mid, repr(emoji), flush=True)
+    if m is None:
+        return web.json_response({"type": "NotFound"}, status=404)
+    emoji = emoji.removeprefix("\u200c")
+    reactions = m.setdefault("reactions", {})
+    only = m.get("interactions", {})
+    if add:
+        if (not reaction_ok(emoji) or (len(reactions) >= 20 and emoji not in reactions)
+                or (only.get("restrict_reactions") and emoji not in only.get("reactions", []))):
+            return web.json_response({"type": "InvalidOperation"}, status=400)
+        if ME not in reactions.setdefault(emoji, []):
+            reactions[emoji].append(ME)
+    else:
+        if ME not in reactions.get(emoji, []):
+            return web.json_response({"type": "NotFound"}, status=404)
+        reactions[emoji].remove(ME)
+        if not reactions[emoji]:
+            del reactions[emoji]
+    await broadcast({"type": "MessageReact" if add else "MessageUnreact", "id": mid, "channel_id": cid, "user_id": ME, "emoji_id": emoji})
     return web.Response(status=204)
 
 
@@ -565,7 +599,7 @@ UPLOAD_PREVIEW = {}
 MEDIA_DIR = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), "mock_media")
 # id do arquivo no Autumn → arquivo em tests/mock_media (previews WebP, como o Autumn real)
 MEDIA = {"av_ana": "av_ana.webp", "av_judy": "av_judy.webp", "av_me": "av_me.webp",
-         "icon_srv": "icon_srv.webp", "att1": "att_rice.webp", EMOJI_SOL: "emoji_sol.webp"}
+         "icon_srv": "icon_srv.webp", "att1": "att_rice.webp", EMOJI_SOL: "emoji_sol.webp", EMOJI_ZIG: "icon_srv.webp"}
 MEDIA_HITS = {}
 
 
@@ -620,7 +654,7 @@ async def events(req):
                 break
             await ws.send_str(json.dumps({"type": "Authenticated"}))
             ready = {"type": "Ready", "users": list(USERS.values()), "servers": SERVERS, "channels": list(CHANNELS.values()),
-                     "members": [m for m in MEMBERS if online_member(m)], "emojis": [{"_id": EMOJI_SOL, "name": "sol", "parent": {"type": "Server", "id": SRV}, "creator_id": ME}],
+                     "members": [m for m in MEMBERS if online_member(m)], "emojis": [{"_id": k, "name": n, "parent": {"type": "Server", "id": sid}, "creator_id": ME} for k, (n, sid) in SERVER_EMOJIS.items()],
                      "voice_states": [{"id": k, "participants": [{"id": u} for u in v]} for k, v in VOICE.items()],
                      "user_settings": {}, "policy_changes": []}
             await ws.send_str(json.dumps(ready))

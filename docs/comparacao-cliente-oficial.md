@@ -17,7 +17,9 @@ Legenda: ✅ tem · 🟡 parcial · ❌ não tem.
 > `/sync/unreads`, autocompletar `@ % # :`, notificações do sistema (níveis, silêncio
 > sincronizado com o for-web e som), tela de configurações F4, separador de novas /
 > spoiler / ir à resposta, busca e fixadas, amigos/bloqueio/grupos, perfil e sessões, e
-> gestão de servidor (canais, cargos com permissões, emojis). As tabelas mostram o estado
+> gestão de servidor (canais, cargos com permissões, emojis). Em 2026-12-23: seletor de
+> emoji (reagir e escrever) e reações clicáveis, com quem reagiu no rodapé do seletor —
+> favoritos e frequentes sincronizados ainda não. As tabelas mostram o estado
 > **antes** disso. Ainda faltam, entre outros: categorias e ordem, permissões por canal,
 > webhooks, embeds com imagem/vídeo, GIFs, LaTeX formatado, pastas de servidores e
 > keybinds configuráveis.
