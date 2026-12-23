@@ -154,8 +154,8 @@ fn byScore(_: void, x: Found, y: Found) bool {
     return x.score < y.score;
 }
 
-/// Busca com `de` trocado por `to`: "rolling eyes" acha rolling-eyes (unicode)
-/// e "zig lagarto" acha zig_lagarto (servidor).
+/// Busca com os separadores trocados por `to`: "chorando de rir" acha
+/// chorando-de-rir (unicode) e "zig lagarto" acha zig_lagarto (servidor).
 fn joined(a: std.mem.Allocator, q: []const u8, to: u8) []const u8 {
     const out = a.dupe(u8, q) catch return q;
     for (out) |*ch| if (ch.* == ' ' or ch.* == '-' or ch.* == '_') {
@@ -218,12 +218,13 @@ fn build(app: *App) List {
                 b.begin(s.name, .{ .server = s });
                 b.entries.appendSlice(a, serverEmojis(app, a, s._id)) catch {};
             }
-            var cat: usize = 0;
+            var section: []const u8 = "";
             var it = emoji.iter();
             while (it.next()) |x| {
-                if (cat < emoji.categories.len and std.mem.eql(u8, x.emoji, emoji.categories[cat].first)) {
-                    b.begin(emoji.categories[cat].title, .{ .emoji = x.emoji });
-                    cat += 1;
+                // o ícone da seção é o primeiro emoji dela
+                if (!std.mem.eql(u8, x.section, section)) {
+                    section = x.section;
+                    b.begin(section, .{ .emoji = x.emoji });
                 }
                 // 🧑‍🚀 sairia só como 🧑, igual a dezenas de outros: fica para a
                 // busca, onde o nome diz qual é
@@ -235,9 +236,18 @@ fn build(app: *App) List {
     return .{ .sections = b.sections.items, .entries = b.entries.items };
 }
 
-fn search(app: *App, b: *Builder, q: []const u8) void {
+/// Nome igual à busca vem antes de nome que só começa com ela: "gato" mostra
+/// primeiro 🐱, e não 😺 (gato-feliz).
+fn rank(m: emoji.Item.Match, q: []const u8) u8 {
+    return if (m.name.len == q.len) 0 else m.score + 1;
+}
+
+fn search(app: *App, b: *Builder, typed: []const u8) void {
     const a = b.a;
     const st = &app.epick;
+    var fb: [128]u8 = undefined;
+    const q = emoji.fold(&fb, typed);
+    if (q.len == 0) return;
     const q_uni = joined(a, q, '-');
     const q_srv = joined(a, q, '_');
     var found: std.ArrayList(Found) = .empty;
@@ -246,7 +256,7 @@ fn search(app: *App, b: *Builder, q: []const u8) void {
             const x = known(app, a, e) orelse continue;
             const it: emoji.Item = .{ .emoji = x.e, .names = x.names };
             const m = it.match(if (x.custom) q_srv else q_uni) orelse continue;
-            found.append(a, .{ .e = x, .score = m.score }) catch break;
+            found.append(a, .{ .e = x, .score = rank(m, q) }) catch break;
         }
         return flush(b, &found, "resultados", "🔍");
     }
@@ -259,12 +269,8 @@ fn search(app: *App, b: *Builder, q: []const u8) void {
     const pasted = !std.ascii.isAscii(q[0]);
     var it = emoji.iter();
     while (it.next()) |x| {
-        const sc: u8 = if (pasted) (if (emoji.same(x.emoji, q)) 0 else continue) else (x.match(q_uni) orelse continue).score;
-        // a tabela repete alguns emojis em mais de uma categoria
-        const dup = for (found.items) |f| {
-            if (std.mem.eql(u8, f.e.e, x.emoji)) break true;
-        } else false;
-        if (!dup) found.append(a, .{ .e = .{ .e = x.emoji, .names = x.names }, .score = sc }) catch break;
+        const sc: u8 = if (pasted) (if (emoji.same(x.emoji, q)) 0 else continue) else rank(x.match(q_uni) orelse continue, q);
+        found.append(a, .{ .e = .{ .e = x.emoji, .names = x.names }, .score = sc }) catch break;
     }
     // fora da tabela (tom de pele, por exemplo): manda como veio
     if (pasted and found.items.len == 0 and q.len <= 64) found.append(a, .{ .e = .{ .e = a.dupe(u8, q) catch q }, .score = 0 }) catch {};
@@ -366,7 +372,7 @@ pub fn draw(app: *App) void {
     _ = g.text(inner.x, inner.y, t.glyph(.prompt), .{ .fg = t.get(.accent), .style = .{ .bold = true } });
     app.overlay_input.render(g, .{ .x = inner.x + 2, .y = inner.y, .w = inner.w - 2, .h = 1 }, .{
         .fg = t.get(.foreground),
-        .placeholder = "procurar pelo nome em inglês (joy, heart…) ou colar um emoji",
+        .placeholder = "procurar pelo nome (coração, joia, heart…) ou colar um emoji",
         .placeholder_fg = t.get(.tertiary_foreground),
     });
 

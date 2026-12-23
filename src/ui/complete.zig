@@ -184,14 +184,16 @@ pub fn collect(a: std.mem.Allocator, store: *Store, server_id: ?[]const u8, chan
         },
         .emoji => {
             // do servidor (imagem) e unicode; o do servidor vem antes no empate
+            var fb: [64]u8 = undefined;
+            const q = emoji.fold(&fb, tok.query);
             var eit = store.emojis.map.iterator();
             while (eit.next()) |e| {
                 const name = e.value_ptr.name;
-                const s = matchScore(name, tok.query) orelse continue;
+                const s = matchScore(name, q) orelse continue;
                 top.offer(.{ .kind = .emoji, .label = name, .insert = name, .ref = e.key_ptr.*, .score = s });
             }
             var it = emoji.iter();
-            while (it.next()) |x| if (x.match(tok.query)) |m| {
+            while (it.next()) |x| if (x.match(q)) |m| {
                 top.offer(.{ .kind = .emoji, .label = m.name, .detail = x.emoji, .insert = x.emoji, .score = m.score });
             };
         },
@@ -361,6 +363,9 @@ test "emojis unicode da tabela" {
     try std.testing.expectEqualStrings(":joy:", items[0].label);
     try std.testing.expectEqualStrings("😂", items[0].insert);
     try std.testing.expect(items[0].raw == null);
+    const pt = try collect(arena.allocator(), &s, null, null, findToken(":coração", ":coração".len).?);
+    try std.testing.expectEqualStrings(":coracao:", pt[0].label);
+    try std.testing.expectEqualStrings("❤️", pt[0].insert);
 }
 
 test "comandos no autocompletar" {

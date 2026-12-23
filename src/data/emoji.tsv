@@ -1,1788 +1,1766 @@
-# Nomes curtos de emoji (:nome:) do cliente oficial do Stoat.
-# Origem: stoatchat/for-web packages/client/components/ui/emojiMapping.json
-# (AGPL-3.0, ver LICENSES/; o resto do toca é WTFPL), commit 2943bdc. Formato: emoji<TAB>nome[ nome…]
-😀	smile
-😃	smile-with-big-eyes
-😄	grin
-😁	grinning
-😆	laughing
-😅	grin-sweat
-😂	joy
-🤣	rofl
-😭	loudly-crying sob
-😉	wink
-😗	kissing
-😙	kissing-smiling-eyes
-😚	kissing-closed-eyes
-😘	kissing-heart
-🥰	heart-face 3-hearts
-😍	heart-eyes
-🤩	star-struck
-🥳	partying-face
-🫠	melting
-🙃	upside-down-face
-🙂	slightly-happy
-🥲	happy-cry
-🥹	holding-back-tears
-😊	blush
-☺️	warm-smile
-😌	relieved
-🙂‍↕️	head-nod
-🙂‍↔️	head-shake
-😏	smirk
-🤤	drool
-😋	yum
-😛	stuck-out-tongue
-😝	squinting-tongue
-😜	winky-tongue
-🤪	zany-face
-🫪	distorted-face
-😔	pensive
-🥺	pleading
-😬	grimacing
-😑	expressionless
-😐	neutral-face
-😶	mouth-none
-😶‍🌫️	face-in-clouds lost
-🫥	dotted-line-face invisible
-🤐	zipper-face
-🫡	salute
-🤔	thinking-face thinking
-🤫	shushing-face
-🫢	hand-over-mouth
-🤭	smiling-eyes-with-hand-over-mouth chuckling
-🥱	yawn
-🤗	hug-face
-🫣	peeking
-😱	screaming
-🤨	raised-eyebrow
-🧐	monocle
-😒	unamused
-🙄	rolling-eyes
-😮‍💨	exhale
-😤	triumph
-😠	angry
-😡	rage
-🤬	cursing
-😞	sad
-😓	sweat downcast
-😟	worried
-😥	concerned
-😢	cry
-☹️	big-frown
-🙁	frown
-🫤	diagonal-mouth
-😕	slightly-frowning
-😰	anxious-with-sweat
-😨	scared
-😧	anguished
-😦	gasp
-😮	mouth-open
-😯	surprised hushed
-😲	astonished
-😳	flushed
-🤯	mind-blown exploding-head
-😖	scrunched-mouth confounded zigzag-mouth
-😣	scrunched-eyes persevering
-😩	weary
-😫	distraught
-😵	x-eyes
-😵‍💫	dizzy-face
-🫨	shaking-face
-🥴	woozy
-🥵	hot-face sweat-face
-🥶	cold-face
-🤢	sick nauseated
-🤮	vomit
-🫩	tired bags-under-eyes
-😴	sleep
-😪	sleepy
-🤧	sneeze
-🤒	thermometer-face
-🤕	bandage-face
-😷	mask
-🤥	liar
-😇	halo innocent
-🤠	cowboy
-🤑	money-face
-🤓	nerd-face
-😎	sunglasses-face
-🥸	disguise
-🤡	clown
-💩	poop
-😈	imp-smile
-👿	imp-frown
-👻	ghost
-💀	skull
-☠️	skull-and-crossbones
-🤖	robot
-👹	ogre
-👺	goblin
-☃️	snowman-with-snow
-⛄	snowman
-👽	alien
-👾	alien-monster
-🌚	moon-face-new
-🌝	moon-face-full
-🌞	sun-with-face
-🌛	moon-face-first-quarter
-🌜	moon-face-last-quarter
-😺	smiley-cat
-😸	smile-cat
-😹	joy-cat
-😻	heart-eyes-cat
-😼	smirk-cat
-😽	kissing-cat
-🙀	scream-cat
-😿	crying-cat-face
-😾	pouting-cat
-🙈	see-no-evil-monkey
-🙉	hear-no-evil-monkey
-🙊	speak-no-evil-monkey
-💫	dizzy
-⭐	star
-🌟	glowing-star
-✨	sparkles
-⚡	electricity zap lightning
-💥	collision
-🫯	fight
-💢	anger
-💨	dash poof
-💤	zzz
-🕳️	hole
-🔥	fire burn lit
-💯	100 one-hundred hundred points
-🎉	party-popper tada pop
-🎊	confetti-ball
-❤️	red-heart
-🧡	orange-heart
-💛	yellow-heart
-💚	green-heart
-🩵	light-blue-heart
-💙	blue-heart
-💜	purple-heart
-🤎	brown-heart
-🖤	black-heart
-🩶	grey-heart gray-heart
-🤍	white-heart
-🩷	pink-heart
-💘	cupid
-💝	gift-heart
-💖	sparkling-heart
-💗	heart-grow
-💓	beating-heart
-💞	revolving-hearts
-💕	two-hearts
-💌	love-letter
-💟	heart-box
-♥️	heart
-❣️	heart-exclamation-point
-❤️‍🩹	bandaged-heart
-💔	broken-heart
-❤️‍🔥	fire-heart
-💋	kiss
-🫂	hugging
-👥	busts-in-silhouette
-👤	bust-in-silhouette
-🗣️	speaking-head
-👣	footprints
-🫆	fingerprint
-💦	sweat-droplets
-🧠	brain
-🫀	anatomical-heart
-🫁	lungs
-🩸	blood
-🦠	microbe virus
-🦷	tooth
-🦴	bone
-👀	eyes
-👁️	eye
-👄	mouth
-🫦	biting-lip
-👅	tongue
-👃	nose
-👂	ear
-🦻	hearing-aid
-🦶	foot
-🦵	leg
-🦿	leg-mechanical
-🦾	arm-mechanical
-💪	muscle flex bicep strong
-👏	clap
-👍	thumbs-up +1
-👎	thumbs-down
-🫶	heart-hands
-🙌	raising-hands hooray
-👐	open-hands
-🤲	palms-up
-🤜	fist-rightwards
-🤛	fist-leftwards
-✊	raised-fist
-👊	fist bump
-🫳	palm-down drop
-🫴	palm-up throw
-🫱	rightwards-hand
-🫲	leftwards-hand
-🫸	push-rightwards
-🫷	push-leftwards
-👋	wave
-🤚	back-hand
-🖐️	palm
-✋	raised-hand
-🖖	vulcan prosper spock
-🤟	love-you-gesture
-🤘	metal horns
-✌️	v peace-hand victory
-🤞	crossed-fingers
-🫰	hand-with-index-finger-and-thumb-crossed snap finger-heart
-🤙	call-me-hand
-🤌	pinched-fingers
-🤏	pinch
-👌	ok
-🫵	pointing
-👉	point-right
-👈	point-left
-☝️	index-finger
-👆	point-up
-👇	point-down
-🖕	middle-finger
-✍️	writing-hand
+# Emojis do toca: emoji<TAB>nome[ nome…]. O primeiro nome é o mostrado.
+# Escrita à mão para o toca (WTFPL). Nomes sem acento: a busca ignora os acentos.
+# Linhas "== título" abrem uma seção do seletor.
+== Rostos
+😀	sorriso feliz smile grinning
+😃	sorrisao alegre smiley
+😄	sorriso-olhos-felizes smile-eyes
+😁	sorriso-de-dentes beaming grin
+😆	gargalhada laughing xd
+😅	riso-nervoso ufa sweat-smile
+🤣	rolando-de-rir rofl
+😂	chorando-de-rir risada kkk joy lol
+🙂	sorriso-leve slight-smile
+🙃	cabeca-para-baixo ironia upside-down
+🫠	derretendo melting
+😉	piscadela piscando wink
+😊	corado contente blush
+☺️	sorriso-timido relaxed
+😇	anjinho santo innocent halo
+🥰	cheio-de-amor apaixonado smiling-hearts
+😍	olhos-de-coracao apaixonado heart-eyes
+🤩	olhos-de-estrela fa star-struck
+😘	beijo-com-coracao mandando-beijo kissing-heart
+😗	beijinho kissing
+😚	beijo-de-olhos-fechados
+😙	beijo-sorrindo
+🥲	sorriso-com-lagrima happy-tear
+🥹	segurando-o-choro emocionado holding-tears
+😋	delicia gostoso yum
+😛	lingua-de-fora tongue
+😜	lingua-e-piscadela brincalhao
+🤪	doidinho maluco zany
+😝	lingua-de-olhos-fechados
+🤑	boca-de-dinheiro rico money-mouth
+🤗	abraco hug
+🤭	risinho mao-na-boca giggle
+🫢	espanto-com-a-mao opa gasp
+🫣	espiando entre-os-dedos peeking
+🤫	silencio segredo shush
+🤔	pensando hmm thinking
+🫡	continencia sim-senhor salute
+🤐	boca-de-ziper zipper-mouth
+🤨	sobrancelha-erguida desconfiado raised-eyebrow
+😐	neutro indiferente neutral
+😑	sem-expressao expressionless
+😶	sem-boca mudo no-mouth
+🫥	pontilhado sumindo dotted-face
+😶‍🌫️	rosto-nas-nuvens in-clouds
+😏	sorriso-malicioso smirk
+😒	sem-graca emburrado unamused
+🙄	revirando-os-olhos eye-roll
+😬	careta sem-jeito grimacing
+😮‍💨	suspiro alivio exhaling
+🤥	mentiroso nariz-de-pinoquio lying
+🫨	tremendo abalado shaking
+🫪	distorcido distorted
+🙂‍↔️	dizendo-que-nao head-shake
+🙂‍↕️	dizendo-que-sim nod
+😌	aliviado sereno relieved
+😔	pensativo cabisbaixo pensive
+😪	sonolento sleepy
+🤤	babando drooling
+😴	dormindo zzz sleeping
+🥱	bocejo tedio yawn
+🫩	olheiras sem-dormir bags-under-eyes
+😷	mascara doente mask
+🤒	febre termometro-na-boca fever
+🤕	cabeca-enfaixada machucado hurt
+🤢	enjoo nojo nauseated
+🤮	vomitando vomit
+🤧	espirro gripe sneezing
+🥵	calor suando hot
+🥶	congelando frio cold
+🥴	zonzo bebado woozy
+😵	nocauteado olhos-de-x knocked-out
+😵‍💫	olhos-em-espiral tontura dizzy-eyes
+🤯	cabeca-explodindo chocante mind-blown exploding-head
+🤠	cauboi cowboy
+🥳	festejando aniversario partying
+🥸	disfarce bigode-falso disguise
+😎	oculos-escuros descolado cool
+🤓	nerd dentuco
+🧐	monoculo analisando monocle
+😕	confuso confused
+🫤	boca-torta tanto-faz meh
+😟	preocupado worried
+🙁	tristinho slight-frown
+☹️	carrancudo triste frown
+😮	boca-aberta surpreso wow
+😯	admirado hushed
+😲	pasmo chocado astonished
+😳	vermelho-de-vergonha envergonhado flushed
+🥺	suplicando por-favor pleading
+😦	desanimado boquiaberto
+😧	angustiado anguished
+😨	com-medo assustado fearful
+😰	suando-frio ansioso anxious
+😥	triste-mas-aliviado
+😢	chorando lagrima cry
+😭	aos-prantos chorando-muito sob
+😱	gritando-de-medo panico scream
+😖	atormentado confounded
+😣	aguentando persevere
+😞	decepcionado disappointed
+😓	gota-de-suor abatido sweat
+😩	exausto weary
+😫	esgotado cansado tired
+😤	bufando determinado huffing triumph
+😡	furioso com-raiva rage
+😠	bravo zangado angry
+🤬	xingando palavrao cursing
+😈	diabinho travesso devil
+👿	diabo-zangado imp
+💀	caveira morri skull
+☠️	caveira-e-ossos veneno crossbones
+💩	coco cocozinho poop
+🤡	palhaco clown
+👹	ogro oni ogre
+👺	tengu duende goblin
+👻	fantasma ghost boo
+👽	alienigena et alien
+👾	invasor-espacial joguinho alien-monster
+🤖	robo robot bot
+🎃	abobora-de-halloween jack-o-lantern
+😺	gato-feliz smiley-cat
+😸	gato-sorrindo-de-dentes
+😹	gato-chorando-de-rir joy-cat
+😻	gato-apaixonado heart-eyes-cat
+😼	gato-malicioso smirk-cat
+😽	gato-beijando kissing-cat
+🙀	gato-assustado scream-cat
+😿	gato-chorando crying-cat
+😾	gato-emburrado pouting-cat
+🙈	nao-vejo macaco-olhos see-no-evil
+🙉	nao-ouco macaco-ouvidos hear-no-evil
+🙊	nao-falo macaco-boca speak-no-evil
+== Corações e emoções
+❤️	coracao coracao-vermelho amor heart red-heart
+🧡	coracao-laranja orange-heart
+💛	coracao-amarelo yellow-heart
+💚	coracao-verde green-heart
+🩵	coracao-azul-claro light-blue-heart
+💙	coracao-azul blue-heart
+💜	coracao-roxo purple-heart
+🩷	coracao-rosa pink-heart
+🖤	coracao-preto black-heart
+🩶	coracao-cinza gray-heart
+🤍	coracao-branco white-heart
+🤎	coracao-marrom brown-heart
+💔	coracao-partido broken-heart
+❤️‍🔥	coracao-em-chamas heart-on-fire
+❤️‍🩹	coracao-remendado mending-heart
+❣️	coracao-exclamacao heart-exclamation
+💕	dois-coracoes two-hearts
+💞	coracoes-girando revolving-hearts
+💓	coracao-batendo heartbeat
+💗	coracao-crescendo growing-heart
+💖	coracao-brilhante sparkling-heart
+💘	coracao-flechado cupido cupid
+💝	coracao-com-laco heart-ribbon
+💟	enfeite-de-coracao heart-decoration
+♥️	copas heart-suit
+💌	carta-de-amor love-letter
+💋	marca-de-beijo batom kiss
+💯	cem nota-cem hundred
+💢	raiva-de-gibi anger
+💥	explosao boom collision
+💫	tontura estrelinhas dizzy
+💦	gotas respingo splash
+💨	vento-rapido correndo dash
+🕳️	buraco hole
+💬	balao-de-fala mensagem speech
+👁️‍🗨️	olho-no-balao testemunha eye-in-speech
+🗨️	balao-a-esquerda
+🗯️	balao-de-raiva
+💭	balao-de-pensamento thought
+💤	sono roncando zzz
+🫯	nuvem-de-briga confusao fight-cloud
+== Mãos e corpo
+👋	tchau oi acenando wave
+🤚	dorso-da-mao raised-back
+🖐️	mao-aberta cinco-dedos
+✋	pare mao-levantada stop hand
+🖖	vulcano vida-longa spock vulcan
+🫱	mao-para-a-direita
+🫲	mao-para-a-esquerda
+🫳	mao-soltando palma-para-baixo
+🫴	mao-oferecendo palma-para-cima
+🫷	empurrando-a-esquerda push-left
+🫸	empurrando-a-direita push-right
+👌	ok perfeito ok-hand
+🤌	dedos-juntos italiano pinched
+🤏	pouquinho beliscando pinch
+✌️	paz-e-amor vitoria peace
+🤞	dedos-cruzados boa-sorte fingers-crossed
+🫰	coracao-de-dedos estalo finger-heart
+🤟	eu-te-amo ily
+🤘	rock chifrinho horns
+🤙	me-liga hang-loose call-me
+👈	aponta-esquerda point-left
+👉	aponta-direita point-right
+👆	aponta-cima point-up
+🖕	dedo-do-meio middle-finger
+👇	aponta-baixo point-down
+☝️	indicador-para-cima um-momento
+🫵	voce apontando-para-voce you
+👍	joia legal positivo thumbsup thumbs-up like
+👎	negativo nao-gostei thumbsdown thumbs-down dislike
+✊	punho-erguido fist
+👊	soco punch
+🤛	punho-a-esquerda
+🤜	punho-a-direita
+👏	palmas parabens clap
+🙌	maos-ao-alto comemorando raised-hands
+🫶	maos-de-coracao heart-hands
+👐	maos-abertas open-hands
+🤲	palmas-juntas palms-up
+🤝	aperto-de-maos fechado handshake
+🙏	por-favor obrigado rezando pray thanks
+✍️	escrevendo writing
+💅	esmalte unha nail-polish
 🤳	selfie
-🙏	folded-hands please pray hope wish thank-you high-five
-💅	nail-care
-🤝	handshake
-🙇	bow
-🙋	raising-hand
-💁	tipping-hand
-🙆	gesture-ok
-🙅	no-gesture no-good denied halt
-🤷	shrug
-🤦	facepalm
-🙍	frowning
-🙎	pouting
-🧏	deaf
-💆	massage
-💇	haircut
-🧖	sauna steamy
-🛀	bathe
-🛌	in-bed
-🧘	yoga meditation lotus-position
-🧍	standing
-🤸	cartwheel
-🧎	kneeling
-🧑‍🦼	person-in-motorized-wheelchair
-🧑‍🦽	person-in-manual-wheelchair
-🧑‍🦯	walking-with-cane blind
-🚶	walking
-🏃	running
-⛹️	bouncing-ball
-🤾	handball
-🚴	biking
-🚵	mountain-biking
-🧗	climbing
-🏋️	lifting-weights
-🤼	wrestling
-🤼‍♂️	wrestling-men
-🤼‍♀️	wrestling-women
-🤹	juggling
-🏌️	golfing
-🏇	horse-racing
-🤺	fencing
-⛷️	skier
-🏂	snowboarder
-🪂	parachute
-🏄	surfing
-🚣	rowing-boat
-🏊	swimming
-🤽	water-polo
-🧜	merperson
-🧚	fairy
-🧞	genie
-🧝	elf
-🧙	mage
-🧛	vampire
-🧟	zombie
-🧌	troll
-🫈	hairy-creature
-🦸	superhero
-🦹	supervillain
-🧑‍🎄	mx-claus
+💪	forca musculo biceps strong
+🦾	braco-mecanico mechanical-arm
+🦿	perna-mecanica mechanical-leg
+🦵	perna leg
+🦶	pe foot
+👂	orelha ouvido ear
+🦻	aparelho-auditivo hearing-aid
+👃	nariz nose
+🧠	cerebro brain
+🫀	coracao-humano anatomical-heart
+🫁	pulmoes lungs
+🦷	dente tooth
+🦴	osso bone
+👀	olhos olhando eyes
+👁️	olho eye
+👅	lingua tongue-body
+👄	boca labios mouth lips
+🫦	mordendo-o-labio biting-lip
+🩸	gota-de-sangue blood
+🦠	microbio virus microbe
+👣	pegadas footprints
+🫆	impressao-digital fingerprint
+== Pessoas
+👶	bebe baby
+🧒	crianca child
+👦	menino boy
+👧	menina girl
+🧑	pessoa person
+👱	pessoa-loira blond
+👨	homem man
+👩	mulher woman
+🧔	barba beard
+🧑‍🦰	pessoa-ruiva redhead
+🧑‍🦱	pessoa-de-cabelo-cacheado curly
+🧑‍🦳	pessoa-de-cabelo-branco white-hair
+🧑‍🦲	pessoa-careca bald
+🧓	pessoa-idosa older-person
+👴	vovo idoso old-man
+👵	vovo idosa old-woman
+🙍	franzindo-a-testa frowning-person
+🙎	fazendo-bico pouting
+🙅	nem-pensar bracos-cruzados no-good
+🙆	tudo-certo bracos-em-o ok-person
+💁	informacao mao-estendida tipping-hand
+🙋	eu mao-erguida raising-hand
+🧏	pessoa-surda deaf
+🙇	reverencia desculpa bow
+🤦	mao-na-testa facepalm
+🤷	sei-la dando-de-ombros shrug
+🧑‍⚕️	medico saude doctor
+🧑‍🎓	estudante formando student
+🧑‍🏫	professor teacher
+🧑‍⚖️	juiz judge
+🧑‍🌾	agricultor fazendeiro farmer
+🧑‍🍳	cozinheiro chef cook
+🧑‍🔧	mecanico mechanic
+🧑‍🏭	operario soldador factory-worker
+🧑‍💼	escritorio executivo office-worker
+🧑‍🔬	cientista scientist
+🧑‍💻	programador computador coder technologist
+🧑‍🎤	cantor singer
+🧑‍🎨	artista pintor artist
+🧑‍✈️	piloto pilot
+🧑‍🚀	astronauta astronaut
+🧑‍🚒	bombeiro firefighter
+👮	policial police
+🕵️	detetive espiao detective
+💂	guarda-real guard
 🥷	ninja
-💂	guard
-🫅	royalty
-🤵	tuxedo
-👰	veil
-🧑‍🚀	astronaut
-👷	construction-worker
-👮	police
-🕵️	detective
-🧑‍✈️	pilot
-🧑‍🔬	scientist
-🧑‍⚕️	health-worker doctor nurse
-🧑‍🔧	mechanic
-🧑‍🏭	factory-worker
-🧑‍🚒	firefighter
-🧑‍🌾	farmer
-🧑‍🏫	teacher
-🧑‍🎓	student
-🧑‍💼	office-worker business-person
-🧑‍⚖️	judge
-🧑‍💻	technologist person-at-computer
-🧑‍🎤	singer
-🧑‍🎨	artist
-🧑‍🍳	cook
-👳	turban
-🧕	headscarf
-👲	gua-pi-mao
-👼	angel
-👶	baby
-🧒	child
-🧑	adult
-🧓	elder
-🧑‍🦳	white-hair
-🧑‍🦰	red-hair
-👱	blond-hair
-🧑‍🦱	curly-hair
-🧑‍🦲	bald
-🧔	beard
-🕴️	levitating-suit
-🧑‍🩰	dancer-person ballet-dancer
-💃	dancer-woman
-🕺	dancer-man
-👯	bunny-ears
-👯‍♂️	bunny-ears-men
-👯‍♀️	bunny-ears-women
-🧑‍🤝‍🧑	holding-hands
-👭	holding-hands-women
-👬	holding-hands-men
-👫	holding-hands-woman-and-man
-💏	kiss-people
-👩‍❤️‍💋‍👨	kiss-woman-and-man
-👨‍❤️‍💋‍👨	kiss-man-and-man
-👩‍❤️‍💋‍👩	kiss-woman-and-woman
-💑	people-with-heart
-👩‍❤️‍👨	heart-with-woman-and-man
-👨‍❤️‍👨	heart-with-man-and-man
-👩‍❤️‍👩	heart-with-woman-and-woman
-🫄	pregnant
-🤱	breast-feeding
-🧑‍🍼	person-feeding-baby
-💐	bouquet flowers
-🌹	rose
-🥀	wilted-flower
-🌺	hibiscus
-🌷	tulip
-🪷	lotus
-🌸	cherry-blossom
-💮	white-flower
-🏵️	rosette
-🪻	hyacinth
-🌻	sunflower
-🌼	blossom
-🍂	fallen-leaf
-🍁	maple-leaf
-🍄	mushroom
-🌾	ear-of-rice
-🌿	herb
-🌱	plant seed
-🍃	leaves
-☘️	shamrock
-🍀	luck four-leaf-clover
-🪴	potted-plant
-🌵	cactus
-🌴	palm-tree
-🪾	leafless-tree
-🌳	deciduous-tree
-🌲	evergreen-tree
-🪵	wood
-🪹	nest
-🪺	nest-with-eggs
-🪨	rock
-🛘	debris landslide
-⛰️	mountain
-🏔️	snow-mountain
-☃️	snowman-with-snow
-⛄	snowman
-🌡️	thermometer
-🔥	fire burn lit
-🌋	volcano
-🏜️	desert
-🏞️	national-park
-🌅	sunrise
-🌄	sunrise-over-mountains
-🏝️	desert-island
-🏖️	beach
-🌊	ocean
-🌬️	wind-face
-❄️	snowflake winter cold
-🌀	cyclone
-🌪️	tornado
-⚡	electricity zap lightning
-☔	umbrella-in-rain
-🌈	rainbow
-💧	droplet
-☁️	cloud
-🌨️	cloud-with-snow
-🌧️	rain-cloud
-🌩️	cloud-with-lightning
-⛈️	cloud-with-lightning-and-rain
-🌦️	sun-behind-rain-cloud
-🌥️	sun-behind-large-cloud
-⛅	partly-sunny
-🌤️	sun-behind-small-cloud
-☀️	sunny
-🌞	sun-with-face
-🌝	moon-face-full
-🌚	moon-face-new
-🌜	moon-face-last-quarter
-🌛	moon-face-first-quarter
-🌙	crescent-moon
-⭐	star
-🌟	glowing-star
-✨	sparkles
-🕳️	hole
-🪐	ringed-planet
-🌍	globe-showing-europe-africa
-🌎	globe-showing-americas
-🌏	globe-showing-asia-australia
-🌫️	fog
-🌠	shooting-star
-🌌	milky-way
-☄️	comet
-🌑	new-moon
-🌒	waxing-crescent-moon
-🌓	first-quarter-moon
-🌔	waxing-gibbous-moon
-🌕	full-moon
-🌖	waning-gibbous-moon
-🌗	last-quarter-moon
-🌘	waning-crescent-moon
-🙈	see-no-evil-monkey
-🙉	hear-no-evil-monkey
-🙊	speak-no-evil-monkey
-🐵	monkey-face
-🦁	lion-face
-🐯	tiger-face
-🐱	cat-face
-🐶	dog-face
-🐺	wolf
-🐻	bear-face
-🐻‍❄️	polar-bear
-🐨	koala
-🐼	panda
-🐹	hamster
-🐭	mouse-face
-🐰	rabbit-face
-🦊	fox-face
-🐮	cow-face
-🐷	pig-face
-🐽	snout
-🐗	boar
-🦄	unicorn
-🐴	horse-face
-🫎	moose
-🐲	dragon-face
-🦎	lizard
-🐉	dragon
-🦖	t-rex
-🦕	dinosaur
-🐢	turtle
-🐊	crocodile
-🐍	snake
-🐸	frog
-🐇	rabbit
-🐁	mouse
-🐀	rat
-🐈	cat
-🐈‍⬛	black-cat
+👷	pedreiro obra construction-worker
+🫅	realeza coroado person-crown
+🤴	principe prince
+👸	princesa princess
+👳	turbante turban
+👲	chapeu-chines skullcap
+🧕	veu hijab headscarf
+🤵	noivo smoking tuxedo
+👰	noiva vestido-de-noiva bride
+🤰	gravida mulher-gravida pregnant-woman
+🫃	homem-gravido pregnant-man
+🫄	pessoa-gravida pregnant
+🤱	amamentando breast-feeding
+🧑‍🍼	dando-mamadeira feeding-baby
+👼	anjo-bebe baby-angel
+🎅	papai-noel santa
+🤶	mamae-noel mrs-claus
+🧑‍🎄	noel mx-claus
+🦸	super-heroi superhero
+🦹	supervilao supervillain
+🧙	mago bruxo mage wizard
+🧚	fada fairy
+🧛	vampiro vampire
+🧜	sereia mermaid
+🧝	elfo elf
+🧞	genio-da-lampada genie
+🧟	zumbi zombie
+🧌	troll
+🫈	criatura-peluda pe-grande bigfoot
+💆	massagem massage
+💇	corte-de-cabelo haircut
+🚶	caminhando walking
+🧍	em-pe standing
+🧎	ajoelhado kneeling
+🧑‍🦯	pessoa-com-bengala white-cane-person
+🧑‍🦼	pessoa-em-cadeira-motorizada
+🧑‍🦽	pessoa-em-cadeira-de-rodas
+🏃	correndo corrida running
+💃	dancarina dancando dancing
+🕺	dancarino man-dancing
+🧑‍🩰	bailarino bale ballet-dancer
+🕴️	levitando terno levitating
+👯	orelhas-de-coelho bunny-ears
+👯‍♂️	homens-com-orelhas-de-coelho
+👯‍♀️	mulheres-com-orelhas-de-coelho
+🧖	sauna vapor steamy
+🧗	escalada escalando climbing
+🤺	esgrima fencing
+🏇	corrida-de-cavalos horse-racing
+⛷️	esquiador skier
+🏂	snowboard
+🏌️	golfista golfing
+🏄	surfista surfe surfing
+🚣	remando barco-a-remo rowing
+🏊	nadando natacao swimming
+⛹️	quicando-a-bola bouncing-ball
+🏋️	halterofilismo peso weightlifting
+🚴	ciclista cycling
+🚵	ciclista-de-montanha mountain-biking
+🤸	estrelinha ginastica cartwheel
+🤼	luta wrestling
+🤼‍♂️	homens-lutando
+🤼‍♀️	mulheres-lutando
+🤽	polo-aquatico water-polo
+🤾	handebol handball
+🤹	malabarismo juggling
+🧘	meditando ioga lotus yoga
+🛀	no-banho bath
+🛌	na-cama descansando in-bed
+🧑‍🤝‍🧑	de-maos-dadas holding-hands
+👭	mulheres-de-maos-dadas
+👫	casal-de-maos-dadas couple
+👬	homens-de-maos-dadas
+💏	casal-se-beijando couple-kiss
+👩‍❤️‍💋‍👨	beijo-mulher-e-homem
+👨‍❤️‍💋‍👨	beijo-dois-homens
+👩‍❤️‍💋‍👩	beijo-duas-mulheres
+💑	casal-com-coracao couple-heart
+👩‍❤️‍👨	amor-mulher-e-homem
+👨‍❤️‍👨	amor-dois-homens
+👩‍❤️‍👩	amor-duas-mulheres
+👪	familia family
+🧑‍🧑‍🧒	familia-dois-adultos-e-uma-crianca
+🧑‍🧑‍🧒‍🧒	familia-dois-adultos-e-duas-criancas
+🧑‍🧒	familia-um-adulto-e-uma-crianca
+🧑‍🧒‍🧒	familia-um-adulto-e-duas-criancas
+🗣️	falando cabeca-falando speaking
+👤	silhueta usuario bust
+👥	silhuetas usuarios busts
+🫂	abracados consolo people-hugging
+== Animais
+🐶	cachorro cara-de-cachorro dog
+🐕	cachorro-inteiro
+🦮	cao-guia guide-dog
+🐕‍🦺	cao-de-servico service-dog
 🐩	poodle
-🐕	dog
-🦮	guide-dog
-🐕‍🦺	service-dog
-🐖	pig
-🐎	racehorse
-🫏	donkey
-🐄	cow
-🐂	ox
-🐃	water-buffalo
-🦬	bison
-🐏	ram
-🐑	sheep ewe
-🐐	goat
-🦌	deer
-🦙	llama
-🦥	sloth
-🦘	kangaroo
+🐺	lobo wolf
+🦊	raposa fox
+🦝	guaxinim raccoon
+🐱	gato cara-de-gato cat
+🐈	gato-inteiro
+🐈‍⬛	gato-preto black-cat
+🦁	leao lion
+🐯	tigre cara-de-tigre tiger
+🐅	tigre-inteiro
+🐆	leopardo onca leopard jaguar
+🐴	cavalo cara-de-cavalo horse
+🐎	cavalo-correndo racehorse
+🫎	alce moose
+🫏	burro jumento donkey
+🦄	unicornio unicorn
 🦓	zebra
-🐘	elephant
-🦣	mammoth
-🦏	rhino rhinoceros
-🦛	hippo
-🦒	giraffe
-🐆	leopard
-🐅	tiger
-🐒	monkey
-🦍	gorilla
-🦧	orangutan
-🐪	camel
-🐫	bactrian-camel
-🐿️	chipmunk
-🦫	beaver
-🦝	raccoon
-🦨	skunk
-🦡	badger
-🦔	hedgehog
-🦦	otter
-🦇	bat
-🪽	wing
-🪶	feather
-🐦	bird
-🐦‍⬛	black-bird
-🐓	rooster
-🐔	chicken
-🐣	hatching-chick
-🐤	baby-chick
-🐥	hatched-chick
-🦅	eagle
-🦉	owl
-🦜	parrot
-🕊️	peace dove
+🦌	veado cervo deer
+🦬	bisao bison
+🐮	vaca cara-de-vaca cow
+🐄	vaca-inteira
+🐂	touro boi ox
+🐃	bufalo water-buffalo
+🐷	porco cara-de-porco pig
+🐖	porco-inteiro
+🐗	javali boar
+🐽	focinho-de-porco pig-nose
+🐏	carneiro ram
+🐑	ovelha sheep
+🐐	cabra bode goat
+🐪	dromedario camelo-de-uma-corcova
+🐫	camelo camel
+🦙	lhama llama
+🦒	girafa giraffe
+🐘	elefante elephant
+🦣	mamute mammoth
+🦏	rinoceronte rhino
+🦛	hipopotamo hippo
+🐭	rato camundongo cara-de-rato mouse
+🐁	camundongo-inteiro
+🐀	ratazana rat
+🐹	hamster
+🐰	coelho cara-de-coelho rabbit bunny
+🐇	coelho-inteiro
+🐿️	esquilo chipmunk squirrel
+🦫	castor beaver
+🦔	ourico hedgehog
+🦇	morcego bat
+🐻	urso bear
+🐻‍❄️	urso-polar polar-bear
+🐨	coala koala
+🐼	panda
+🦥	preguica bicho-preguica sloth
+🦦	lontra otter
+🦨	gamba skunk
+🦘	canguru kangaroo
+🦡	texugo badger
+🐵	macaco cara-de-macaco monkey
+🐒	macaquinho
+🦍	gorila gorilla
+🦧	orangotango orangutan
+🐾	patinhas paws
+🦃	peru turkey-bird
+🐔	galinha chicken
+🐓	galo rooster
+🐣	pintinho-nascendo hatching
+🐤	pintinho baby-chick
+🐥	pintinho-de-frente
+🐦	passaro bird
+🐦‍⬛	passaro-preto corvo black-bird
+🐦‍🔥	fenix phoenix
+🐧	pinguim penguin tux linux
+🕊️	pomba paz dove
+🦅	aguia eagle
+🦆	pato duck
+🦢	cisne swan
+🪿	ganso goose
+🦉	coruja owl
 🦤	dodo
-🦢	swan
-🦆	duck
-🪿	goose
+🪶	pena feather
 🦩	flamingo
-🦚	peacock
-🐦‍🔥	phoenix
-🦃	turkey
-🐧	penguin
-🦭	seal
-🦈	shark
-🫍	orca
-🐬	dolphin
-🐋	humpback-whale
-🐳	whale
-🐟	fish
-🐠	tropical-fish
-🐡	blowfish
-🦐	shrimp
-🦞	lobster
-🦀	crab
-🦑	squid
-🐙	octopus
-🪼	jellyfish
-🦪	oyster
+🦚	pavao peacock
+🦜	papagaio arara parrot
+🪽	asa wing
+🐸	sapo ra frog
+🐊	jacare crocodilo crocodile
+🐢	tartaruga turtle
+🦎	lagarto zig lizard
+🐍	cobra python snake
+🐲	cara-de-dragao dragon-face
+🐉	dragao dragon
+🦕	dinossauro braquiossauro dinosaur sauropod
+🦖	tiranossauro t-rex
+🐳	baleia-jorrando spouting-whale
+🐋	baleia whale
+🫍	orca baleia-assassina
+🐬	golfinho dolphin
+🦭	foca seal
+🐟	peixe fish
+🐠	peixe-tropical tropical-fish
+🐡	baiacu blowfish
+🦈	tubarao shark
+🐙	polvo octopus
+🐚	concha shell
 🪸	coral
-🫧	bubbles
-🦂	scorpion
-🕷️	spider
-🕸️	spider-web
-🐚	shell
-🐌	snail
-🐜	ant
-🦗	cricket
-🪲	beetle
-🦟	mosquito
-🪳	cockroach
-🪰	fly
-🐝	bee
-🐞	lady-bug
-🦋	butterfly
-🐛	bug
-🪱	worm
-🦠	microbe virus
-🐾	paw-prints
-🍓	strawberry
-🍒	cherries
-🍎	red-apple
-🍅	tomato
-🌶️	hot-pepper
-🍉	watermelon
-🍑	peach
-🍊	tangerine orange mandarin
-🥕	carrot
-🥭	mango
-🍍	pineapple
+🪼	agua-viva medusa jellyfish
+🦀	caranguejo siri crab rust
+🦞	lagosta lobster
+🦐	camarao shrimp
+🦑	lula squid
+🦪	ostra oyster
+🐌	caracol lesma lento snail
+🦋	borboleta butterfly
+🐛	lagarta inseto bug
+🐜	formiga ant
+🐝	abelha bee
+🪲	besouro beetle
+🐞	joaninha ladybug
+🦗	grilo cricket
+🪳	barata cockroach
+🕷️	aranha spider
+🕸️	teia web
+🦂	escorpiao scorpion
+🦟	mosquito pernilongo dengue
+🪰	mosca fly
+🪱	minhoca verme worm
+== Plantas, céu e tempo
+💐	buque flores bouquet
+🌸	flor-de-cerejeira cherry-blossom
+💮	flor-branca white-flower
+🪷	lotus
+🏵️	roseta rosette
+🌹	rosa rose
+🥀	flor-murcha wilted
+🌺	hibisco hibiscus
+🌻	girassol sunflower
+🌼	margarida flor blossom flower
+🌷	tulipa tulip
+🪻	jacinto hyacinth
+🌱	broto muda seedling
+🪴	planta-no-vaso potted-plant
+🌲	pinheiro evergreen
+🌳	arvore tree
+🌴	palmeira coqueiro palm
+🪾	arvore-sem-folhas leafless-tree
+🌵	cacto cactus
+🌾	trigo arroz-em-ramo wheat
+🌿	erva folhas herb
+☘️	trevo shamrock
+🍀	trevo-de-quatro-folhas sorte clover
+🍁	folha-de-bordo maple-leaf
+🍂	folhas-secas outono autumn
+🍃	folhas-ao-vento leaves
+🍄	cogumelo mushroom
+🪹	ninho-vazio empty-nest
+🪺	ninho-com-ovos nest
+🪨	pedra rocha rock
+🪵	lenha madeira wood
+🌑	lua-nova new-moon
+🌒	lua-crescente-iluminando
+🌓	quarto-crescente first-quarter
+🌔	lua-quase-cheia
+🌕	lua-cheia full-moon
+🌖	lua-comecando-a-minguar
+🌗	quarto-minguante last-quarter
+🌘	lua-minguante waning
+🌙	lua noite moon
+🌚	cara-de-lua-nova moon-face
+🌛	cara-de-lua-crescente
+🌜	cara-de-lua-minguante
+🌝	cara-de-lua-cheia
+🌞	cara-de-sol sun-face
+☀️	sol dia sun
+🪐	saturno planeta planet
+⭐	estrela star
+🌟	estrela-brilhante glowing-star
+✨	brilhos novo sparkles
+🌠	estrela-cadente shooting-star
+🌌	via-lactea galaxia milky-way
+☁️	nuvem cloud
+⛅	sol-e-nuvem parcialmente-nublado
+⛈️	tempestade trovoada storm
+🌤️	sol-com-nuvenzinha
+🌥️	sol-atras-da-nuvem
+🌦️	sol-e-chuva casamento-de-viuva
+🌧️	chuva rain
+🌨️	nevando snowing
+🌩️	nuvem-com-raio
+🌪️	tornado furacao
+🌫️	neblina fog
+🌬️	vento soprando wind
+🌀	ciclone espiral cyclone
+🌈	arco-iris rainbow
+🌂	guarda-chuva-fechado closed-umbrella
+☂️	guarda-chuva-aberto umbrella
+☔	guarda-chuva-com-chuva rainy
+⛱️	guarda-sol beach-umbrella
+⚡	raio energia zap lightning
+❄️	floco-de-neve neve snowflake
+☃️	boneco-de-neve-nevando
+⛄	boneco-de-neve snowman
+☄️	cometa comet
+🔥	fogo quente fire lit
+💧	gota agua droplet
+🌊	onda mar wave-water
+🫧	bolhas bubbles
+== Comida e bebida
+🍇	uva uvas grapes
+🍈	melao melon
+🍉	melancia watermelon
+🍊	tangerina laranja mexerica orange
+🍋	limao-siciliano lemon
+🍋‍🟩	limao lime
 🍌	banana
-🌽	ear-of-corn
-🍋	lemon
-🍋‍🟩	lime
-🍈	melon
-🍐	pear
-🫛	pea-pod
-🥬	leafy-green
-🫑	bell-pepper
-🍏	green-apple
-🥝	kiwi-fruit
-🥑	avocado
-🫒	olive
-🥦	broccoli
-🥒	cucumber
-🫐	blueberries
-🍇	grapes
-🍆	eggplant
-🍠	roasted-sweet-potato
-🫜	root-vegetable beet turnip
-🥥	coconut
-🥔	potato
-🍄‍🟫	brown-mushroom
-🧅	onion
-🫚	ginger
-🧄	garlic
-🫘	beans
-🌰	chestnut
-🥜	peanuts
-🍞	bread
-🫓	flatbread
+🍍	abacaxi pineapple
+🥭	manga mango
+🍎	maca maca-vermelha apple
+🍏	maca-verde green-apple
+🍐	pera pear
+🍑	pessego bumbum peach
+🍒	cereja cherries
+🍓	morango strawberry
+🫐	mirtilo blueberries
+🥝	kiwi
+🍅	tomate tomato
+🫒	azeitona olive
+🥥	coco-verde coconut
+🥑	abacate avocado
+🍆	berinjela eggplant
+🥔	batata potato
+🥕	cenoura carrot
+🌽	milho corn
+🌶️	pimenta hot-pepper
+🫑	pimentao bell-pepper
+🥒	pepino cucumber
+🥬	alface verdura leafy-green
+🥦	brocolis broccoli
+🧄	alho garlic
+🧅	cebola onion
+🥜	amendoim peanuts
+🫘	feijao beans
+🌰	castanha chestnut
+🫚	gengibre ginger
+🫛	ervilha pea
+🍄‍🟫	cogumelo-marrom brown-mushroom
+🫜	beterraba raiz root-vegetable
+🍞	pao bread
 🥐	croissant
-🥖	baguette-bread
-🥯	bagel
-🧇	waffle
-🥞	pancakes
-🍳	cooking
-🥚	egg
-🧀	cheese-wedge
-🥓	bacon
-🥩	cut-of-meat
-🍗	poultry-leg
-🍖	meat-on-bone
-🍔	hamburger
-🌭	hot-dog
-🥪	sandwich
+🥖	baguete pao-frances baguette
+🫓	pao-sirio flatbread
 🥨	pretzel
-🍟	french-fries
+🥯	bagel rosca
+🥞	panqueca pancakes
+🧇	waffle
+🧀	queijo cheese
+🍖	carne-com-osso meat-bone
+🍗	coxa-de-frango poultry-leg
+🥩	bife carne churrasco steak
+🥓	bacon
+🍔	hamburguer burger
+🍟	batata-frita fries
 🍕	pizza
-🫔	tamale
+🌭	cachorro-quente hot-dog
+🥪	sanduiche misto sandwich
 🌮	taco
 🌯	burrito
-🥙	stuffed-flatbread
-🧆	falafel
-🥘	shallow-pan-of-food
-🍝	spaghetti
-🥫	canned-food
+🫔	pamonha tamale
+🥙	kebab pao-recheado
+🧆	falafel bolinho
+🥚	ovo egg
+🍳	ovo-frito cozinhando cooking
+🥘	paella panela-de-comida
+🍲	ensopado sopa stew
 🫕	fondue
-🥣	bowl-with-spoon
-🥗	green-salad
-🍲	pot-of-food
-🍛	curry-rice
-🍜	steaming-bowl
-🦪	oyster
-🦞	lobster
+🥣	tigela-com-colher cereal
+🥗	salada salad
+🍿	pipoca popcorn
+🧈	manteiga butter
+🧂	sal salt
+🥫	enlatado canned
+🍱	marmita bento
+🍘	biscoito-de-arroz rice-cracker
+🍙	bolinho-de-arroz onigiri
+🍚	arroz rice
+🍛	curry arroz-com-curry
+🍜	lamen macarrao ramen
+🍝	espaguete macarronada spaghetti
+🍠	batata-doce sweet-potato
+🍢	oden espetinho
 🍣	sushi
-🍤	fried-shrimp
-🥡	takeout-box
-🍚	cooked-rice
-🍱	bento-box
-🥟	dumpling
-🍢	oden
-🍙	rice-ball
-🍘	rice-cracker
-🍥	fish-cake-with-swirl
+🍤	camarao-frito fried-shrimp
+🍥	naruto massa-de-peixe fish-cake
+🥮	bolo-da-lua moon-cake
 🍡	dango
-🥠	fortune-cookie
-🥮	moon-cake
-🍧	shaved-ice
-🍨	ice-cream
-🍦	soft-ice-cream
-🥧	pie
-🍰	shortcake
-🍮	custard
-🎂	birthday-cake
-🧁	cupcake
-🍭	lollipop
-🍬	candy
-🍫	chocolate-bar
-🍩	doughnut
-🍪	cookie
-🍯	honey-pot
-🧂	salt
-🧈	butter
-🍿	popcorn
-🧊	ice-cube
-🫙	jar
-🥤	cup-with-straw
-🧋	bubble-tea milk-tea
-🧃	beverage-box
-🥛	glass-of-milk
-🍼	baby-bottle
-🍵	teacup-without-handle
-☕	hot-beverage
-🫖	teapot
-🧉	mate
-🍺	beer-mug
-🍻	clinking-beer-mugs
-🥂	clinking-glasses
-🍾	bottle-with-popping-cork
-🍷	wine-glass
-🥃	tumbler-glass
-🫗	pour
-🍸	cocktail-glass
-🍹	tropical-drink
-🍶	sake
-🥢	chopsticks
-🍴	fork-and-knife
-🥄	spoon
-🔪	kitchen-knife
-🍽️	fork-and-knife-with-plate
-🛑	stop-sign stop
-🚧	construction
-🚨	police-car-light
-⛽	fuel-pump
-🛢️	oil-drum
-🧭	compass
-🛞	wheel
-🛟	ring-buoy
-⚓	anchor
-🚏	bus-stop
-🚇	metro
-🚥	horizontal-traffic-light
-🚦	vertical-traffic-light
-🛴	kick-scooter
-🦽	manual-wheelchair
-🦼	motorized-wheelchair
-🩼	crutch
-🚲	bicycle
-🛵	motor-scooter
-🏍️	motorcycle
-🚙	sport-utility-vehicle
-🚗	automobile
-🛻	pickup-truck
-🚐	minibus
-🚚	delivery-truck
-🚛	articulated-lorry
-🚜	tractor
-🏎️	racing-car
-🚒	fire-engine
-🚑	ambulance
-🚓	police-car
-🚕	taxi
-🛺	auto-rickshaw
-🚌	bus
-🚈	light-rail
-🚝	monorail
-🚅	bullet-train
-🚄	high-speed-train
-🚂	locomotive
-🚃	railway-car
-🚋	tram-car
-🚎	trolleybus
-🚞	mountain-railway
-🚊	tram
-🚉	station
-🚍	bus-front
-🚔	police-car-front
-🚘	automobile-front
-🚖	taxi-front
-🚆	train
-🚢	ship
-🛳️	passenger-ship
-🛥️	motor-boat
-🚤	speedboat
-⛴️	ferry
-⛵	sailboat
-🛶	canoe
-🚟	suspension-railway
-🚠	mountain-cableway
-🚡	aerial-tramway
-🚁	helicopter
-🛸	flying-saucer
-🚀	rocket
-✈️	airplane
-🛫	airplane-departure
-🛬	airplane-arrival
-🛩️	small-airplane
-🛝	slide playground
-🎢	roller-coaster
-🎡	ferris-wheel
-🎠	carousel-horse
-🎪	circus-tent
-🗼	tokyo-tower
-🗽	statue-of-liberty
-🗿	moai
-🗻	mount-fuji
-🏛️	classical-building
-💈	barber-pole
-⛲	fountain
-⛩️	shinto-shrine
-🕍	synagogue
-🕌	mosque
-🕋	kaaba
-🛕	hindu-temple
-⛪	church
-💒	wedding
-🏩	love-hotel
-🏯	japanese-castle
-🏰	castle
-🏗️	construction-building
-🏢	office-building
-🏭	factory
-🏬	department-store
-🏪	convenience-store
-🏟️	stadium
-🏦	bank
-🏫	school
-🏨	hotel
-🏣	japanese-post-office
-🏤	post-office
+🥟	guioza pastel dumpling
+🥠	biscoito-da-sorte fortune-cookie
+🥡	comida-para-viagem takeout
+🍦	sorvete-de-casquinha soft-serve
+🍧	raspadinha shaved-ice
+🍨	sorvete ice-cream
+🍩	rosquinha donut
+🍪	biscoito bolacha cookie
+🎂	bolo-de-aniversario parabens birthday-cake
+🍰	fatia-de-bolo cake
+🧁	cupcake bolinho-doce
+🥧	torta pie
+🍫	chocolate
+🍬	bala doce candy
+🍭	pirulito lollipop
+🍮	pudim flan custard
+🍯	mel pote-de-mel honey
+🍼	mamadeira baby-bottle
+🥛	leite milk
+☕	cafe coffee
+🫖	bule teapot
+🍵	cha xicara-de-cha tea
+🍶	saque sake
+🍾	champanhe estourando champagne
+🍷	vinho wine
+🍸	coquetel martini cocktail
+🍹	drinque-tropical caipirinha tropical-drink
+🍺	cerveja chope beer
+🍻	brinde cervejas cheers
+🥂	brinde-com-champanhe clinking
+🥃	uisque cachaca whisky
+🫗	derramando pouring
+🥤	refrigerante copo-com-canudo soda
+🧋	cha-de-bolhas bubble-tea
+🧃	suco-de-caixinha juice
+🧉	chimarrao mate
+🧊	gelo ice
+🥢	hashi pauzinhos chopsticks
+🍽️	prato-e-talheres jantar plate
+🍴	garfo-e-faca talheres fork-knife
+🥄	colher spoon
+🔪	faca-de-cozinha knife
+🫙	pote jar
+🏺	anfora vaso-antigo amphora
+== Lugares e transporte
+🌍	mundo-africa-e-europa terra earth-africa
+🌎	mundo-americas terra earth
+🌏	mundo-asia terra earth-asia
+🌐	globo internet globe web
+🗺️	mapa-mundi map
+🗾	mapa-do-japao japan
+🧭	bussola compass
+🏔️	montanha-com-neve snowy-mountain
+⛰️	montanha mountain
+🛘	deslizamento landslide
+🌋	vulcao volcano
+🗻	monte-fuji fuji
+🏕️	acampamento camping
+🏖️	praia beach
+🏜️	deserto desert
+🏝️	ilha island
+🏞️	parque-nacional national-park
+🏟️	estadio stadium
+🏛️	predio-classico museu governo classical-building
+🏗️	em-construcao guindaste construction
+🧱	tijolo parede brick
+🛖	cabana hut
+🏘️	casas bairro houses
+🏚️	casa-abandonada derelict
+🏠	casa home house
+🏡	casa-com-jardim
+🏢	predio escritorio office
+🏣	correio-japones
+🏤	correio post-office
 🏥	hospital
-🏚️	derelict-house
-🏠	house
-🏡	house-with-garden
-🏘️	houses
-🛖	hut
-⛺	tent
-🏕️	camping
-⛱️	umbrella-on-ground
-🏙️	cityscape
-🌆	sunset-cityscape
-🌇	sunset
-🌃	night-with-stars
-🌉	bridge-at-night
-🌁	foggy
-🛤️	railway-track
-🛣️	motorway
-🗾	map-of-japan
-🗺️	world-map
-🌐	globe-with-meridians globe
-💺	seat
-🧳	luggage
-🎉	party-popper tada pop
-🎊	confetti-ball
-🎈	balloon
-🎂	birthday-cake
-🎀	ribbon
-🎁	wrapped-gift
-🎇	sparkler
-🎆	fireworks
-🧨	firecracker
-🧧	red-envelope
-🪔	diya-lamp
-🪅	piñata
-🪩	mirror-ball disco-ball
-🎐	wind-chime
-🎏	carp-streamer
-🎎	japanese-dolls
-🎑	moon-viewing-ceremony
-🎍	pine-decoration
-🎋	tanabata-tree
-🎄	christmas-tree
-🎃	jack-o-lantern
-🎗️	reminder-ribbon
-🥇	gold-medal 1st-place-medal
-🥈	silver-medal 2nd-place-medal
-🥉	bronze-medal 3rd-place-medal
-🏅	medal
-🎖️	military-medal
-🏆	trophy
-📢	loudspeaker
-⚽	soccer-ball
-⚾	baseball
-🥎	softball
-🏀	basketball
-🏐	volleyball
-🏈	american-football
-🏉	rugby-football
-🥅	goal-net
-🎾	tennis
-🏸	badminton
+🏦	banco bank
+🏨	hotel
+🏩	motel love-hotel
+🏪	loja-de-conveniencia mercadinho
+🏫	escola school
+🏬	loja-de-departamentos shopping
+🏭	fabrica industria factory
+🏯	castelo-japones
+🏰	castelo castle
+💒	casamento wedding
+🗼	torre-de-toquio
+🗽	estatua-da-liberdade liberty
+⛪	igreja church
+🕌	mesquita mosque
+🛕	templo-hindu
+🕍	sinagoga synagogue
+⛩️	santuario-xintoista torii
+🕋	caaba kaaba
+⛲	chafariz fonte fountain
+⛺	barraca tent
+🌁	ponte-na-neblina foggy
+🌃	noite-estrelada night
+🏙️	cidade cityscape
+🌄	nascer-do-sol-na-montanha
+🌅	nascer-do-sol bom-dia sunrise
+🌆	cidade-ao-entardecer dusk
+🌇	por-do-sol boa-tarde sunset
+🌉	ponte-a-noite bridge
+🎠	carrossel carousel
+🛝	escorregador playground
+🎡	roda-gigante ferris-wheel
+🎢	montanha-russa roller-coaster
+💈	barbearia barber
+🎪	circo circus
+🗿	moai pedra-de-pascoa moyai
+🚂	maria-fumaca locomotive
+🚃	vagao railway-car
+🚄	trem-bala bullet-train
+🚅	trem-bala-de-frente
+🚆	trem train
+🚇	metro subway
+🚈	veiculo-leve-sobre-trilhos vlt
+🚉	estacao station
+🚊	bonde tram
+🚝	monotrilho monorail
+🚞	trem-de-montanha
+🚋	vagao-de-bonde
+🚌	onibus bus
+🚍	onibus-de-frente
+🚎	trolebus
+🚐	van minibus
+🚑	ambulancia ambulance
+🚒	caminhao-de-bombeiros fire-engine
+🚓	viatura police-car
+🚔	viatura-de-frente
+🚕	taxi
+🚖	taxi-de-frente
+🚗	carro car
+🚘	carro-de-frente
+🚙	suv jipe
+🛻	picape caminhonete pickup
+🚚	caminhao entrega truck
+🚛	carreta
+🚜	trator tractor
+🏎️	formula-1 carro-de-corrida racing-car
+🏍️	moto motorcycle
+🛵	motoneta lambreta scooter
+🦽	cadeira-de-rodas wheelchair
+🦼	cadeira-de-rodas-motorizada
+🛺	tuk-tuk riquixa
+🚲	bicicleta bike
+🛴	patinete kick-scooter
+🛹	skate skateboard
+🛼	patins roller-skate
+🚏	ponto-de-onibus bus-stop
+🛣️	rodovia estrada highway
+🛤️	trilhos ferrovia railway-track
+🛢️	barril-de-petroleo oil
+⛽	posto-de-gasolina gasolina fuel
+🛞	roda pneu wheel
+🚨	sirene alerta siren
+🚥	semaforo-deitado
+🚦	semaforo traffic-light
+🛑	placa-pare stop-sign
+🚧	obras em-obras wip
+⚓	ancora anchor
+🛟	boia ajuda lifebuoy
+⛵	veleiro sailboat
+🛶	canoa canoe
+🚤	lancha speedboat
+🛳️	transatlantico cruise
+⛴️	balsa ferry
+🛥️	iate motor-boat
+🚢	navio ship
+✈️	aviao airplane
+🛩️	aviaozinho small-airplane
+🛫	decolagem takeoff
+🛬	pouso landing
+🪂	paraquedas parachute
+💺	poltrona assento seat
+🚁	helicoptero helicopter
+🚟	trem-suspenso
+🚠	bondinho cable-car
+🚡	teleferico aerial-tramway
+🛰️	satelite satellite
+🚀	foguete lancamento rocket
+🛸	disco-voador ovni ufo
+== Atividades
+🎄	arvore-de-natal natal christmas
+🎆	fogos-de-artificio fireworks
+🎇	estrelinha-de-fogos sparkler
+🧨	bombinha dinamite firecracker
+🎈	balao bexiga balloon
+🎉	festa confete parabens tada party
+🎊	bola-de-confete confetti
+🎋	tanabata bambu-enfeitado
+🎍	kadomatsu
+🎎	bonecas-japonesas
+🎏	carpas-ao-vento
+🎐	sino-de-vento wind-chime
+🎑	contemplando-a-lua
+🧧	envelope-vermelho red-envelope
+🎀	laco laco-rosa ribbon bow
+🎁	presente gift
+🎗️	fita-de-lembranca reminder-ribbon
+🎟️	ingressos admission
+🎫	bilhete ticket
+🪅	pinhata pinata
+🪩	globo-de-discoteca balada disco-ball
+🪔	lamparina diya
+🎖️	medalha-militar condecoracao
+🏆	trofeu campeao trophy
+🏅	medalha-esportiva medal
+🥇	ouro primeiro-lugar gold
+🥈	prata segundo-lugar silver
+🥉	bronze terceiro-lugar
+⚽	futebol bola soccer
+⚾	beisebol baseball
+🥎	softbol softball
+🏀	basquete basketball
+🏐	volei volleyball
+🏈	futebol-americano football
+🏉	rugbi rugby
+🎾	tenis tennis
+🥏	frisbee disco-de-arremesso
+🎳	boliche bowling
+🏏	criquete
+🏑	hoquei-na-grama
+🏒	hoquei-no-gelo hockey
 🥍	lacrosse
-🏏	cricket-game
-🏑	field-hockey
-🏒	ice-hockey
-🥌	curling-stone
-🛷	sled
-🎿	skis
-⛸️	ice-skate
-🛼	roller-skates
-🩰	ballet-shoes
-🛹	skateboard
-⛳	flag-in-hole
-🎯	direct-hit target
-🏹	bow-and-arrow
-🥏	flying-disc
-🪃	boomerang
-🪁	kite
-🎣	fishing-pole
-🤿	diving-mask
-🩱	one-piece-swimsuit
-🎽	running-shirt
-🥋	martial-arts-uniform
-🥊	boxing-glove
-🎱	8-ball
-🏓	ping-pong
-🎳	bowling
-♟️	chess-pawn
-🪀	yo-yo
-🧩	jigsaw
-🎮	video-game
-🕹️	joystick
-👾	alien-monster
-🔫	pistol
-🎲	die game-die
-🎰	slot-machine
-🎴	flower-playing-cards
-🀄	mahjong-red-dragon
-🃏	joker
-🪄	wand
-📷	camera
-📸	camera-flash
-🖼️	framed-picture
-🎨	artist-palette
-🫟	splatter
-🖌️	paintbrush
-🖍️	crayon
-🪡	needle
-🧵	thread
-🧶	yarn
-🎹	piano musical-keyboard
-🎷	saxophone
-🎺	trumpet
-🪊	trombone
-🎸	guitar
-🪕	banjo
-🎻	violin
-🪉	harp
-🪘	long-drum
-🥁	drum
-🪇	maracas
-🪈	flute
-🪗	accordion
-🎤	microphone
-🎧	headphone
-🎚️	level-slider
-🎛️	control-knobs
-🎙️	studio-microphone
-📼	videocassette
+🏓	pingue-pongue ping-pong
+🏸	badminton peteca
+🥊	luva-de-boxe boxe boxing
+🥋	quimono judo karate
+🥅	gol rede goal
+⛳	golfe golf
+⛸️	patins-de-gelo ice-skate
+🎣	pescaria vara-de-pesca fishing
+🤿	mergulho snorkel diving
+🎽	camiseta-de-corrida running-shirt
+🎿	esqui ski
+🛷	treno sled
+🥌	curling
+🎯	alvo na-mosca dart bullseye
+🪀	ioio yo-yo
+🪁	pipa papagaio-de-papel kite
+🎱	sinuca bola-oito pool
+🔮	bola-de-cristal crystal-ball
+🪄	varinha-magica magica magic
+🎮	videogame controle gaming
+🕹️	fliperama joystick
+🎰	caca-niquel slot-machine
+🎲	dado jogo dice
+🧩	quebra-cabeca puzzle
+🧸	urso-de-pelucia teddy
+🪆	matriosca
+♠️	espadas spades
+♦️	ouros diamonds
+♣️	paus clubs
+♟️	xadrez peao chess
+🃏	coringa joker
+🀄	mahjong
+🎴	cartas-de-flores hanafuda
+🎭	teatro theater
+🖼️	quadro moldura picture
+🎨	arte paleta art
+🧵	linha carretel thread
+🪡	agulha costura needle
+🧶	la novelo yarn
+🪢	no corda knot
+🎼	partitura score
+🎵	nota-musical musica music
+🎶	notas-musicais musicas notes
+🎙️	microfone-de-estudio podcast studio-mic
+🎚️	controle-deslizante slider
+🎛️	botoes-de-controle knobs
+🎤	microfone karaoke mic
+🎧	fone-de-ouvido headphones
 📻	radio
-📺	television
-📹	video-camera
-📽️	film-projector
-🎥	movie-camera
-🎞️	film
-🎬	clapper
-🎭	performing-arts
-🎫	ticket
-🎟️	admission-tickets
-📱	mobile-phone
-☎️	telephone
-📞	telephone-receiver
-📟	pager
-📠	fax-machine
-🔌	electric-plug
-🔋	battery-full
-🪫	battery-low
-🖲️	trackball
-💽	computer-disk
-💾	floppy-disk
-💿	optical-disk
-📀	dvd
-🖥️	desktop-computer
-💻	laptop-computer
-⌨️	keyboard
-🖨️	printer
-🖱️	computer-mouse
-🪎	treasure
-🪙	coin
-💎	gem-stone
-💸	money-with-wings
-💵	dollar
-💴	yen
-💶	euro
-💷	pound
-💳	credit-card
-💰	money-bag
-🧾	receipt
-🧮	abacus
-⚖️	balance-scale
-🛒	shopping-cart
-🛍️	shopping-bags
-🕯️	candle
-💡	light-bulb
-🔦	flashlight
-🏮	red-paper-lantern
-🧱	bricks
-🪟	window
-🪞	mirror
-🚪	door
-🪑	chair
-🛏️	bed
-🛋️	couch-and-lamp
-🚿	shower
-🛁	bathtub
-🚽	toilet
-🧻	roll-of-paper
-🪠	plunger
-🧸	teddy-bear
-🪆	nesting-doll
-🧷	safety-pin
-🪢	knot
-🧹	broom
-🧴	lotion-bottle
-🧽	sponge
-🧼	soap
-🪥	toothbrush
-🪒	razor
-🪮	hair-pick
-🧺	basket
-🧦	socks
-🧤	gloves
-🧣	scarf
-👖	jeans
-👕	t-shirt
-🎽	running-shirt
-👚	womans-clothes
-👔	necktie
-👗	dress
-👘	kimono
+🎷	saxofone sax
+🪗	sanfona acordeao accordion
+🎸	guitarra violao guitar
+🎹	piano teclado-musical keyboard-music
+🎺	trompete trumpet
+🎻	violino violin
+🪕	banjo
+🥁	bateria tambor drum
+🪘	atabaque conga long-drum
+🪇	maracas chocalho
+🪈	flauta flute
+🪉	harpa harp
+🪊	trombone
+🎬	claquete acao clapper
+🏹	arco-e-flecha bow-arrow
+🪃	bumerangue boomerang
+🔫	pistola-de-agua gun
+== Objetos
+👓	oculos glasses
+🕶️	oculos-de-sol sunglasses
+🥽	oculos-de-protecao goggles
+🥼	jaleco lab-coat
+🦺	colete safety-vest
+👔	gravata camisa-social necktie
+👕	camiseta tshirt
+👖	calca jeans
+🧣	cachecol scarf
+🧤	luvas gloves
+🧥	casaco coat
+🧦	meias socks
+👗	vestido dress
+👘	quimono-de-festa kimono
 🥻	sari
-🩱	one-piece-swimsuit
-👙	bikini
-🩳	shorts
-🩲	swim-brief
-🧥	coat
-🥼	lab-coat
-🦺	safety-vest
-⛑️	rescue-workers-helmet
-🪖	military-helmet
-🎓	graduation-cap
-🎩	top-hat
-👒	womans-hat
-🧢	billed-cap
-👑	crown
-💍	ring
-💄	lipstick
-🪭	fan
-🎒	school-backpack
-👝	clutch-bag
-👛	purse
-👜	handbag
-💼	briefcase
-🧳	luggage
-☂️	umbrella
-🌂	closed-umbrella
-🥾	hiking-boot
-👢	boot
-👠	high-heeled-shoe
-🩴	flip-flop thong-sandal
-👟	running-shoe
-👞	mans-shoe
-🥿	flat-shoe
-👡	sandal
-🦯	probing-cane
-🕶️	sunglasses
-👓	glasses
-🥽	goggles
-⚗️	alembic
-🧫	petri-dish
-🧪	test-tube
-🌡️	thermometer
-💉	syringe
-💊	pill
-🩹	adhesive-bandage
-🩺	stethoscope
-🩻	x-ray
-🧬	dna
-🔭	telescope
-🔬	microscope
-📡	satellite-antenna
-🛰️	satellite
-🧯	fire-extinguisher
-🪓	axe
-🪜	ladder
-🪣	bucket
-🪝	hook
-🧲	magnet
-🧰	toolbox
-🗜️	clamp
-🔩	nut-and-bolt
-🪛	screwdriver
-🪚	saw
-🔧	wrench
-🔨	hammer
-🛠️	hammer-and-wrench
-⚒️	hammer-and-pick
-⛏️	pick
-🪏	shovel dig
-⚙️	gear
-⛓️‍💥	broken-chain
-🔗	link
-⛓️	chains
-📎	paperclip
-🖇️	linked-paperclips
-✂️	scissors
-📏	straight-ruler
-📐	triangular-ruler
-🖌️	paintbrush
-🖍️	crayon
-🖊️	pen
-🖋️	fountain-pen
-✒️	black-nib
-✏️	pencil
-📝	memo
-🗒️	spiral-notepad
-📄	page-facing-up
-📃	page-with-curl
-📑	bookmark-tabs
-📋	clipboard
-🗃️	card-file-box
-🗄️	file-cabinet
-📒	ledger
-📔	notebook-with-decorative-cover
-📕	closed-book
-📓	notebook
-📗	green-book
-📘	blue-book
-📙	orange-book
-📚	books
-📖	open-book
-🔖	bookmark
-📂	open-file-folder
-📁	file-folder
-🗂️	card-index-dividers
-📊	bar-chart
-📈	chart-increasing
-📉	chart-decreasing
-📇	card-index
-🪪	id
-📌	pushpin
-📍	round-pushpin
-🗑️	wastebasket
-📰	newspaper
-🗞️	rolled-up-newspaper
-🏷️	label
-📤	outbox-tray
-📥	inbox-tray
-📩	envelope-with-arrow
-📨	incoming-envelope
-✉️	envelope
-💌	love-letter
-📧	e-mail
-📫	closed-mailbox-with-raised
-📪	closed-mailbox-with-lowered
-📬	open-mailbox-with-raised
-📭	open-mailbox-with-lowered
-📦	package
-📯	postal-horn
-📮	postbox
-🗳️	ballot-box
-📅	calendar
-📆	tear-off-calendar
-🗓️	spiral-calendar
-🪧	placard
-⏰	alarm-clock
-🕰️	mantelpiece-clock
-⌛	hourglass-done
-⏳	hourglass-not-done
-⏲️	timer-clock
-⌚	watch
-⏱️	stopwatch
-🕛	twelve-o-clock
-🕧	twelve-thirty
-🕐	one-o-clock
-🕜	one-thirty
-🕑	two-o-clock
-🕝	two-thirty
-🕒	three-o-clock
-🕞	three-thirty
-🕓	four-o-clock
-🕟	four-thirty
-🕔	five-o-clock
-🕠	five-thirty
-🕕	six-o-clock
-🕡	six-thirty
-🕖	seven-o-clock
-🕢	seven-thirty
-🕗	eight-o-clock
-🕣	eight-thirty
-🕘	nine-o-clock
-🕤	nine-thirty
-🕙	ten-o-clock
-🕥	ten-thirty
-🕚	eleven-o-clock
-🕦	eleven-thirty
-🛎️	bellhop-bell
-🔔	bell
-🔈	low-volume speaker-low-volume
-🔉	medium-volume speaker-medium-volume
-🔊	high-volume speaker-high-volume
-📢	loudspeaker
-📣	megaphone
-🔍	magnifying-glass-tilted-left
-🔎	magnifying-glass-tilted-right
-🔮	crystal-ball
-🧿	evil-eye nazar-amulet
-🪬	hamsa
-📿	prayer-beads
-🏺	amphora
-⚱️	urn
-⚰️	coffin
-🪦	headstone
-🚬	cigarette
-💣	bomb
-🪤	mouse-trap
-📜	scroll
-⚔️	crossed-swords
-🗡️	dagger
-🛡️	shield
-🗝️	old-key
-🔑	key
-🔐	lock-with-key
-🔏	lock-with-pen
-🔒	locked
-🔓	unlocked
-🔴	red-circle
-🟠	orange-circle
-🟡	yellow-circle
-🟢	green-circle
-🔵	blue-circle
-🟣	purple-circle
-🟤	brown-circle
-⚫	black-circle
-⚪	white-circle
-🟥	red-square
-🟧	orange-square
-🟨	yellow-square
-🟩	green-square
-🟦	blue-square
-🟪	purple-square
-🟫	brown-square
-⬛	black-square
-⬜	white-square
-❤️	red-heart
-🧡	orange-heart
-💛	yellow-heart
-💚	green-heart
-💙	blue-heart
-💜	purple-heart
-🤎	brown-heart
-🖤	black-heart
-🤍	white-heart
-🩷	pink-heart
-🩵	light-blue-heart
-🩶	grey-heart gray-heart
-♥️	heart
-♦️	diamond
-♣️	club
-♠️	spade
-♈	aries
-♉	taurus
-♊	gemini
-♋	cancer
-♌	leo
-♍	virgo
-♎	libra
-♏	scorpio
-♐	sagittarius
-♑	capricorn
-♒	aquarius
-♓	pisces
-⛎	ophiuchus
-♀️	female-sign
-♂️	male-sign
-⚧️	trans-sign
-💭	thought-bubble thought-balloon
-🗯️	anger-bubble
-💬	speech-bubble
-🗨️	speech-bubble-leftwards
-❕	exclamation-mark-white
-❔	question-mark-white
-❗	exclamation exclamation-mark
-❓	question question-mark
-⁉️	exclamation-question-mark
-‼️	exclamation-double !!
-⭕	large-circle
-❌	x cross-mark
-🚫	prohibited
-🚳	no-bicycles
-🚭	no-smoking
-🚯	no-littering
-🚱	non-potable-water
-🚷	no-pedestrians
-📵	no-mobile-phones
-🔞	no-under-eighteen
-🔕	no-sound no-bell
-🔇	mute
-🅰️	a-button a blood-type-a
-🆎	ab-button blood-type-ab
-🅱️	b-button b blood-type-b
-🅾️	o-button o blood-type-o
-🆑	cl-button
-🆘	sos
-🛑	stop-sign stop
-⛔	no-entry
-📛	name-badge
-♨️	hot-springs
-🔻	triangle-pointed-down
-🔺	triangle-pointed-up
-🉐	bargain
-㊙️	secret
-㊗️	congratulations
-🈴	passing-grade
-🈵	no-vacancy
-🈹	discount
-🈲	prohibited-button
-🉑	accept
-🈶	not-free-of-charge
-🈚	free-of-charge
-🈸	application
-🈺	open-for-business
-🈷️	monthly-amount
-✴️	eight-pointed-star
-🔶	diamond-orange-large
-🔸	diamond-orange-small
-🔆	bright brightness
-🔅	dim dimness
-🆚	vs
+🩱	maio swimsuit
+🩲	sunga cueca briefs
+🩳	bermuda shorts
+👙	biquini bikini
+👚	blusa blouse
+🪭	leque fan
+👛	porta-moedas purse
+👜	bolsa handbag
+👝	necessaire pouch
+🛍️	sacolas compras shopping-bags
+🎒	mochila backpack
+🩴	chinelo havaianas flip-flop
+👞	sapato shoe
+👟	tenis-de-correr sneaker
+🥾	bota-de-trilha hiking-boot
+🥿	sapatilha flat-shoe
+👠	salto-alto high-heel
+👡	sandalia sandal
+🩰	sapatilha-de-bale ballet
+👢	bota boot
+🪮	pente-garfo hair-pick
+👑	coroa rei crown
+👒	chapeu-de-sol
+🎩	cartola top-hat
+🎓	formatura capelo graduation
+🧢	bone cap
+🪖	capacete-militar military-helmet
+⛑️	capacete-de-resgate
+📿	terco colar-de-contas prayer-beads
+💄	batom-vermelho lipstick
+💍	anel alianca ring
+💎	diamante joia-preciosa gem
+🔇	sem-som mudo-alto-falante mute
+🔈	som-baixo speaker
+🔉	som-medio
+🔊	som-alto loud
+📢	alto-falante anuncio loudspeaker
+📣	megafone torcida megaphone
+📯	corneta-postal
+🔔	sino notificacao bell
+🔕	sino-riscado sem-notificacao no-bell
+📱	celular telefone-celular phone
+📲	celular-com-seta
+☎️	telefone telephone
+📞	fone-do-gancho receiver
+📟	pager bipe
+📠	fax
+🔋	bateria-cheia pilha battery
+🪫	bateria-fraca low-battery
+🔌	tomada plugue plug
+💻	notebook computador laptop
+🖥️	computador-de-mesa desktop
+🖨️	impressora printer
+⌨️	teclado keyboard
+🖱️	mouse-de-computador
+🖲️	trackball
+💽	minidisc
+💾	disquete salvar save floppy
+💿	cd disco
+📀	dvd
+🧮	abaco abacus
+🎥	filmadora camera-de-cinema movie-camera
+🎞️	pelicula film
+📽️	projetor projector
+📺	televisao tv
+📷	camera foto camera-fotografica
+📸	foto-com-flash
+📹	camera-de-video video
+📼	fita-de-video vhs
+🔍	lupa buscar search
+🔎	lupa-a-direita
+🕯️	vela candle
+💡	lampada ideia idea bulb
+🔦	lanterna flashlight
+🏮	lanterna-de-papel
+📔	caderno-decorado
+📕	livro-fechado book-closed
+📖	livro-aberto lendo book
+📗	livro-verde
+📘	livro-azul
+📙	livro-laranja
+📚	livros books
+📓	caderno notebook-paper
+📒	livro-caixa ledger
+📃	pagina-enrolada
+📜	pergaminho scroll
+📄	documento pagina page
+📰	jornal noticias news
+🗞️	jornal-enrolado
+📑	marcadores-de-pagina
+🔖	marca-pagina bookmark
+🏷️	etiqueta tag label
+💰	saco-de-dinheiro money-bag
+🪙	moeda coin
+🪎	bau-do-tesouro treasure
+💴	iene yen
+💵	dinheiro dolar dollar
+💶	euro
+💷	libra pound
+💸	dinheiro-voando gastando
+💳	cartao-de-credito credit-card
+🧾	recibo nota-fiscal receipt
+💹	grafico-com-iene
+✉️	envelope carta letter
+📧	email
+📨	envelope-chegando
+📩	envelope-com-seta
+📤	caixa-de-saida outbox
+📥	caixa-de-entrada inbox
+📦	pacote caixa package
+📫	caixa-de-correio-cheia mailbox
+📪	caixa-de-correio-fechada
+📬	correio-chegou mail
+📭	caixa-de-correio-vazia
+📮	caixa-postal postbox
+🗳️	urna votacao ballot
+✏️	lapis pencil
+✒️	bico-de-pena nib
+🖋️	caneta-tinteiro fountain-pen
+🖊️	caneta pen
+🖌️	pincel paintbrush
+🖍️	giz-de-cera crayon
+📝	anotacao bloco-de-notas memo
+💼	maleta trabalho briefcase
+📁	pasta folder
+📂	pasta-aberta open-folder
+🗂️	divisorias
+📅	calendario calendar
+📆	calendario-destacavel
+🗒️	bloco-espiral
+🗓️	calendario-espiral
+📇	fichario
+📈	grafico-subindo chart-up
+📉	grafico-caindo chart-down
+📊	grafico-de-barras bar-chart
+📋	prancheta clipboard
+📌	alfinete fixado pushpin
+📍	localizacao pin
+📎	clipe anexo paperclip
+🖇️	clipes-ligados
+📏	regua ruler
+📐	esquadro triangular-ruler
+✂️	tesoura recortar scissors
+🗃️	arquivo-de-fichas
+🗄️	arquivo gaveteiro file-cabinet
+🗑️	lixeira lixo trash
+🔒	cadeado trancado lock
+🔓	cadeado-aberto unlock
+🔏	cadeado-com-caneta
+🔐	cadeado-com-chave
+🔑	chave key
+🗝️	chave-antiga old-key
+🔨	martelo hammer
+🪓	machado axe
+⛏️	picareta pick
+⚒️	martelo-e-picareta
+🛠️	ferramentas tools
+🗡️	punhal dagger
+⚔️	espadas-cruzadas batalha swords
+💣	bomba bomb
+🛡️	escudo shield
+🪚	serrote saw
+🔧	chave-inglesa conserto wrench
+🪛	chave-de-fenda screwdriver
+🔩	porca-e-parafuso bolt
+⚙️	engrenagem configuracao gear
+🗜️	grampo-de-compressao clamp
+⚖️	balanca justica scales
+🦯	bengala white-cane
+🔗	link corrente-de-link
+⛓️	correntes chains
+⛓️‍💥	corrente-quebrada broken-chain
+🪝	gancho hook
+🧰	caixa-de-ferramentas toolbox
+🧲	ima magnet
+🪜	escada ladder
+🪏	pa shovel
+⚗️	alambique alembic
+🧪	tubo-de-ensaio teste test-tube
+🧫	placa-de-petri
+🧬	dna genetica
+🔬	microscopio microscope
+🔭	telescopio telescope
+📡	antena antenna
+🌡️	termometro temperatura thermometer
+💉	seringa vacina syringe
+💊	comprimido remedio pill
+🩹	curativo band-aid
+🩼	muleta crutch
+🩺	estetoscopio stethoscope
+🩻	raio-x x-ray
+🚪	porta door
+🛗	elevador elevator
+🪞	espelho mirror
+🪟	janela window
+🛏️	cama bed
+🛋️	sofa couch
+🪑	cadeira chair
+🚽	privada vaso-sanitario toilet
+🪠	desentupidor plunger
+🚿	chuveiro shower
+🛁	banheira bathtub
+🪤	ratoeira mouse-trap
+🪒	navalha razor
+🧴	locao hidratante lotion
+🧷	alfinete-de-seguranca safety-pin
+🧹	vassoura broom
+🧺	cesta basket
+🧻	papel-higienico toilet-paper
+🪣	balde bucket
+🧼	sabonete sabao soap
+🪥	escova-de-dentes toothbrush
+🧽	esponja sponge
+🧯	extintor extinguisher
+🛒	carrinho-de-compras cart
+🚬	cigarro fumando cigarette
+⚰️	caixao coffin
+🪦	lapide tumulo rip headstone
+⚱️	urna-funeraria urn
+🧿	olho-grego nazar
+🪬	mao-de-fatima hamsa
+🪧	cartaz placa placard
+🪪	identidade cracha id-card
+🧳	mala viagem luggage
+🛎️	campainha-de-hotel bellhop
+🫟	respingo-de-tinta splatter
+⌛	ampulheta esgotou hourglass
+⏳	ampulheta-correndo aguarde wait
+⌚	relogio-de-pulso watch
+⏰	despertador alarm
+⏱️	cronometro stopwatch
+⏲️	temporizador timer
+🕰️	relogio-de-mesa
+🕛	meio-dia doze-horas clock-12
+🕧	doze-e-meia
+🕐	uma-hora clock-1
+🕜	uma-e-meia
+🕑	duas-horas clock-2
+🕝	duas-e-meia
+🕒	tres-horas clock-3
+🕞	tres-e-meia
+🕓	quatro-horas clock-4
+🕟	quatro-e-meia
+🕔	cinco-horas clock-5
+🕠	cinco-e-meia
+🕕	seis-horas clock-6
+🕡	seis-e-meia
+🕖	sete-horas clock-7
+🕢	sete-e-meia
+🕗	oito-horas clock-8
+🕣	oito-e-meia
+🕘	nove-horas clock-9
+🕤	nove-e-meia
+🕙	dez-horas clock-10
+🕥	dez-e-meia
+🕚	onze-horas clock-11
+🕦	onze-e-meia
+== Símbolos
+✅	feito certo check done
+☑️	caixa-marcada checkbox
+✔️	visto check-mark
+❌	errado x nao cross
+❎	xis-verde
+➕	mais plus
+➖	menos minus
+➗	dividir divide
+✖️	vezes multiply
+🟰	igual equals
+♾️	infinito infinity
+❓	pergunta question
+❔	pergunta-branca
+❗	exclamacao exclamation
+❕	exclamacao-branca
+‼️	exclamacao-dupla bangbang
+⁉️	exclamacao-e-pergunta interrobang
+〰️	linha-ondulada wavy
+➰	laco-de-linha curly-loop
+➿	laco-duplo
+⚠️	aviso cuidado warning
+🚸	criancas-atravessando
+⛔	entrada-proibida no-entry
+🚫	proibido prohibited
+🚳	proibido-bicicletas
+🚭	proibido-fumar no-smoking
+🚯	proibido-jogar-lixo
+🚱	agua-nao-potavel
+🚷	proibido-pedestres
+📵	proibido-celular
+🔞	proibido-para-menores dezoito nsfw
+☢️	radioativo radioactive
+☣️	risco-biologico biohazard
+⬆️	seta-cima arrow-up
+↗️	seta-nordeste
+➡️	seta-direita arrow-right
+↘️	seta-sudeste
+⬇️	seta-baixo arrow-down
+↙️	seta-sudoeste
+⬅️	seta-esquerda arrow-left
+↖️	seta-noroeste
+↕️	seta-vertical
+↔️	seta-horizontal
+↩️	voltar seta-de-volta
+↪️	encaminhar seta-de-ida
+⤴️	seta-curva-para-cima
+⤵️	seta-curva-para-baixo
+🔃	setas-girando recarregar reload
+🔄	sincronizar setas-anti-horario sync refresh
+🔙	back seta-back
+🔚	end fim
+🔛	on ligado-com-seta
+🔜	soon em-breve
+🔝	top topo
+🔀	aleatorio shuffle
+🔁	repetir repeat
+🔂	repetir-uma repeat-one
+▶️	tocar play
+⏩	avancar-rapido fast-forward
+⏭️	proxima-faixa next
+⏯️	tocar-ou-pausar play-pause
+◀️	voltar-tocando
+⏪	retroceder rewind
+⏮️	faixa-anterior previous
+🔼	botao-cima
+⏫	cima-rapido
+🔽	botao-baixo
+⏬	baixo-rapido
+⏸️	pausar pause
+⏹️	parar-de-tocar stop-button
+⏺️	gravar record
+⏏️	ejetar eject
 🎦	cinema
-📶	signal-strength
-🔁	repeat
-🔂	repeat-one
-🔀	shuffle twisted-rightwards-arrows
-▶️	arrow-forward play-button
-⏩	fast-forward
-⏭️	next-track play-next next right-pointing-double-triangle-with-vertical-bar
-⏯️	play-or-pause right-pointing-triangle-with-double-vertical-bar
-◀️	reverse leftwards-triangle arrow-backward
-⏪	rewind leftwards-double-triangles
-⏮️	previous left-pointing-double-triangle-with-vertical-bar
-🔼	upwards arrow-up triangle-up
-⏫	fast-up double-triangle-up
-🔽	downwards arrow-down triangle-down
-⏬	fast-down double-triangle-down
-⏸️	pause double-vertical-bar
-⏹️	stop-button square-button
-⏺️	record
-⏏️	eject triangle-up-with-horizontal-bar
-📴	phone-off
-🛜	wireless
-📳	vibration vibration-mode
-📲	phone-with-arrow
-☢️	radioactive
-☣️	biohazard
-⚠️	warning
-🚸	children-crossing
-⚜️	fleur-de-lis
-🔱	trident-emblem
-〽️	part-alternation-mark
-🔰	japanese-symbol-for-beginner beginner
-✳️	eight-spoked-asterisk
-❇️	sparkle
-♻️	recycling-symbol
-💱	currency-exchange
-💲	dollar-sign
-💹	chart-increasing-with-yen
-🈯	reserved
-❎	x-mark cross-mark-button no-mark
-✅	check-mark check-mark-green
-✔️	check-mark-black
-☑️	check-mark-button vote
-⬆️	up-arrow
-↗️	up-right-arrow
-➡️	right-arrow
-↘️	down-right-arrow
-⬇️	down-arrow
-↙️	down-left-arrow
-⬅️	left-arrow
-↖️	up-left-arrow
-↕️	up-down-arrow
-↔️	left-right-arrow
-↩️	right-arrow-curving-left
-↪️	left-arrow-curving-right
-⤴️	right-arrow-curving-up
-⤵️	right-arrow-curving-down
-🔃	clockwise-arrows
-🔄	counterclockwise-arrows
-🔙	back arrow-back
-🔛	on arrow-on
-🔝	top arrow-top
-🔚	end arrow-end
-🔜	soon arrow-soon
-🆕	new
-🆓	free
-🆙	up!
-🆗	ok-button
-🆒	cool
+🔅	brilho-baixo dim
+🔆	brilho-alto bright
+📶	sinal barras-de-sinal signal
+🛜	wifi sem-fio wireless
+📳	vibrar vibration
+📴	celular-desligado
+♻️	reciclar recycle
+⚜️	flor-de-lis
+🔱	tridente trident
+📛	cracha-de-nome name-badge
+🔰	iniciante beginner
+⭕	circulo-vermelho-vazado
+💠	losango-com-ponto
+🔘	botao-redondo radio-button
+🔳	quadrado-botao-branco
+🔲	quadrado-botao-preto
+🔴	circulo-vermelho red-circle
+🟠	circulo-laranja orange-circle
+🟡	circulo-amarelo yellow-circle
+🟢	circulo-verde green-circle
+🔵	circulo-azul blue-circle
+🟣	circulo-roxo purple-circle
+🟤	circulo-marrom brown-circle
+⚫	circulo-preto black-circle
+⚪	circulo-branco white-circle
+🟥	quadrado-vermelho red-square
+🟧	quadrado-laranja orange-square
+🟨	quadrado-amarelo yellow-square
+🟩	quadrado-verde green-square
+🟦	quadrado-azul blue-square
+🟪	quadrado-roxo purple-square
+🟫	quadrado-marrom brown-square
+⬛	quadrado-preto black-square
+⬜	quadrado-branco white-square
+◼️	quadrado-preto-medio
+◻️	quadrado-branco-medio
+◾	quadrado-preto-medio-pequeno
+◽	quadrado-branco-medio-pequeno
+▪️	quadradinho-preto
+▫️	quadradinho-branco
+🔶	losango-laranja-grande
+🔷	losango-azul-grande
+🔸	losango-laranja-pequeno
+🔹	losango-azul-pequeno
+🔺	triangulo-para-cima
+🔻	triangulo-para-baixo
+♈	aries
+♉	touro-signo taurus
+♊	gemeos gemini
+♋	cancer
+♌	leao-signo leo
+♍	virgem virgo
+♎	libra-signo
+♏	escorpiao-signo scorpio
+♐	sagitario sagittarius
+♑	capricornio capricorn
+♒	aquario aquarius
+♓	peixes pisces
+⛎	serpentario ophiuchus
+♀️	feminino female
+♂️	masculino male
+⚧️	transgenero transgender
+⚕️	simbolo-da-medicina medical
+🛐	lugar-de-oracao worship
+⚛️	atomo ateismo atom
+🕉️	om hinduismo
+✡️	estrela-de-davi judaismo
+☸️	roda-do-darma budismo
+☯️	yin-yang equilibrio
+✝️	cruz cristianismo
+☦️	cruz-ortodoxa
+☪️	estrela-e-crescente islamismo
+☮️	simbolo-da-paz hippie
+🕎	menora
+🔯	estrela-de-seis-pontas
+🪯	khanda siquismo
+🏧	caixa-eletronico atm
+🚮	jogue-no-lixo
+🚰	agua-potavel
+♿	acessibilidade cadeirante accessible
+🚹	banheiro-masculino
+🚺	banheiro-feminino
+🚻	banheiro restroom
+🚼	fraldario
+🚾	wc
+🛂	controle-de-passaportes
+🛃	alfandega customs
+🛄	retirada-de-bagagem
+🛅	guarda-volumes
+©️	copyright direitos-autorais
+®️	marca-registrada registered
+™️	marca-comercial trademark
+💱	cambio currency-exchange
+💲	cifrao dollar-sign
+✳️	asterisco-verde
+✴️	estrela-de-oito-pontas
+❇️	brilho-verde
+〽️	marca-de-alternancia
+🆔	id identificacao
+🅰️	sangue-a tipo-a
+🅱️	sangue-b tipo-b
+🆎	sangue-ab tipo-ab
+🅾️	sangue-o tipo-o
+🆑	cl
+🆒	cool-botao
+🆓	gratis free
+ℹ️	informacoes info
+Ⓜ️	metro-m
+🆕	novidade new
 🆖	ng
-ℹ️	information
-🅿️	parking
-🈁	here
-🈂️	service-charge
-🈳	vacancy
-🔣	symbols
-🔤	letters abc
-🔠	uppercase-letters
-🔡	lowercase-letters
-🔢	numbers
-#️⃣	number-sign
-*️⃣	asterisk keycap-asterisk
-0️⃣	zero 0 keycap-zero
-1️⃣	one 1 keycap-one
-2️⃣	two 2 keycap-two
-3️⃣	three 3 keycap-three
-4️⃣	four 4 keycap-four
-5️⃣	five 5 keycap-five
-6️⃣	six 6 keycap-six
-7️⃣	seven 7 keycap-seven
-8️⃣	eight 8 keycap-eight
-9️⃣	nine 9 keycap-nine
-🔟	ten 10 keycap-ten
-🌐	globe-with-meridians globe
-💠	diamond-jewel
-🔷	blue-diamond-large
-🔹	blue-diamond-small
-🏧	atm
-Ⓜ️	metro-sign circled-m
-🚾	water-closet
-🚻	restroom
-🚹	mens-room
-🚺	womens-room
-♿	wheelchair-symbol
-🚼	baby-symbol
-🛗	elevator
-🚮	litter
-🚰	water-faucet
-🛂	passport-control
-🛃	customs
-🛄	baggage-claim
-🛅	left-luggage
-⚕️	medical-symbol
-💟	heart-box
-⚛️	atom-symbol
-🛐	place-of-worship
-🕉️	om
-☸️	wheel-of-dharma
-☮️	peace-symbol
-☯️	yin-yang
-☪️	star-and-crescent
-🪯	khanda
-✝️	latin-cross
-☦️	orthodox-cross
-✡️	star-of-david
-🔯	star-of-david-with-dot
-🕎	menorah
-♾️	infinity
-🆔	id-button
-👁️‍🗨️	eye-bubble
-🧑‍🧑‍🧒	family
-🧑‍🧑‍🧒‍🧒	family-4
-🧑‍🧒	family-2
-🧑‍🧒‍🧒	family-3
-🎼	musical-score treble-clef
-🎵	musical-note
-🎶	musical-notes
-✖️	multiplication-x
-➕	plus-sign +
-➖	minus-sign -
-➗	division-sign
-🟰	equals-sign
-➰	curly-loop
-➿	curly-loop-double
-〰️	wavy-dash
-©️	copyright c
-®️	registered r
-™️	trade-mark tm
-🔘	radio-button
-🔳	white-square-button
-◼️	black-square-medium
-◾	black-square-medium-small
-▪️	black-square-small
-🔲	button-black-square
-◻️	white-square-medium
-◽	white-square-medium-small
-▫️	white-square-small
-🇦	regional-indicator-a
-🇧	regional-indicator-b
-🇨	regional-indicator-c
-🇩	regional-indicator-d
-🇪	regional-indicator-e
-🇫	regional-indicator-f
-🇬	regional-indicator-g
-🇭	regional-indicator-h
-🇮	regional-indicator-i
-🇯	regional-indicator-j
-🇰	regional-indicator-k
-🇱	regional-indicator-l
-🇲	regional-indicator-m
-🇳	regional-indicator-n
-🇴	regional-indicator-o
-🇵	regional-indicator-p
-🇶	regional-indicator-q
-🇷	regional-indicator-r
-🇸	regional-indicator-s
-🇹	regional-indicator-t
-🇺	regional-indicator-u
-🇻	regional-indicator-v
-🇼	regional-indicator-w
-🇽	regional-indicator-x
-🇾	regional-indicator-y
-🇿	regional-indicator-z
-🏁	chequered-flag
-🚩	triangular-flag
-🎌	crossed-flags
-🏴	black-flag
-🏳️	white-flag
-🏳️‍🌈	rainbow-flag
-🏳️‍⚧️	trans-flag
-🏴‍☠️	pirate-flag
-🇦🇨	ascension-island-flag
-🇦🇩	andorra-flag
-🇦🇪	united-arab-emirates-flag
-🇦🇫	afghanistan-flag
-🇦🇬	antigua-barbuda-flag
-🇦🇮	anguilla-flag
-🇦🇱	albania-flag
-🇦🇲	armenia-flag
-🇦🇴	angola-flag
-🇦🇶	antarctica-flag
-🇦🇷	argentina-flag
-🇦🇸	american-samoa-flag
-🇦🇹	austria-flag
-🇦🇺	australia-flag
-🇦🇼	aruba-flag
-🇦🇽	åland-islands-flag
-🇦🇿	azerbaijan-flag
-🇧🇦	bosnia-herzegovina-flag
-🇧🇧	barbados-flag
-🇧🇩	bangladesh-flag
-🇧🇪	belgium-flag
-🇧🇫	burkina-faso-flag
-🇧🇬	bulgaria-flag
-🇧🇭	bahrain-flag
-🇧🇮	burundi-flag
-🇧🇯	benin-flag
-🇧🇱	st-barthélemy-flag
-🇧🇲	bermuda-flag
-🇧🇳	brunei-flag
-🇧🇴	bolivia-flag
-🇧🇶	caribbean-netherlands-flag
-🇧🇷	brazil-flag
-🇧🇸	bahamas-flag
-🇧🇹	bhutan-flag
-🇧🇻	bouvet-island-flag
-🇧🇼	botswana-flag
-🇧🇾	belarus-flag
-🇧🇿	belize-flag
-🇨🇦	canada-flag
-🇨🇨	cocos-islands-flag
-🇨🇩	congo-kinshasa-flag
-🇨🇫	central-african-republic-flag
-🇨🇬	congo-brazzaville-flag
-🇨🇭	switzerland-flag
-🇨🇮	côte-divoire-flag
-🇨🇰	cook-islands-flag
-🇨🇱	chile-flag
-🇨🇲	cameroon-flag
-🇨🇳	china-flag
-🇨🇴	colombia-flag
-🇨🇵	clipperton-island-flag
-🇨🇶	sark-flag
-🇨🇷	costa-rica-flag
-🇨🇺	cuba-flag
-🇨🇻	cape-verde-flag
-🇨🇼	curaçao-flag
-🇨🇽	christmas-island-flag
-🇨🇾	cyprus-flag
-🇨🇿	czechia-flag
-🇩🇪	germany-flag
-🇩🇬	diego-garcia-flag
-🇩🇯	djibouti-flag
-🇩🇰	denmark-flag
-🇩🇲	dominica-flag
-🇩🇴	dominican-republic-flag
-🇩🇿	algeria-flag
-🇪🇦	ceuta-melilla-flag
-🇪🇨	ecuador-flag
-🇪🇪	estonia-flag
-🇪🇬	egypt-flag
-🇪🇭	western-sahara-flag
-🇪🇷	eritrea-flag
-🇪🇸	spain-flag
-🇪🇹	ethiopia-flag
-🇪🇺	european-union-flag
-🇫🇮	finland-flag
-🇫🇯	fiji-flag
-🇫🇰	falkland-islands-flag
-🇫🇲	micronesia-flag
-🇫🇴	faroe-islands-flag
-🇫🇷	france-flag
-🇬🇦	gabon-flag
-🇬🇧	united-kingdom-flag
-🇬🇩	grenada-flag
-🇬🇪	georgia-flag
-🇬🇫	french-guiana-flag
-🇬🇬	guernsey-flag
-🇬🇭	ghana-flag
-🇬🇮	gibraltar-flag
-🇬🇱	greenland-flag
-🇬🇲	gambia-flag
-🇬🇳	guinea-flag
-🇬🇵	guadeloupe-flag
-🇬🇶	equatorial-guinea-flag
-🇬🇷	greece-flag
-🇬🇸	south-georgia-south-flag
-🇬🇹	guatemala-flag
-🇬🇺	guam-flag
-🇬🇼	guinea-bissau-flag
-🇬🇾	guyana-flag
-🇭🇰	hong-kong-sar-china-flag
-🇭🇲	heard-mcdonald-islands-flag
-🇭🇳	honduras-flag
-🇭🇷	croatia-flag
-🇭🇹	haiti-flag
-🇭🇺	hungary-flag
-🇮🇨	canary-islands-flag
-🇮🇩	indonesia-flag
-🇮🇪	ireland-flag
-🇮🇱	israel-flag
-🇮🇲	isle-of-man-flag
-🇮🇳	india-flag
-🇮🇴	british-indian-ocean-territory-flag
-🇮🇶	iraq-flag
-🇮🇷	iran-flag
-🇮🇸	iceland-flag
-🇮🇹	italy-flag
-🇯🇪	jersey-flag
-🇯🇲	jamaica-flag
-🇯🇴	jordan-flag
-🇯🇵	japan-flag
-🇰🇪	kenya-flag
-🇰🇬	kyrgyzstan-flag
-🇰🇭	cambodia-flag
-🇰🇮	kiribati-flag
-🇰🇲	comoros-flag
-🇰🇳	st-kitts-nevis-flag
-🇰🇵	north-korea-flag
-🇰🇷	south-korea-flag
-🇰🇼	kuwait-flag
-🇰🇾	cayman-islands-flag
-🇰🇿	kazakhstan-flag
-🇱🇦	laos-flag
-🇱🇧	lebanon-flag
-🇱🇨	st-lucia-flag
-🇱🇮	liechtenstein-flag
-🇱🇰	sri-lanka-flag
-🇱🇷	liberia-flag
-🇱🇸	lesotho-flag
-🇱🇹	lithuania-flag
-🇱🇺	luxembourg-flag
-🇱🇻	latvia-flag
-🇱🇾	libya-flag
-🇲🇦	morocco-flag
-🇲🇨	monaco-flag
-🇲🇩	moldova-flag
-🇲🇪	montenegro-flag
-🇲🇫	st-martin-flag
-🇲🇬	madagascar-flag
-🇲🇭	marshall-islands-flag
-🇲🇰	macedonia-flag
-🇲🇱	mali-flag
-🇲🇲	myanmar-flag
-🇲🇳	mongolia-flag
-🇲🇴	macau-sar-china-flag
-🇲🇵	northern-mariana-islands-flag
-🇲🇶	martinique-flag
-🇲🇷	mauritania-flag
-🇲🇸	montserrat-flag
-🇲🇹	malta-flag
-🇲🇺	mauritius-flag
-🇲🇻	maldives-flag
-🇲🇼	malawi-flag
-🇲🇽	mexico-flag
-🇲🇾	malaysia-flag
-🇲🇿	mozambique-flag
-🇳🇦	namibia-flag
-🇳🇨	new-caledonia-flag
-🇳🇪	niger-flag
-🇳🇫	norfolk-island-flag
-🇳🇬	nigeria-flag
-🇳🇮	nicaragua-flag
-🇳🇱	netherlands-flag
-🇳🇴	norway-flag
-🇳🇵	nepal-flag
-🇳🇷	nauru-flag
-🇳🇺	niue-flag
-🇳🇿	new-zealand-flag
-🇴🇲	oman-flag
-🇵🇦	panama-flag
-🇵🇪	peru-flag
-🇵🇫	french-polynesia-flag
-🇵🇬	papua-new-guinea-flag
-🇵🇭	philippines-flag
-🇵🇰	pakistan-flag
-🇵🇱	poland-flag
-🇵🇲	st-pierre-miquelon-flag
-🇵🇳	pitcairn-islands-flag
-🇵🇷	puerto-rico-flag
-🇵🇸	palestinian-territories-flag
-🇵🇹	portugal-flag
-🇵🇼	palau-flag
-🇵🇾	paraguay-flag
-🇶🇦	qatar-flag
-🇷🇪	réunion-flag
-🇷🇴	romania-flag
-🇷🇸	serbia-flag
-🇷🇺	russia-flag
-🇷🇼	rwanda-flag
-🇸🇦	saudi-arabia-flag
-🇸🇧	solomon-islands-flag
-🇸🇨	seychelles-flag
-🇸🇩	sudan-flag
-🇸🇪	sweden-flag
-🇸🇬	singapore-flag
-🇸🇭	st-helena-flag
-🇸🇮	slovenia-flag
-🇸🇯	svalbard-jan-mayen-flag
-🇸🇰	slovakia-flag
-🇸🇱	sierra-leone-flag
-🇸🇲	san-marino-flag
-🇸🇳	senegal-flag
-🇸🇴	somalia-flag
-🇸🇷	suriname-flag
-🇸🇸	south-sudan-flag
-🇸🇹	são-tomé-príncipe-flag
-🇸🇻	el-salvador-flag
-🇸🇽	sint-maarten-flag
-🇸🇾	syria-flag
-🇸🇿	swaziland-flag
-🇹🇦	tristan-da-cunha-flag
-🇹🇨	turks-caicos-islands-flag
-🇹🇩	chad-flag
-🇹🇫	french-southern-territories-flag
-🇹🇬	togo-flag
-🇹🇭	thailand-flag
-🇹🇯	tajikistan-flag
-🇹🇰	tokelau-flag
-🇹🇱	timor-leste-flag
-🇹🇲	turkmenistan-flag
-🇹🇳	tunisia-flag
-🇹🇴	tonga-flag
-🇹🇷	turkey-flag
-🇹🇹	trinidad-tobago-flag
-🇹🇻	tuvalu-flag
-🇹🇼	taiwan-flag
-🇹🇿	tanzania-flag
-🇺🇦	ukraine-flag
-🇺🇬	uganda-flag
-🇺🇲	us-outlying-islands-flag
-🇺🇳	united-nations-flag
-🇺🇸	united-states-flag
-🇺🇾	uruguay-flag
-🇺🇿	uzbekistan-flag
-🇻🇦	vatican-city-flag
-🇻🇨	st-vincent-grenadines-flag
-🇻🇪	venezuela-flag
-🇻🇬	british-virgin-islands-flag
-🇻🇮	us-virgin-islands-flag
-🇻🇳	vietnam-flag
-🇻🇺	vanuatu-flag
-🇼🇫	wallis-futuna-flag
-🇼🇸	samoa-flag
-🇽🇰	kosovo-flag
-🇾🇪	yemen-flag
-🇾🇹	mayotte-flag
-🇿🇦	south-africa-flag
-🇿🇲	zambia-flag
-🇿🇼	zimbabwe-flag
-🏴󠁧󠁢󠁥󠁮󠁧󠁿	england-flag
-🏴󠁧󠁢󠁳󠁣󠁴󠁿	scotland-flag
-🏴󠁧󠁢󠁷󠁬󠁳󠁿	wales-flag
+🆗	ok-botao
+🅿️	estacionamento parking
+🆘	socorro sos
+🆙	up atualizado
+🆚	versus vs
+♨️	fontes-termais hot-springs
+🈁	kanji-aqui
+🈂️	kanji-servico
+🈷️	kanji-mensal
+🈶	kanji-pago
+🈯	kanji-reservado
+🉐	kanji-pechincha
+🈹	kanji-desconto
+🈚	kanji-gratis
+🈲	kanji-proibido
+🉑	kanji-aceitavel
+🈸	kanji-inscricao
+🈴	kanji-aprovado
+🈳	kanji-vaga
+㊗️	kanji-parabens
+㊙️	kanji-segredo
+🈺	kanji-aberto
+🈵	kanji-lotado
+🔠	letras-maiusculas
+🔡	letras-minusculas
+🔢	numeros
+🔣	simbolos
+🔤	alfabeto abc
+#️⃣	cerquilha tecla-jogo-da-velha hash
+*️⃣	asterisco tecla-asterisco
+0️⃣	zero tecla-0
+1️⃣	um tecla-1 one
+2️⃣	dois tecla-2 two
+3️⃣	tres tecla-3 three
+4️⃣	quatro tecla-4 four
+5️⃣	cinco tecla-5 five
+6️⃣	seis tecla-6 six
+7️⃣	sete tecla-7 seven
+8️⃣	oito tecla-8 eight
+9️⃣	nove tecla-9 nine
+🔟	dez tecla-10 ten
+🇦	letra-a
+🇧	letra-b
+🇨	letra-c
+🇩	letra-d
+🇪	letra-e
+🇫	letra-f
+🇬	letra-g
+🇭	letra-h
+🇮	letra-i
+🇯	letra-j
+🇰	letra-k
+🇱	letra-l
+🇲	letra-m
+🇳	letra-n
+🇴	letra-o
+🇵	letra-p
+🇶	letra-q
+🇷	letra-r
+🇸	letra-s
+🇹	letra-t
+🇺	letra-u
+🇻	letra-v
+🇼	letra-w
+🇽	letra-x
+🇾	letra-y
+🇿	letra-z
+== Bandeiras
+🏁	bandeira-quadriculada chegada finish
+🚩	bandeira-vermelha red-flag
+🎌	bandeiras-cruzadas
+🏴	bandeira-preta
+🏳️	bandeira-branca rendicao
+🏳️‍🌈	bandeira-do-orgulho arco-iris-lgbt pride
+🏳️‍⚧️	bandeira-trans
+🏴‍☠️	bandeira-pirata pirate
+🇧🇷	bandeira-brasil brazil br
+🇵🇹	bandeira-portugal pt
+🇦🇴	bandeira-angola ao
+🇲🇿	bandeira-mocambique mz
+🇨🇻	bandeira-cabo-verde cv
+🇬🇼	bandeira-guine-bissau gw
+🇸🇹	bandeira-sao-tome-e-principe st
+🇹🇱	bandeira-timor-leste tl
+🇲🇴	bandeira-macau mo
+🇦🇷	bandeira-argentina ar
+🇺🇾	bandeira-uruguai uy
+🇵🇾	bandeira-paraguai py
+🇨🇱	bandeira-chile cl
+🇧🇴	bandeira-bolivia bo
+🇵🇪	bandeira-peru pe
+🇪🇨	bandeira-equador ec
+🇨🇴	bandeira-colombia co
+🇻🇪	bandeira-venezuela ve
+🇬🇾	bandeira-guiana gy
+🇸🇷	bandeira-suriname sr
+🇬🇫	bandeira-guiana-francesa gf
+🇺🇸	bandeira-estados-unidos usa us
+🇨🇦	bandeira-canada ca
+🇲🇽	bandeira-mexico mx
+🇬🇹	bandeira-guatemala gt
+🇧🇿	bandeira-belize bz
+🇸🇻	bandeira-el-salvador sv
+🇭🇳	bandeira-honduras hn
+🇳🇮	bandeira-nicaragua ni
+🇨🇷	bandeira-costa-rica cr
+🇵🇦	bandeira-panama pa
+🇨🇺	bandeira-cuba cu
+🇯🇲	bandeira-jamaica jm
+🇭🇹	bandeira-haiti ht
+🇩🇴	bandeira-republica-dominicana do
+🇵🇷	bandeira-porto-rico pr
+🇹🇹	bandeira-trinidad-e-tobago tt
+🇧🇸	bandeira-bahamas bs
+🇧🇧	bandeira-barbados bb
+🇱🇨	bandeira-santa-lucia lc
+🇻🇨	bandeira-sao-vicente-e-granadinas vc
+🇬🇩	bandeira-granada gd
+🇦🇬	bandeira-antigua-e-barbuda ag
+🇩🇲	bandeira-dominica dm
+🇰🇳	bandeira-sao-cristovao-e-nevis kn
+🇦🇮	bandeira-anguila ai
+🇦🇼	bandeira-aruba aw
+🇧🇱	bandeira-sao-bartolomeu bl
+🇧🇲	bandeira-bermudas bm
+🇧🇶	bandeira-caribe-holandes bq
+🇨🇼	bandeira-curacao cw
+🇫🇰	bandeira-malvinas falkland fk
+🇬🇱	bandeira-groenlandia gl
+🇬🇵	bandeira-guadalupe gp
+🇰🇾	bandeira-ilhas-cayman ky
+🇲🇫	bandeira-sao-martinho-frances mf
+🇲🇶	bandeira-martinica mq
+🇲🇸	bandeira-montserrat ms
+🇵🇲	bandeira-sao-pedro-e-miquelao pm
+🇸🇽	bandeira-sao-martinho-holandes sx
+🇹🇨	bandeira-turcas-e-caicos tc
+🇻🇬	bandeira-ilhas-virgens-britanicas vg
+🇻🇮	bandeira-ilhas-virgens-americanas vi
+🇬🇸	bandeira-georgia-do-sul gs
+🇪🇸	bandeira-espanha spain es
+🇫🇷	bandeira-franca france fr
+🇮🇹	bandeira-italia italy it
+🇩🇪	bandeira-alemanha germany de
+🇬🇧	bandeira-reino-unido uk gb
+🇮🇪	bandeira-irlanda ireland ie
+🇳🇱	bandeira-holanda paises-baixos netherlands nl
+🇧🇪	bandeira-belgica belgium be
+🇱🇺	bandeira-luxemburgo lu
+🇨🇭	bandeira-suica switzerland ch
+🇦🇹	bandeira-austria at
+🇱🇮	bandeira-liechtenstein li
+🇲🇨	bandeira-monaco mc
+🇦🇩	bandeira-andorra ad
+🇸🇲	bandeira-san-marino sm
+🇻🇦	bandeira-vaticano va
+🇲🇹	bandeira-malta mt
+🇩🇰	bandeira-dinamarca denmark dk
+🇳🇴	bandeira-noruega norway no
+🇸🇪	bandeira-suecia sweden se
+🇫🇮	bandeira-finlandia finland fi
+🇮🇸	bandeira-islandia iceland is
+🇪🇪	bandeira-estonia ee
+🇱🇻	bandeira-letonia lv
+🇱🇹	bandeira-lituania lt
+🇵🇱	bandeira-polonia poland pl
+🇨🇿	bandeira-tchequia czechia cz
+🇸🇰	bandeira-eslovaquia sk
+🇭🇺	bandeira-hungria hu
+🇷🇴	bandeira-romenia ro
+🇧🇬	bandeira-bulgaria bg
+🇬🇷	bandeira-grecia greece gr
+🇨🇾	bandeira-chipre cy
+🇦🇱	bandeira-albania al
+🇲🇰	bandeira-macedonia-do-norte mk
+🇷🇸	bandeira-servia rs
+🇲🇪	bandeira-montenegro me
+🇧🇦	bandeira-bosnia-e-herzegovina ba
+🇭🇷	bandeira-croacia hr
+🇸🇮	bandeira-eslovenia si
+🇽🇰	bandeira-kosovo xk
+🇺🇦	bandeira-ucrania ukraine ua
+🇧🇾	bandeira-belarus bielorrussia by
+🇲🇩	bandeira-moldavia md
+🇷🇺	bandeira-russia ru
+🇹🇷	bandeira-turquia turkey tr
+🇬🇪	bandeira-georgia ge
+🇦🇲	bandeira-armenia am
+🇦🇿	bandeira-azerbaijao az
+🇦🇽	bandeira-ilhas-aland ax
+🇫🇴	bandeira-ilhas-faroe fo
+🇬🇬	bandeira-guernsey gg
+🇬🇮	bandeira-gibraltar gi
+🇮🇲	bandeira-ilha-de-man im
+🇯🇪	bandeira-jersey je
+🇸🇯	bandeira-svalbard sj
+🇪🇺	bandeira-uniao-europeia europa eu
+🇪🇦	bandeira-ceuta-e-melilha ea
+🇮🇨	bandeira-ilhas-canarias ic
+🇨🇳	bandeira-china cn
+🇯🇵	bandeira-japao japan jp
+🇰🇷	bandeira-coreia-do-sul korea kr
+🇰🇵	bandeira-coreia-do-norte kp
+🇹🇼	bandeira-taiwan tw
+🇭🇰	bandeira-hong-kong hk
+🇲🇳	bandeira-mongolia mn
+🇮🇳	bandeira-india in
+🇵🇰	bandeira-paquistao pk
+🇧🇩	bandeira-bangladesh bd
+🇱🇰	bandeira-sri-lanka lk
+🇳🇵	bandeira-nepal np
+🇧🇹	bandeira-butao bt
+🇲🇻	bandeira-maldivas mv
+🇦🇫	bandeira-afeganistao af
+🇻🇳	bandeira-vietna vn
+🇹🇭	bandeira-tailandia th
+🇱🇦	bandeira-laos la
+🇰🇭	bandeira-camboja kh
+🇲🇲	bandeira-mianmar mm
+🇲🇾	bandeira-malasia my
+🇸🇬	bandeira-singapura sg
+🇮🇩	bandeira-indonesia id
+🇵🇭	bandeira-filipinas ph
+🇧🇳	bandeira-brunei bn
+🇰🇿	bandeira-cazaquistao kz
+🇺🇿	bandeira-uzbequistao uz
+🇹🇲	bandeira-turcomenistao tm
+🇰🇬	bandeira-quirguistao kg
+🇹🇯	bandeira-tajiquistao tj
+🇮🇷	bandeira-ira ir
+🇮🇶	bandeira-iraque iq
+🇸🇾	bandeira-siria sy
+🇱🇧	bandeira-libano lb
+🇮🇱	bandeira-israel il
+🇵🇸	bandeira-palestina ps
+🇯🇴	bandeira-jordania jo
+🇸🇦	bandeira-arabia-saudita sa
+🇾🇪	bandeira-iemen ye
+🇴🇲	bandeira-oma om
+🇦🇪	bandeira-emirados-arabes ae
+🇶🇦	bandeira-catar qa
+🇧🇭	bandeira-bahrein bh
+🇰🇼	bandeira-kuwait kw
+🇪🇬	bandeira-egito eg
+🇱🇾	bandeira-libia ly
+🇹🇳	bandeira-tunisia tn
+🇩🇿	bandeira-argelia dz
+🇲🇦	bandeira-marrocos ma
+🇪🇭	bandeira-saara-ocidental eh
+🇲🇷	bandeira-mauritania mr
+🇲🇱	bandeira-mali ml
+🇳🇪	bandeira-niger ne
+🇹🇩	bandeira-chade td
+🇸🇩	bandeira-sudao sd
+🇸🇸	bandeira-sudao-do-sul ss
+🇪🇷	bandeira-eritreia er
+🇩🇯	bandeira-djibuti dj
+🇸🇴	bandeira-somalia so
+🇪🇹	bandeira-etiopia et
+🇰🇪	bandeira-quenia ke
+🇺🇬	bandeira-uganda ug
+🇷🇼	bandeira-ruanda rw
+🇧🇮	bandeira-burundi bi
+🇹🇿	bandeira-tanzania tz
+🇲🇼	bandeira-malaui mw
+🇿🇲	bandeira-zambia zm
+🇿🇼	bandeira-zimbabue zw
+🇧🇼	bandeira-botsuana bw
+🇳🇦	bandeira-namibia na
+🇿🇦	bandeira-africa-do-sul za
+🇱🇸	bandeira-lesoto ls
+🇸🇿	bandeira-essuatini sz
+🇲🇬	bandeira-madagascar mg
+🇲🇺	bandeira-mauricio mu
+🇸🇨	bandeira-seicheles sc
+🇰🇲	bandeira-comores km
+🇾🇹	bandeira-mayotte yt
+🇷🇪	bandeira-reuniao re
+🇸🇳	bandeira-senegal sn
+🇬🇲	bandeira-gambia gm
+🇬🇳	bandeira-guine gn
+🇸🇱	bandeira-serra-leoa sl
+🇱🇷	bandeira-liberia lr
+🇨🇮	bandeira-costa-do-marfim ci
+🇬🇭	bandeira-gana gh
+🇹🇬	bandeira-togo tg
+🇧🇯	bandeira-benim bj
+🇧🇫	bandeira-burquina-faso bf
+🇳🇬	bandeira-nigeria ng
+🇨🇲	bandeira-camaroes cm
+🇬🇶	bandeira-guine-equatorial gq
+🇬🇦	bandeira-gabao ga
+🇨🇬	bandeira-congo cg
+🇨🇩	bandeira-congo-kinshasa cd
+🇨🇫	bandeira-republica-centro-africana cf
+🇸🇭	bandeira-santa-helena sh
+🇦🇨	bandeira-ilha-de-ascensao ac
+🇹🇦	bandeira-tristao-da-cunha ta
+🇮🇴	bandeira-territorio-britanico-do-indico io
+🇹🇫	bandeira-terras-austrais-francesas tf
+🇦🇺	bandeira-australia au
+🇳🇿	bandeira-nova-zelandia nz
+🇵🇬	bandeira-papua-nova-guine pg
+🇫🇯	bandeira-fiji fj
+🇸🇧	bandeira-ilhas-salomao sb
+🇻🇺	bandeira-vanuatu vu
+🇳🇨	bandeira-nova-caledonia nc
+🇵🇫	bandeira-polinesia-francesa pf
+🇼🇸	bandeira-samoa ws
+🇦🇸	bandeira-samoa-americana as
+🇹🇴	bandeira-tonga to
+🇹🇻	bandeira-tuvalu tv
+🇰🇮	bandeira-kiribati ki
+🇳🇷	bandeira-nauru nr
+🇵🇼	bandeira-palau pw
+🇫🇲	bandeira-micronesia fm
+🇲🇭	bandeira-ilhas-marshall mh
+🇬🇺	bandeira-guam gu
+🇲🇵	bandeira-marianas-do-norte mp
+🇨🇰	bandeira-ilhas-cook ck
+🇳🇺	bandeira-niue nu
+🇹🇰	bandeira-tokelau tk
+🇼🇫	bandeira-wallis-e-futuna wf
+🇵🇳	bandeira-pitcairn pn
+🇳🇫	bandeira-ilha-norfolk nf
+🇨🇽	bandeira-ilha-christmas cx
+🇨🇨	bandeira-ilhas-cocos cc
+🇭🇲	bandeira-ilhas-heard-e-mcdonald hm
+🇺🇲	bandeira-ilhas-menores-dos-eua um
+🇧🇻	bandeira-ilha-bouvet bv
+🇦🇶	bandeira-antartida aq
+🇨🇵	bandeira-ilha-de-clipperton cp
+🇩🇬	bandeira-diego-garcia dg
+🇨🇶	bandeira-ilha-de-sark cq
+🇺🇳	bandeira-nacoes-unidas onu un
+🏴󠁧󠁢󠁥󠁮󠁧󠁿	bandeira-inglaterra england
+🏴󠁧󠁢󠁳󠁣󠁴󠁿	bandeira-escocia scotland
+🏴󠁧󠁢󠁷󠁬󠁳󠁿	bandeira-pais-de-gales wales

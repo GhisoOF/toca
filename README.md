@@ -1,12 +1,14 @@
 # toca
 
-Cliente **nativo** do [Stoat](https://stoat.chat) (ex-Revolt) para Linux, com cara de TUI
-moderna (estilo opencode/ncurses): janela própria desenhada como uma grade de terminal,
-bordas contínuas, modo NORMAL/INSERT, navegação por teclado — e o nível de customização
-do antigo Revite, só que editável **dentro** do app, com presets, importação e exportação.
+Cliente **nativo** do [Stoat](https://stoat.chat) para Linux: conversa, voz, câmera e
+transmissão de tela numa janela desenhada como uma grade de terminal.
 
-Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
-(o `for-desktop` oficial é um Electron de centenas de MB).
+A ideia é um cliente leve, que se usa inteiro pelo teclado sem deixar o mouse de fora: cada
+botão mostra a tecla que faz a mesma coisa. A aparência é sua — cores, bordas, símbolos,
+fonte e layout mudam **dentro** do app, com pré-visualização ao vivo. E o que vem da rede é
+tratado como hostil: mídia só é decodificada em processos isolados.
+
+São cerca de 34 mil linhas de Zig, num binário de 3,5 MB que usa uns 45 MB de RAM.
 
 ```
 ╭─ servidores ─╮╭─ Café com Código ─╮╭─ # geral ─────────── conversa geral ─╮╭─ membros ─╮
@@ -17,8 +19,38 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 │              ││ ♪ Sala de voz            ││ bia  17:54                         ││           │
 │              ││                          │├──────────────────────────────────────┤│           │
 ╰──────────────╯╰──────────────────────────╯│ ❯ mensagem para geral                ││           │
- INSERT ● conectado ● bia#0420                         ^K canais ^P comandos F2 tema F1 ajuda
+ INSERT ● conectado ● bia#0420                              ^K ir para  ^P menu  F1 ajuda
 ```
+
+## Como funciona
+
+O toca não usa toolkit de interface. Ele mantém uma **grade de células** (caractere, cor,
+estilo), como um terminal, e a desenha com SDL2: as bordas e os blocos são traçados à mão
+para ficarem contínuos em qualquer fonte, os glifos vêm do FreeType e ficam num atlas de
+texturas, e as imagens entram numa camada por cima. Parado, quase não redesenha.
+
+Cada trabalho lento tem a sua thread, e nenhuma mexe no estado da tela:
+
+```
+ Bonfire (WebSocket de eventos) ─┐
+ worker (REST, uploads)          ├─► fila de eventos ─► thread principal ─► store ─► grade ─► SDL2
+ voz (LiveKit, WebRTC, Opus)     ┘                        (teclado, mouse)
+ helpers isolados (imagem, vídeo) ◄─ pipe ─► miniaturas e quadros já decodificados
+```
+
+Cada evento carrega a própria memória; a thread principal copia o que interessa para o
+**store** (o estado do Stoat: usuários, canais, mensagens…) e descarta o resto.
+
+| onde | o que faz |
+|---|---|
+| `src/app.zig` | estado, laço principal, teclado, mouse e ações |
+| `src/store.zig` | cache do que veio do servidor; aplica os eventos |
+| `src/worker.zig`, `src/net/` | REST, WebSocket, eventos e tipos do protocolo |
+| `src/ui/` | grade, desenho, fonte, markdown e todas as telas |
+| `src/theme/` | cores, modelo de tema, presets, importar e exportar |
+| `src/voice/` | sinalização, áudio, vídeo e medidor de nível |
+| `src/media/` | cache e decodificação isolada de imagem e vídeo |
+| `src/capture/` | tela (portal/PipeWire ou X11) e webcam (V4L2) |
 
 ## O que tem
 
@@ -28,7 +60,7 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - histórico com rolagem infinita, mensagens agrupadas, respostas, edição, exclusão,
   reações (unicode e emoji do servidor; clique numa para pôr ou tirar a sua, `+` escolhe
   outra; as que um bot deixa prontas aparecem mesmo com zero), anexos (envio e abertura), embeds
-- markdown do Stoat (o mesmo do cliente oficial, em mensagens, embeds e bios de perfil):
+- markdown do Stoat em mensagens, embeds e bios de perfil:
   **negrito**, *itálico*, `código`, blocos ```, citações (aninhadas), ~~riscado~~,
   ||spoiler|| (`s` revela), títulos (`#`…`######` e sublinhados), listas, linha horizontal, **tabelas**,
   datas `<t:…>` no fuso local (formatos t T d D f F R), `<url>`, `$$fórmula$$` (crua),
@@ -37,7 +69,54 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   cor por caractere) — nos nomes, nas menções de cargo e na lista de membros, apelidos,
   máscaras (masquerade), bots, indicador "digitando…", não lidos e contador de menções,
   status (online/ausente/ocupado/foco/invisível)
-- configurações do servidor (botão direito no ícone → Configurações, ou `/servidor`):
+- editar o próprio perfil (nome de exibição, bio, avatar) e gerenciar sessões
+- amigos (pedidos, aceitar, recusar, desfazer), bloquear/desbloquear (também no menu do
+  membro) e criar grupo com amigos; pedidos recebidos contam no badge de Mensagens
+- busca de mensagens e mensagens fixadas; moderadores (gerenciar mensagens) também apagam
+  mensagens dos outros com `d`
+- separador **novas mensagens** antes da primeira não lida ao abrir o canal
+- autocompletar no campo: `@` membros, `%` cargos, `#` canais e `:` emojis (unicode e do
+  servidor), a partir do 2º caractere. O campo mostra `@Ana` e o envio troca pelo formato do Stoat (`<@id>`, `<%id>`, `<#id>`, `:id:`)
+- **seletor de emoji** para reagir e para escrever: recentes, emojis dos servidores (o
+  aberto primeiro) e as seções unicode. A busca é pelo nome, em português ou nos termos
+  comuns em inglês, sem ligar para acento (`coração`, `coracao`, `heart`), ou por um emoji
+  colado. Os compostos (🧑‍🚀, 👩‍👧) só aparecem na busca, e bandeiras aparecem como as duas
+  letras do país: a grade desenha um símbolo por vez. No envio saem normais
+- lista de membros agrupada: um grupo por cargo com *hoist* (ordem do
+  rank, com a cor do cargo no cabeçalho), depois online e offline; quem não veio no
+  Ready (ex.: offline) é buscado sob demanda quando aparece no chat, para ter cor
+- perfil (clique no membro ou `p` numa mensagem): avatar, status, cargos, bio e
+  `Enter` para abrir a DM
+- **Discover** nativo (`/discover` ou `Ctrl+P` → Discover): servidores, bots e temas do
+  stt.gg com busca por nome/tag/descrição; `Enter` mostra o convite e entra no servidor,
+  adiciona o bot ao servidor selecionado ou instala o tema (higienizado)
+  nos seus presets. Entrar por convite: `/convite stt.gg/CODIGO` (aceita link ou código)
+- emoji colorido, CJK e símbolos via fallback automático de fontes (fontconfig)
+- **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
+  (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção
+  mantida) e emojis do servidor — decodificados num processo isolado (ver Segurança)
+- **enviar arquivos**: `Ctrl+O` (com `Tab` completando o caminho; aceita caminho absoluto,
+  `file://` e aspas colados depois do `~/`), arrastar para a janela ou `Ctrl+V` com uma
+  imagem (PNG, JPEG, WebP, GIF) ou um arquivo copiado no gerenciador de arquivos
+  (`wl-paste` no Wayland, `xclip` no X11); o arquivo fica **anexado acima do campo**
+  (prévia, nome, tamanho e ✕); dá para juntar **até 5 anexos** (o limite do Stoat), você
+  escreve o texto e o `Enter` envia tudo numa mensagem só; `Backspace` com o campo vazio
+  tira o último anexo e o ✕ tira aquele; a barra de status mostra o progresso
+- **selecionar texto**: arraste com o mouse sobre as mensagens (pode passar de uma
+  mensagem para outra; na borda do chat ele rola). Ao soltar, o trecho vai para a área de
+  transferência e para a seleção do botão do meio; linhas quebradas pela largura da janela
+  voltam a ser uma só. `Ctrl+C`/`y` copiam de novo, `Esc` ou um clique desfaz
+
+**Servidor**
+- **menu do servidor** (botão direito no ícone do servidor), só com o que você pode usar:
+  marcar como lido, criar convite (copiado para a área de transferência), configurações, copiar ID e **sair do servidor** (com "não avisar os
+  outros"; o dono não sai: passa a posse ou apaga o servidor)
+- **pastas de servidores**, guardadas na sua conta (valem em todos os lugares onde você a
+  usa): no menu do servidor, "Mover para pasta…" (nome existente junta, nome novo cria), "Tirar da pasta" e
+  subir/descer; `/pasta nome` move o servidor aberto. Clique na pasta recolhe/expande;
+  botão direito nela renomeia, move, marca tudo como lido ou apaga (os servidores ficam).
+  A cor da pasta aparece no nome; recolhida, ela soma as menções
+- **configurações do servidor** (botão direito no ícone → Configurações, ou `/servidor`):
   visão geral editável (`n` nome, `d` descrição, `i` ícone, `b` banner; o dono pode
   apagar o servidor com `X` — digita o nome e depois a senha da conta ou o código 2FA),
   **canais** (criar texto/voz, renomear, descrição, apagar; **categorias** com `c`;
@@ -58,48 +137,21 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   **membros** (contador, `/` busca, `f` filtra por cargo, Enter cargos, `a` apelido,
   `k` expulsa, `b` bane, `t` castigo; o dono passa a posse com `o`, que pede a senha), **emojis** (enviar, renomear, apagar),
   convites e banimentos; no menu do membro, **Cargos…** dá/tira cargos
-- editar o próprio perfil (nome de exibição, bio, avatar) e gerenciar sessões
-- amigos (pedidos, aceitar, recusar, desfazer), bloquear/desbloquear (também no menu do
-  membro) e criar grupo com amigos; pedidos recebidos contam no badge de Mensagens
-- busca de mensagens e mensagens fixadas (a mesma rota do for-web, `/channels/{id}/search`);
-  moderadores (gerenciar mensagens) também apagam mensagens dos outros com `d`
-- separador **novas mensagens** antes da primeira não lida ao abrir o canal
-- autocompletar no campo como no cliente oficial: `@` membros, `%` cargos, `#` canais e
-  `:` emojis (unicode e do servidor), a partir do 2º caractere. O campo mostra `@Ana` e o
-  envio troca pelo formato do Stoat (`<@id>`, `<%id>`, `<#id>`, `:id:`)
-- **seletor de emoji** para reagir e para escrever: busca pelo nome (em inglês, como no
-  cliente oficial) ou por um emoji colado, recentes, emojis dos servidores (o aberto
-  primeiro) e categorias unicode. Os compostos (🧑‍🚀, 👩‍👧) só aparecem na busca, e bandeiras
-  aparecem como as duas letras do país: a grade desenha um símbolo por vez. No envio e nos
-  outros clientes saem normais
-- lista de membros agrupada como no Stoat: um grupo por cargo com *hoist* (ordem do
-  rank, com a cor do cargo no cabeçalho), depois online e offline; quem não veio no
-  Ready (ex.: offline) é buscado sob demanda quando aparece no chat, para ter cor
-- perfil (clique no membro ou `p` numa mensagem): avatar, status, cargos, bio e
-  `Enter` para abrir a DM
-- **Discover** nativo (`/discover` ou `Ctrl+P` → Discover): servidores, bots e temas do
-  stt.gg com busca por nome/tag/descrição; `Enter` mostra o convite e entra no servidor,
-  adiciona o bot ao servidor selecionado ou instala o tema (formato Revite, higienizado)
-  nos seus presets. Entrar por convite: `/convite stt.gg/CODIGO` (aceita link ou código)
-- emoji colorido, CJK e símbolos via fallback automático de fontes (fontconfig)
-- **imagens**: avatares 2×1 nas mensagens e na lista de membros, ícones dos servidores
-  (sem ícone: iniciais), anexos de imagem inline (altura máxima no tema, proporção
-  mantida) e emojis do servidor — decodificados num processo isolado (ver Segurança)
-- **enviar arquivos**: `Ctrl+O` (com `Tab` completando o caminho; aceita caminho absoluto,
-  `file://` e aspas colados depois do `~/`), arrastar para a janela ou `Ctrl+V` com uma
-  imagem (PNG, JPEG, WebP, GIF) ou um arquivo copiado no gerenciador de arquivos
-  (`wl-paste` no Wayland, `xclip` no X11); o arquivo fica **anexado acima do campo**
-  (prévia, nome, tamanho e ✕); dá para juntar **até 5 anexos** (o limite do Stoat), você
-  escreve o texto e o `Enter` envia tudo numa mensagem só; `Backspace` com o campo vazio
-  tira o último anexo e o ✕ tira aquele; a barra de status mostra o progresso
-- **selecionar texto**: arraste com o mouse sobre as mensagens (pode passar de uma
-  mensagem para outra; na borda do chat ele rola). Ao soltar, o trecho vai para a área de
-  transferência e para a seleção do botão do meio; linhas quebradas pela largura da janela
-  voltam a ser uma só. `Ctrl+C`/`y` copiam de novo, `Esc` ou um clique desfaz
+- nas mesmas configurações: visão geral (nome, dono, membros, descrição e o que você
+  pode fazer), **convites** (quem criou, canal, usos e validade; `n` cria um com validade
+  e limite de usos, ex. `7d 10`; `Enter` duas vezes revoga, `c` copia o link — precisa de
+  "Gerenciar servidor"), **banimentos** (com o motivo; `/` busca por nome ou motivo;
+  `Enter` duas vezes desbane — precisa de "Banir membros") e **auditoria** (quem fez o
+  quê e quando, com o motivo; `/` busca, `m` carrega mais antigas, `r` recarrega — precisa
+  de "Ver registro de auditoria"; o servidor guarda 30 dias)
+- **moderação** (no menu do participante ou membro, só quando o servidor vai aceitar: permissão do cargo e
+  cargo acima do da pessoa; nunca no dono nem em si): castigar (60 s a 1 semana) ou tirar
+  o castigo, expulsar, banir (motivo opcional e apagar as mensagens da última hora até 7
+  dias). Quem é expulso/banido sai da call e volta para as mensagens diretas, com aviso
 
-**Voz** (LiveKit, o mesmo backend do Stoat)
+**Voz e vídeo** (LiveKit)
 - entra nos canais de voz do Stoat, publica o microfone e ouve os outros (Opus 48 kHz)
-- canal de voz abre o **chat dele** (como no Stoat), com um painel de chamada no topo:
+- canal de voz abre o **chat dele**, com um painel de chamada no topo:
   estado, botão entrar/sair (`Alt+J` / `Alt+L`, clique, ou `Tab` até o painel + `Enter`)
   e os participantes, com quem está falando em destaque
 - mutar / ensurdecer / sair, indicador de quem está falando
@@ -114,64 +166,40 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   lateral, num membro; ou `Enter` na tela da call): volume (0–200%, `←→`, roda ou clique
   na barra), silenciar só para mim, ver perfil, mandar mensagem, mencionar, copiar ID.
   O volume fica salvo para as próximas calls; `+`/`-`/`0` também valem no cartão escolhido
-- **moderação** (no mesmo menu, só quando o servidor vai aceitar: permissão do cargo e
-  cargo acima do da pessoa; nunca no dono nem em si): castigar (60 s a 1 semana) ou tirar
-  o castigo, expulsar, banir (motivo opcional e apagar as mensagens da última hora até 7
-  dias). Quem é expulso/banido sai da call e volta para as mensagens diretas, com aviso
-- **menu do servidor** (botão direito no ícone do servidor), como o do cliente oficial,
-  só com o que você pode usar: marcar como lido, criar convite (copiado para a área de
-  transferência), configurações, copiar ID e **sair do servidor** (com "não avisar os
-  outros"; o dono não sai — no Stoat ele só pode apagar o servidor)
-- **pastas de servidores**, sincronizadas com o cliente oficial (chaves `ordering` e
-  `server-folders` de `/sync/settings`, mesmo formato do for-web): no menu do servidor,
-  "Mover para pasta…" (nome existente junta, nome novo cria), "Tirar da pasta" e
-  subir/descer; `/pasta nome` move o servidor aberto. Clique na pasta recolhe/expande;
-  botão direito nela renomeia, move, marca tudo como lido ou apaga (os servidores ficam).
-  A cor da pasta definida no cliente oficial aparece no nome; recolhida, ela soma as menções
-- **configurações do servidor**: visão geral (nome, dono, membros, descrição e o que você
-  pode fazer), **convites** (quem criou, canal, usos e validade; `n` cria um com validade
-  e limite de usos, ex. `7d 10`; `Enter` duas vezes revoga, `c` copia o link — precisa de
-  "Gerenciar servidor"), **banimentos** (com o motivo; `/` busca por nome ou motivo;
-  `Enter` duas vezes desbane — precisa de "Banir membros") e **auditoria** (quem fez o
-  quê e quando, com o motivo; `/` busca, `m` carrega mais antigas, `r` recarrega — precisa
-  de "Ver registro de auditoria"; o servidor guarda 30 dias)
 - **vídeo na call**: a tela da call é uma grade de cartões — um por pessoa (com a
   **câmera dela dentro do cartão**) e um **separado para cada tela transmitida** —, e
   todos os vídeos aparecem ao mesmo tempo (até 8). `M` ou duplo clique **maximiza** um
   cartão (os outros vão para uma faixa embaixo, ainda com vídeo); `F` põe em **foco** (só
-  ele, na área toda, sem as colunas); `X`/`Esc` voltam à grade. Só VP8 por enquanto (o
-  padrão do cliente oficial); cada cartão pede ao servidor um tamanho de acordo com o
+  ele, na área toda, sem as colunas); `X`/`Esc` voltam à grade. Só VP8 por enquanto; cada cartão pede ao servidor um tamanho de acordo com o
   espaço que ocupa (270p na grade, até 1080p maximizado) e cada vídeo é decodificado num
   processo isolado. Fora da tela da call nada é assinado nem decodificado
 - **câmera** (`Alt+C` ou "◉ Câmera" na tela da call): webcam V4L2 em 720p30 (MJPEG; sem
-  MJPEG, YUYV 640×480), VP8 a 1,7 Mbps como o preset h720 do livekit-client; pode ficar
+  MJPEG, YUYV 640×480), VP8 a 1,7 Mbps; pode ficar
   ligada junto com a tela. A prévia aparece como a da tela (`P` desliga). `toca
   --camera-check` testa a captura sem entrar em call
-- **transmitir a tela** (`Alt+T` ou "▣ Transmitir tela" na tela da call): 720p30 VP8
-  (como o preset do cliente oficial), sem aumentar telas menores. No Wayland pelo portal
+- **transmitir a tela** (`Alt+T` ou "▣ Transmitir tela" na tela da call): 720p30 VP8,
+  sem aumentar telas menores. No Wayland pelo portal
   ScreenCast + PipeWire (o compositor mostra o seletor), no X11 com MIT-SHM. `Alt+T` de
   novo para; se o compositor parar de compartilhar, o toca percebe e avisa. A prévia do
   que os outros veem abre sozinha na tela da call (ou "Ver a minha transmissão" no seu
   cartão); X fecha só a prévia, a transmissão continua; `P` (ou o botão "Prévia") desliga
   a prévia de vez (`"screen_preview": false` no `config.json`)
 - envia o nível do áudio no RTP (extensão `ssrc-audio-level`, RFC 6464), então os
-  outros clientes do Stoat te veem falando
+  outros participantes te veem falando
 - escolhe o nó de voz mais rápido (tempo de conexão) quando a instância tem vários
 - o canal mostra `conectando…` enquanto entra; se falhar, o motivo fica na barra de
   status (`✗ voz: …`) e o canal marca `falhou` até a próxima tentativa
-- WebRTC via [libdatachannel](https://github.com/paullouisageneau/libdatachannel)
-  (DTLS-SRTP), áudio via SDL2 (funciona com PipeWire, PulseAudio e ALSA)
+- WebRTC (DTLS-SRTP), áudio via SDL2 (funciona com PipeWire, PulseAudio e ALSA)
 - entra **mutado por padrão** (`"join_muted": false` na config muda isso)
 
 **Temas** (veja [docs/temas.md](docs/temas.md))
-- as 26 variáveis de cor do Revite, com os mesmos nomes — temas do Revite importam 1:1
-- extras de TUI: 16 cores próprias (bordas, seleção, horário, links…), 7 estilos de borda
+- 26 cores gerais e 16 só da grade (bordas, seleção, horário, links…), 7 estilos de borda
   (`single rounded double heavy ascii dashed none`), 24 glifos (aceita Nerd Font),
   20 opções de layout e a fonte (família, tamanho, altura de linha)
 - **editor embutido** (F2) com pré-visualização ao vivo, sliders H/S/L/A, desfazer
-- presets: salvar, renomear, apagar, importar (arquivo ou área de transferência,
-  formato toca **ou** Revite) e exportar (formato toca **ou** Revite)
-- 9 presets embutidos: Revite Dark/Light (os originais), Opencode, Tokyo Night,
+- presets: salvar, renomear, apagar, importar (arquivo ou área de transferência) e
+  exportar, no formato do toca ou no JSON de temas do Revite
+- 9 presets embutidos: Revite Dark/Light, Opencode, Tokyo Night,
   Catppuccin Mocha, Gruvbox, Nord, Arasaka, Phosphor
 - também pela linha de comando (bom para dotfiles):
   `toca --list-themes`, `--theme NOME`, `--import-theme ARQ`,
@@ -190,7 +218,7 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
   recusa o arquivo se ele estiver legível por outros) e é apagado da memória ao sair;
   a senha nunca é gravada e é zerada da memória depois do login. (Exceção imposta pelo
   protocolo do LiveKit: o token de voz, de curta duração, vai na URL da sinalização de
-  voz — é assim em todos os SDKs do LiveKit.)
+  voz.)
 - redirecionamentos HTTP desligados — o token não vaza para outro host
 - o Discover (stt.gg) usa um cliente HTTP separado, **sem** o token; entrar num servidor
   ou adicionar um bot sempre pede confirmação mostrando nome e membros
@@ -217,25 +245,28 @@ Escrito em Zig 0.17, ~10 mil linhas, binário de ~2 MB e ~30 MB de RAM em uso
 - importação de tema é estrita: só chaves conhecidas, cores validadas, glifos sem
   controle/bidi, números com limites, arquivo até 256 KB — e o arquivo importado é
   sempre regravado sanitizado, nunca copiado cru
-- sem plugins nem execução de código de terceiros (o Revite tinha plugins em JS)
+- sem plugins nem execução de código de terceiros
 - tudo que o toca grava fica em diretórios `0700` / arquivos `0600`, gravados de forma
   atômica
 
 ## Compilar
 
-Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel,
-libwebp, libpng e libjpeg-turbo (e uma fonte monoespaçada; para emoji colorido, Noto
-Color Emoji).
+Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel, libwebp,
+libpng, libjpeg-turbo, libvpx, libX11, libXext, D-Bus e PipeWire (e uma fonte
+monoespaçada; para emoji colorido, Noto Color Emoji).
 
 Gentoo:
 
 ```sh
 emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
-           media-libs/opus net-libs/libdatachannel media-fonts/noto-emoji \
-           media-libs/libwebp media-libs/libpng media-libs/libjpeg-turbo
+           media-libs/opus media-libs/libwebp media-libs/libpng \
+           media-libs/libjpeg-turbo media-libs/libvpx x11-libs/libX11 \
+           x11-libs/libXext sys-apps/dbus media-video/pipewire media-fonts/noto-emoji
 # opcional, para colar imagens: gui-apps/wl-clipboard (Wayland) ou x11-misc/xclip (X11)
 # Zig 0.17: tarball oficial em https://ziglang.org/download/
-zig build -Drelease=true --prefix ~/.local
+# libdatachannel não está no ::gentoo: compile a 0.25 e instale em /opt/libdatachannel
+# (https://github.com/paullouisageneau/libdatachannel)
+zig build -Drelease=true -Dlibdatachannel-prefix=/opt/libdatachannel --prefix ~/.local
 ~/.local/bin/toca --install-desktop   # uma vez: entrada no menu de aplicativos
 toca
 ```
@@ -245,8 +276,8 @@ O `--prefix ~/.local` instala o binário em `~/.local/bin` e o ícone. O
 completo do binário (o menu do gerenciador de janelas costuma não ter `~/.local/bin` no
 `PATH`; só precisa repetir se o binário mudar de lugar). Aberto de um terminal, o toca
 **solta o terminal** (o prompt volta na hora e fechar o terminal não fecha a janela); o
-log vai para `~/.local/share/toca/toca.log`. `toca --foreground` (ou `-f`) mantém o
-comportamento antigo, preso ao terminal com o log no stderr.
+log vai para `~/.local/share/toca/toca.log`. `toca --foreground` (ou `-f`) fica
+preso ao terminal, com o log no stderr.
 
 Há um ebuild live em `packaging/gentoo/net-im/toca/` (use `ZIG=/caminho/zig` se o Zig
 não estiver no PATH).
@@ -258,7 +289,7 @@ Opções de build:
 | `-Drelease=true` | ReleaseSafe (padrão recomendado) |
 | `-Dlean-alloc=true` | usa o malloc da libc: menos RAM, menos verificação |
 | `-Dstrip=false` | mantém símbolos (para o portage fazer o strip) |
-| `-Dlibdatachannel-prefix=/opt/ldc` | libdatachannel fora do sistema |
+| `-Dlibdatachannel-prefix=DIR` | onde a libdatachannel está, se não for a do sistema |
 
 ## Usar
 
@@ -303,10 +334,10 @@ uma menção nelas também pisca a janela. O título da janela diz qual conta es
 | botão direito na mensagem / NORMAL: `m` | menu da mensagem com o atalho de cada ação |
 | barra de status, à direita | o único lugar dos atalhos gerais, todos clicáveis: chaves `▣ servidores` `▣ canais` `▣ membros` (recolhem/mostram cada painel), `^K ir para`, `^P menu` (todos os comandos, com o atalho de cada um) e `F1 ajuda` |
 | `Ctrl+F` / `/buscar texto` | buscar no canal (Enter no resultado vai até a mensagem) |
-| `/de @membro [texto]` / botão direito no membro → "Mensagens no servidor" | mensagens de um membro em todos os canais do servidor, com texto opcional; o Stoat não filtra por autor, então o toca percorre os canais (até as 1000 mais recentes de cada um; com texto, usa a busca do canal) e mostra o progresso; Enter abre o canal na mensagem |
+| `/de @membro [texto]` / botão direito no membro → "Mensagens no servidor" | mensagens de um membro em todos os canais do servidor, com texto opcional; o servidor não filtra por autor, então o toca percorre os canais (até as 1000 mais recentes de cada um; com texto, usa a busca do canal) e mostra o progresso; Enter abre o canal na mensagem |
 | `/conta` | minha conta: nome de exibição, bio, avatar, status; sessões (renomear, encerrar uma ou todas as outras — pede a senha) |
 | rodapé das janelas (configurações, servidor, bots, amigos, conta, moderação…) | cada ação é um botão com a tecla e o que ela faz: **clicar no botão é o mesmo que apertar a tecla**. Os botões quebram em várias linhas quando a janela é estreita (nada é cortado), só aparecem os que você pode usar, e a roda do mouse anda na lista. Abas e setas `◂ ▸` também são clicáveis; duplo clique numa linha vale Enter |
-| `/menu-servidor`, `/membro @nome`, `/menu-pasta` | pelo teclado, os menus que antes só abriam com o botão direito (ícone do servidor, membro, pasta) |
+| `/menu-servidor`, `/membro @nome`, `/menu-pasta` | pelo teclado, os menus do botão direito (ícone do servidor, membro, pasta) |
 | `/bots` | meus bots (os que eu criei): `n` cria; Enter abre a ficha — nome de usuário, nome de exibição, bio, avatar, público/privado, URL de interações; token escondido (`c` copia, `r` mostra/esconde, "Gerar token novo" pede Enter duas vezes); `l` copia o link de convite, `i` o ID, `a` adiciona a um servidor onde posso gerenciar ou a um grupo, `x` apaga (pede a senha da conta, ou o código 2FA) |
 | `/amigos` | amigos, pedidos e bloqueados: Enter DM/aceita, `x` desfaz/recusa/desbloqueia, `b` bloqueia, `n` pedido (nome#1234), Espaço + `g` cria grupo |
 | `/fixadas` | mensagens fixadas do canal; NORMAL: `P` fixa/desafixa (com permissão) |
@@ -374,14 +405,14 @@ Arquivos:
 `cedilha`: a tecla morta `'` + `c` escreve "ç" (fora de locale `pt_*` o X entregaria
 "ć"); `false` deixa como o sistema manda.
 
-`notifications`: notificações do sistema (D-Bus, `org.freedesktop.Notifications`). As
-regras são as do cliente oficial: por padrão, em servidor só menções e em DM/grupo todas;
+`notifications`: notificações do sistema (D-Bus, `org.freedesktop.Notifications`). Por
+padrão, em servidor só menções e em DM/grupo todas;
 nada do canal aberto com a janela em foco, das suas mensagens, de bloqueados ou das notas;
 em **Ocupado** nada e em **Foco** só menções. O nível (todas, só menções, nada, padrão) e
 o silêncio (15 min, 1 h, 3 h, 8 h, 24 h ou até reativar) ficam no menu do servidor
 (botão direito → Notificações…), no botão direito do canal ou na paleta (`Ctrl+P` →
-Notificações…). Eles vão para as configurações sincronizadas do Stoat (chave
-`notifications`), então valem também no cliente oficial e vice-versa. Canal ou servidor
+Notificações…). Eles ficam nas configurações da sua conta, então valem em
+todos os lugares onde você a usa. Canal ou servidor
 silenciado fica apagado e sem contador. `notify_sound` pede o som de mensagem ao servidor de
 notificações (dica `sound-name`; quem toca é ele, conforme o tema de sons do sistema). Clicar na notificação abre o canal (e troca de
 conta, se for de outra).
@@ -404,11 +435,11 @@ GlobalShortcuts).
 e economiza ~100 MB. Use `"gpu"` se preferir aceleração.
 
 `video: "auto"` (padrão) escolhe o driver pela sessão: Wayland nativo quando há
-`WAYLAND_DISPLAY` (Hyprland, Sway…), X11 nos outros casos. Use `"x11"` para forçar o
+`WAYLAND_DISPLAY`, X11 nos outros casos. Use `"x11"` para forçar o
 XWayland ou `"wayland"` para forçar o Wayland; a variável `SDL_VIDEODRIVER` vence os dois.
 No Wayland o SDL2 só mostra o quadro feito em software através de uma textura GL, então
-ali o `"software"` também carrega a pilha OpenGL. Pelo XWayland, arrastar arquivos do
-Thunar no Hyprland chega sem o caminho; no Wayland nativo funciona.
+ali o `"software"` também carrega a pilha OpenGL. Pelo XWayland, um arquivo
+arrastado pode chegar sem o caminho; no Wayland nativo funciona.
 
 ## Testes
 
@@ -431,7 +462,7 @@ toca --screen-check                     # captura a tela (portal no Wayland, XSh
 ### Stoat de verdade, local (sem tocar no stoat.chat)
 
 Para testar de ponta a ponta (voz, transmissão, moderação, menu do servidor) com várias
-contas, sobe-se o [self-hosted](https://github.com/stoatchat/self-hosted) oficial em Docker
+contas, sobe-se o [Stoat self-hosted](https://github.com/stoatchat/self-hosted) em Docker
 **só em localhost** (o toca aceita `http`/`ws` apenas para localhost):
 
 - compose do self-hosted sem `web`/`pushd`/`gifbox`, portas presas a `127.0.0.1`
@@ -472,7 +503,7 @@ Não precisa de Stoat self-hosted — dá para testar no stoat.chat normal:
    (`zig build`) aparecem também os logs `debug(voz)` de cada etapa da sinalização
    — nunca com o token.
 
-2. **Recepção:** entre no mesmo canal pelo app do Stoat no celular (ou pelo navegador)
+2. **Recepção:** entre no mesmo canal em outro aparelho, com outra conta,
    e fale — o diagnóstico mostra "chegando áudio dos outros participantes", e no toca
    aberto o nome de quem fala acende na lista de canais.
 
@@ -493,17 +524,11 @@ LK_URL=ws://127.0.0.1:7880 tests/voice_test.sh               # dois clientes, A 
   janela, `j` no `Alt+A`, cada conta pode ficar numa call)
 - GIFs e imagens animadas não são exibidos (o Autumn só faz preview estático de
   avatares/ícones; o resto viraria baixar o original) — `o` abre no navegador
-- gestão de servidor sem canais de mensagens de sistema e ícone de cargo/canal (use o
-  cliente web para isso); renomear/apagar webhook só funciona em instâncias com
+- gestão de servidor sem canais de mensagens de sistema e ícone de cargo/canal;
+  renomear/apagar webhook só funciona em instâncias com
   webhooks ativados
-- CSS personalizado de temas do Revite é ignorado (não existe CSS numa grade)
+- CSS personalizado em temas importados é ignorado (não existe CSS numa grade)
 
 ## Licença
 
 [WTFPL 2](LICENSE): faça o que quiser.
-
-**Exceção:** a tabela de nomes de emoji (`src/data/emoji.tsv`) não é do toca — foi gerada do
-`emojiMapping.json` do cliente oficial
-([stoatchat/for-web](https://github.com/stoatchat/for-web)) e continua em
-[AGPL-3.0](LICENSES/AGPL-3.0.txt). Ela é embutida no executável, então quem distribuir o
-binário do toca precisa cumprir a AGPL; trocando a tabela, sobra só a WTFPL.
