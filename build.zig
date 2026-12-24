@@ -10,7 +10,10 @@ pub fn build(b: *std.Build) void {
     if (ldc_prefix) |p| tc.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ p, "include" }) });
     // libwebp/libpng/libturbojpeg: só o processo isolado `toca --decode-helper` usa;
     // vpx: decodificação de vídeo só no `toca --video-helper`
-    const libs = [_][]const u8{ "sdl2", "freetype2", "fontconfig", "opus", "libwebp", "libpng", "libturbojpeg", "vpx", "x11", "xext", "dbus-1", "libpipewire-0.3" };
+    // "SDL2" e "libpng16" (e não "sdl2"/"libpng"): o Zig procura o nome na lista
+    // do pkg-config, e Fedora/openSUSE só listam sdl2-compat e libpng16. Sem
+    // achar, ele usa -lSDL2, que é o nome certo do arquivo.
+    const libs = [_][]const u8{ "SDL2", "freetype2", "fontconfig", "opus", "libwebp", "libpng16", "libturbojpeg", "vpx", "x11", "xext", "dbus-1", "libpipewire-0.3" };
     for (libs) |l| tc.linkSystemLibrary(l, .{});
     const c_mod = tc.createModule();
 
