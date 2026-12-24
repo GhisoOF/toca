@@ -12,17 +12,7 @@ tratado como hostil: mídia só é decodificada em processos isolados.
 
 A interface fala português, inglês e espanhol. São cerca de 36 mil linhas de Zig, num binário de 4 MB que usa uns 45 MB de RAM.
 
-```
-╭─ servidores ─╮╭─ Café com Código ─╮╭─ # geral ─────────── conversa geral ─╮╭─ membros ─╮
-│ ⌂ Mensagens  ││ TEXTO                    ││ ana  17:53                           ││ online — 3│
-│──────────────││▌# geral                 1 ││   alguém já testou o `zig 0.17`?     ││ ◐ ana     │
-│▌1 Café com … ││ # regras                 ││   👀 2  🔥 1                          ││ ● bia   │
-│ 2 Zig Brasil ││ VOZ                      ││ ↳ ana alguém já testou…              ││ ⊘ Judy    │
-│              ││ ♪ Sala de voz            ││ bia  17:54                         ││           │
-│              ││                          │├──────────────────────────────────────┤│           │
-╰──────────────╯╰──────────────────────────╯│ ❯ mensagem para geral                ││           │
- INSERT ● conectado ● bia#0420                              ^K ir para  ^P menu  F1 ajuda
-```
+![Janela do toca: servidores, canais, conversa e membros](docs/img/toca-pt.png)
 
 ## Como funciona
 
@@ -253,11 +243,11 @@ Cada evento carrega a própria memória; a thread principal copia o que interess
 
 ## Compilar
 
-Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel, libwebp,
+Dependências: Zig **0.17.x**, SDL2, FreeType, fontconfig, Opus, libdatachannel **0.25+**, libwebp,
 libpng, libjpeg-turbo, libvpx, libX11, libXext, D-Bus e PipeWire (e uma fonte
 monoespaçada; para emoji colorido, Noto Color Emoji).
 
-Gentoo:
+### Gentoo
 
 ```sh
 emerge -av media-libs/libsdl2 media-libs/freetype media-libs/fontconfig \
@@ -284,7 +274,91 @@ preso ao terminal, com o log no stderr.
 Há um ebuild live em `packaging/gentoo/net-im/toca/` (use `ZIG=/caminho/zig` se o Zig
 não estiver no PATH).
 
-Opções de build:
+### Outras distribuições
+
+Testado em contêineres limpos (compilação, testes unitários e decodificação isolada) no
+Debian 13, Ubuntu 24.04 e 26.04, Fedora 45, Arch e openSUSE Tumbleweed, em x86_64. A janela
+não foi testada nessas distribuições.
+
+**1. Pacotes**
+
+Debian e Ubuntu:
+
+```sh
+sudo apt install git curl xz-utils cmake g++ pkg-config libssl-dev \
+  libsdl2-dev libfreetype-dev libfontconfig-dev libopus-dev libwebp-dev libpng-dev \
+  libturbojpeg0-dev libvpx-dev libx11-dev libxext-dev libdbus-1-dev libpipewire-0.3-dev \
+  xdg-utils fonts-dejavu-core fonts-noto-color-emoji
+```
+
+Fedora:
+
+```sh
+sudo dnf install git curl xz cmake gcc-c++ pkgconf-pkg-config openssl-devel \
+  SDL2-devel freetype-devel fontconfig-devel opus-devel libwebp-devel libpng-devel \
+  turbojpeg-devel libvpx-devel libX11-devel libXext-devel dbus-devel pipewire-devel \
+  xdg-utils dejavu-sans-mono-fonts google-noto-color-emoji-fonts
+```
+
+Arch:
+
+```sh
+sudo pacman -Syu --needed git curl xz cmake gcc make pkgconf openssl \
+  sdl2-compat freetype2 fontconfig opus libwebp libpng \
+  libjpeg-turbo libvpx libx11 libxext dbus libpipewire \
+  xdg-utils ttf-dejavu noto-fonts-emoji
+```
+
+openSUSE Tumbleweed (já tem a libdatachannel 0.25: pule o passo 3):
+
+```sh
+sudo zypper install git curl xz pkgconf-pkg-config glibc-devel libdatachannel-devel \
+  SDL2-devel freetype2-devel fontconfig-devel libopus-devel libwebp-devel libpng16-devel \
+  libjpeg8-devel libvpx-devel libX11-devel libXext-devel dbus-1-devel pipewire-devel \
+  xdg-utils dejavu-fonts google-noto-coloremoji-fonts
+```
+
+Opcional, para colar imagens: `wl-clipboard` (Wayland) ou `xclip` (X11), com esse nome em
+todas.
+
+**2. Zig 0.17.1**, o tarball oficial (o pacote `zig` do Arch é da mesma versão):
+
+```sh
+curl -LO https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig-x86_64-linux-0.17.1.tar.xz" | sha256sum -c
+tar xf zig-x86_64-linux-0.17.1.tar.xz
+export PATH="$PWD/zig-x86_64-linux-0.17.1:$PATH"
+```
+
+**3. libdatachannel 0.25.** Debian e Ubuntu não têm o pacote, e o do Fedora e o do Arch são
+antigos demais para o vídeo:
+
+```sh
+git clone --recursive --shallow-submodules --depth 1 -b v0.25.0 \
+  https://github.com/paullouisageneau/libdatachannel
+cmake -S libdatachannel -B libdatachannel/build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/opt/libdatachannel -DCMAKE_INSTALL_LIBDIR=lib \
+  -DNO_EXAMPLES=ON -DNO_TESTS=ON
+cmake --build libdatachannel/build -j"$(nproc)"
+sudo cmake --install libdatachannel/build
+```
+
+**4. toca**
+
+```sh
+git clone https://github.com/GhisoOF/toca
+cd toca
+zig build -Drelease=true -Dlibdatachannel-prefix=/opt/libdatachannel --prefix ~/.local
+~/.local/bin/toca --install-desktop   # uma vez: entrada no menu de aplicativos
+~/.local/bin/toca
+```
+
+No openSUSE, tire o `-Dlibdatachannel-prefix=…`. Transmitir a tela no Wayland também precisa
+do `xdg-desktop-portal` com o backend do seu ambiente (GNOME, KDE, wlroots…), que os
+ambientes completos já trazem. Fora de x86_64 o toca não mostra imagens nem vídeos: o
+isolamento dos decodificadores só existe para essa arquitetura.
+
+### Opções de build
 
 | opção | efeito |
 |---|---|
@@ -292,6 +366,13 @@ Opções de build:
 | `-Dlean-alloc=true` | usa o malloc da libc: menos RAM, menos verificação |
 | `-Dstrip=false` | mantém símbolos (para o portage fazer o strip) |
 | `-Dlibdatachannel-prefix=DIR` | onde a libdatachannel está, se não for a do sistema |
+
+### Windows
+
+Não há versão nativa para Windows. O caminho é o WSL 2, que roda programas gráficos do Linux
+(**ainda não testado com o toca**). No PowerShell, `wsl --install -d Ubuntu-24.04`; depois,
+dentro do Ubuntu, os passos do Debian/Ubuntu acima. Não espere que funcionem ali a câmera, a
+transmissão de tela e as notificações, que dependem de serviços que o WSL não traz.
 
 ## Usar
 
